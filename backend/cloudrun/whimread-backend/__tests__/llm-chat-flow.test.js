@@ -302,6 +302,66 @@ test('台账 INSERT 失败 → 响应仍 200 + healthz 计数 +1 / status=degrad
     }
 });
 
+// ---------- 估算预检门闸(2026-12-09 白嫖漏洞回归防线) ----------
+
+test('估算预检:余额 1 < est cost → 402,不碰上游、不写库', async () => {
+    deviceBalance = 1;
+    const updatesBefore = dbCalls.filter((s) => /^UPDATE "devices"/.test(s)).length;
+    const insertsBefore = dbCalls.filter((s) => /^INSERT INTO "quota_changes"/.test(s)).length;
+    const token = signDeviceJwt('f21e0309ef907b01');
+    const r = await request('POST', '/v1/chat/completions', {
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'a'.repeat(4000) }] }),
+    });
+    assert.equal(r.statusCode, 402);
+    assert.equal(JSON.parse(r.body).code, 'QUOTA_EXHAUSTED');
+    assert.equal(
+        dbCalls.filter((s) => /^UPDATE "devices"/.test(s)).length,
+        updatesBefore,
+        '预检拒绝不得触碰 DB',
+    );
+    assert.equal(
+        dbCalls.filter((s) => /^INSERT INTO "quota_changes"/.test(s)).length,
+        insertsBefore,
+        '预检拒绝不得写台账',
+    );
+});
+
+test('估算预检:max_tokens 100000 计入 est → 余额 100 也 402', async () => {
+    deviceBalance = 100;
+    const token = signDeviceJwt('f21e0309ef907b02');
+    const r = await request('POST', '/v1/chat/completions', {
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ stream: true, max_tokens: 100000, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(r.statusCode, 402);
+    assert.equal(JSON.parse(r.body).code, 'QUOTA_EXHAUSTED');
+});
+
+test('扣费失败钳零:余额 5 够 est 不够实际 → SSE 正常返回 + 钳零 UPDATE(= 0 WHERE < 3)', async () => {
+    deviceBalance = 5;          // est cost 5 能过预检;实际 cost ceil(2500/1000)=3,门闸 UPDATE 未命中
+    deviceUpdateBlocked = true;
+    try {
+        const token = signDeviceJwt('f21e0309ef907b03');
+        const r = await request('POST', '/v1/chat/completions', {
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        assert.equal(r.statusCode, 200, '扣费失败不得影响已成功的流式响应');
+        assert.equal(r.body, UPSTREAM_SSE);
+        const clamps = dbCalls.filter((s) =>
+            /^UPDATE "devices"/.test(s) && /"quota_balance" = 0/.test(s));
+        assert.ok(clamps.length >= 1, '应发出钳零 UPDATE');
+        assert.match(
+            clamps[clamps.length - 1],
+            /"quota_balance" < 3/,
+            `钳零条件应带 quota_balance < cost(实际 3),实际: ${clamps[clamps.length - 1]}`,
+        );
+    } finally {
+        deviceUpdateBlocked = false;
+    }
+});
+
 // ---------- 上游故障:错误摘要透传(2026-10-05 #15 排查教训) ----------
 
 test('上游 400(JSON 错误体)→ 状态码透传 + error.message 摘要,不扣费', async () => {

@@ -147,6 +147,23 @@ async function consumeQuota(androidId: unknown, cost: number, reason: string, me
 }
 
 /**
+ * 白嫖兜底:LLM 响应已送达但扣费失败(INSUFFICIENT_BALANCE)时,把残余余额清零,
+ * 让下一次请求立刻被预检拦截。仅 llm-proxy 响应后路径调用。
+ * WHERE quota_balance < cost 把误伤窗口限定到「本来就付不起本次请求」的余额
+ * (并发下其他请求刚扣剩的残额也会被清,损失上限为残额,可接受)。
+ *
+ * @returns builder 结果;data = RETURNING 命中行(0 行 = 并发中余额已被别人动过,不动)
+ */
+async function clampQuotaToZero(androidId: unknown, cost: number, context?: any) {
+    const db = getDb(context);
+    return await db.from('devices')
+        .update({ quota_balance: 0, updated_at: new Date().toISOString() })
+        .eq('android_id', androidId)
+        .lt('quota_balance', cost)
+        .select('quota_balance');
+}
+
+/**
  * 充值 / 加额度(管理员操作)
  */
 async function grantQuota(androidId, amount, reason = 'manual_grant', context) {
@@ -184,4 +201,4 @@ async function getQuota(androidId, context) {
     return data || null;
 }
 
-export { consumeQuota, grantQuota, getQuota, calcCost, getBillingStats, REGISTER_BONUS, TOKENS_PER_QUOTA };
+export { consumeQuota, clampQuotaToZero, grantQuota, getQuota, calcCost, getBillingStats, REGISTER_BONUS, TOKENS_PER_QUOTA };

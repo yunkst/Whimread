@@ -14,14 +14,17 @@
  *
  * 工作流(chat):
  *   1. 验证设备 JWT → android_id
- *   2. 配额预检:balance >= 1
+ *   2. 配额预检:balance >= 1 + 估算门闸(输入字符/2 + max_tokens|4096 → 最坏
+ *      cost,余额不够 → 402;防「余额 1 白嫖」,2026-12-09)
  *   3. 读环境变量 LLM_BASE_URL / LLM_API_KEY(运营方持有)
  *   4. 解析请求 model → 在 model-catalog 白名单内 → 取出 ratio;
  *      不在白名单(空 / 未知) → 走 baseline(ratio=1),保证旧客户端 / 兜底可用
  *   5. 转发到上游 LLM,带 Authorization: Bearer LLM_API_KEY
  *   6. 非流式:读 usage.total_tokens → 算 cost = ceil(tokens/1000 * ratio) → 扣减
+ *      (扣费失败(余额不足)→ 钳零余额兜底)
  *   7. 流式:边转发边累计 SSE 文本,流结束解析最后一个 usage → 按 ratio 扣减;
- *      客户端中途断开 → abort 上游,无 usage 时按保底扣(应用倍率)
+ *      客户端中途断开 → abort 上游,无 usage 时按保底扣(应用倍率);
+ *      扣费失败(余额不足)→ 钳零余额兜底
  *
  * ⚠️ [Skill: sensitive-runtime-data-protection] 不能 echo process.env / 请求头
  */
@@ -34,7 +37,7 @@ const { PassThrough, Readable } = require('node:stream');
 const { ok, err, sseHeaders, parseBody, ErrorCodes } = require('../common/errors');
 const { getDb } = require('../common/db');
 const { verifyDeviceJwt } = require('../common/jwt');
-const { consumeQuota, getQuota, calcCost, getBillingStats } = require('../common/quota');
+const { consumeQuota, clampQuotaToZero, getQuota, calcCost, getBillingStats } = require('../common/quota');
 const {
     loadModelCatalog,
     fallbackCatalog,
@@ -189,6 +192,58 @@ async function handleListModels(context) {
     return ok(catalogToResponse(catalog));
 }
 
+/**
+ * 按请求体估算 token 数(预检门闸用,宁严勿松):
+ *   输入 = messages 字符数 / LLM_EST_CHARS_PER_TOKEN(默认 2,中文 ≈2 字符/token;
+ *          英文会高估 → 门闸更严,可接受)。content 为 parts 数组时取 text 段,
+ *          非文本块按 4 字符兜底。
+ *   输出 = max_tokens(正数才认)否则 LLM_EST_COMPLETION_TOKENS(默认 4096)。
+ * 真实扣费仍按上游 usage 实算;这里只决定「余额是否够得起本次最坏情况」。
+ */
+function estimateRequestTokens(body) {
+    const envChars = Number(process.env.LLM_EST_CHARS_PER_TOKEN);
+    const charsPerToken = Number.isFinite(envChars) && envChars > 0 ? envChars : 2;
+    let chars = 0;
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    for (const m of messages) {
+        const c = m?.content;
+        if (typeof c === 'string') {
+            chars += c.length;
+        } else if (Array.isArray(c)) {
+            for (const part of c) {
+                chars += typeof part?.text === 'string' ? part.text.length : 4;
+            }
+        }
+    }
+    const maxTokens = Number(body?.max_tokens);
+    const envCompletion = Number(process.env.LLM_EST_COMPLETION_TOKENS);
+    const completionCap = Number.isFinite(maxTokens) && maxTokens > 0
+        ? maxTokens
+        : (Number.isFinite(envCompletion) && envCompletion > 0 ? envCompletion : 4096);
+    return Math.ceil(chars / charsPerToken) + completionCap;
+}
+
+/**
+ * 扣费失败(余额不足)后的白嫖兜底:钳零残余余额。
+ * 背景:预检只挡「余额 < 估算成本」,估算漏网 / 并发竞争时响应已送达、
+ * 扣费落空且余额不动 → 同一设备可无限重试。钳零后下一次请求立刻 402。
+ */
+async function clampAfterFreeRide(androidId, cost, context) {
+    try {
+        const clamped = await clampQuotaToZero(androidId, cost, context);
+        logger.warn(context, 'free ride detected: residual balance clamped to zero', {
+            android: androidId.slice(0, 8),
+            cost,
+            clamped_rows: Array.isArray(clamped?.data) ? clamped.data.length : 0,
+            clamp_error: clamped?.error ? (clamped.error.code || 'unknown') : null,
+        });
+    } catch (e) {
+        logger.error(context, `clamp balance failed: ${(e as Error).message}`, {
+            android: androidId.slice(0, 8),
+        });
+    }
+}
+
 // ============================================================
 // POST /v1/chat/completions
 // ============================================================
@@ -258,6 +313,23 @@ async function handleChatCompletions(rawBody, headers, context, req, res) {
         stream: isStream,
     });
 
+    // 2.5 预检升级:估算本次请求的最坏成本,余额必须覆盖得起再转发。
+    // 旧逻辑只查 balance >= 1:余额 1 的设备每次真实对话都付不起,
+    // 响应送达后扣费失败只记日志、余额永不变动 → 无限白嫖
+    // (2026-12-09 生产确认:/healthz 累计 595 次 INSUFFICIENT_BALANCE 即此类请求)。
+    const estTokens = estimateRequestTokens(upstreamBody);
+    const estCost = calcCost(estTokens, modelRatio);
+    if (device.quota_balance < estCost) {
+        logger.info(context, 'llm request rejected by quota precheck', {
+            android: androidId.slice(0, 8),
+            balance: device.quota_balance,
+            est_tokens: estTokens,
+            est_cost: estCost,
+            ratio: modelRatio,
+        });
+        return err(402, ErrorCodes.QUOTA_EXHAUSTED, 'Quota exhausted');
+    }
+
     const abort = new AbortController();
     // 客户端提前断开 → 中止上游,别再为没人看的内容烧 token
     res.on('close', () => {
@@ -307,6 +379,9 @@ async function handleChatCompletions(rawBody, headers, context, req, res) {
             logger.warn(context, `quota consume failed after LLM ok: ${quotaResult.reason}`, {
                 android: androidId.slice(0, 8),
             });
+            if (quotaResult.reason === 'INSUFFICIENT_BALANCE') {
+                await clampAfterFreeRide(androidId, cost, context);
+            }
         } else if (quotaResult.ledger_error) {
             // 余额已扣但台账没写上:对用户是成功,缺口靠 healthz 计数 + 对账发现
             logger.warn(context, `quota ledger insert failed (balance charged, ledger missing): ${quotaResult.ledger_error}`, {
@@ -353,6 +428,9 @@ function streamWithBilling(upstream, res, { androidId, modelRatio, requestedMode
                     logger.warn(context, `quota consume failed after stream LLM: ${quotaResult.reason}`, {
                         android: androidId.slice(0, 8),
                     });
+                    if (quotaResult.reason === 'INSUFFICIENT_BALANCE') {
+                        await clampAfterFreeRide(androidId, cost, context);
+                    }
                 } else if (quotaResult.ledger_error) {
                     logger.warn(context, `quota ledger insert failed (balance charged, ledger missing): ${quotaResult.ledger_error}`, {
                         android: androidId.slice(0, 8),
@@ -382,6 +460,9 @@ function streamWithBilling(upstream, res, { androidId, modelRatio, requestedMode
                     logger.warn(context, `flat quota consume failed: ${flatResult.reason}`, {
                         android: androidId.slice(0, 8),
                     });
+                    if (flatResult.reason === 'INSUFFICIENT_BALANCE') {
+                        await clampAfterFreeRide(androidId, flatCost, context);
+                    }
                 } else if (flatResult.ledger_error) {
                     logger.warn(context, `quota ledger insert failed (balance charged, ledger missing): ${flatResult.ledger_error}`, {
                         android: androidId.slice(0, 8),
