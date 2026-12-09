@@ -307,3 +307,58 @@ test('grant 乐观锁失配(expected_updated_at 不匹配)→ 409 CONCURRENT_MOD
     assert.equal(r.statusCode, 409);
     assert.equal(JSON.parse(r.body).code, 'CONCURRENT_MODIFY');
 });
+
+// ---------- 乐观锁窗口(2026-12-09:PG 直连毫秒/微秒精度失配回归防线) ----------
+// 背景:k8s PG 直连下 GET 返回的 timestamptz 经 JS Date 序列化只保留毫秒,
+// 库内 now() 带微秒尾数,精确相等永远失配 → 新注册设备管理台永远 409。
+
+function makeWindowCapturingDb(hit) {
+    let captured = null;
+    return {
+        captured: () => captured,
+        from() {
+            const b = {
+                _update: null, _eqs: [], _win: {},
+                update(d) { b._update = d; return b; },
+                eq(c, v) { b._eqs.push([c, v]); return b; },
+                gte(c, v) { b._win.gte = [c, v]; return b; },
+                lte(c, v) { b._win.lte = [c, v]; return b; },
+                select() {
+                    captured = { update: b._update, eqs: b._eqs, win: b._win };
+                    return Promise.resolve({
+                        data: hit ? [{ quota_balance: '1000', updated_at: '2026-12-09T12:47:46.221982Z' }] : [],
+                        error: null,
+                        raw: { affectedRows: hit ? 1 : 0 },
+                    });
+                },
+            };
+            return b;
+        },
+    };
+}
+
+test('乐观锁窗口:毫秒形态 expected → gte/lte ±1s,能命中库内微秒尾数行', async () => {
+    const db = makeWindowCapturingDb(true);
+    const r = await repo.updateDeviceQuota(db, '47df9bc6c36705ce', 6000, '2026-12-09T12:47:46.221Z');
+    assert.ok(r, '毫秒形态 expected 应命中(窗口覆盖微秒尾数)');
+    assert.ok(r.quota_balance === 1000, 'representation 数值应归一为 number');
+    const { win, eqs } = db.captured();
+    assert.ok(win.gte && win.lte, '应使用 gte/lte 窗口而非精确 eq');
+    assert.ok(!eqs.some(([c]) => c === 'updated_at'), 'updated_at 不应再出现在精确 eq 里');
+    assert.equal(win.gte[1].getTime(), Date.parse('2026-12-09T12:47:45.221Z'), '窗口下界 = expected-1s');
+    assert.equal(win.lte[1].getTime(), Date.parse('2026-12-09T12:47:47.221Z'), '窗口上界 = expected+1s');
+});
+
+test('乐观锁:非法 expected_updated_at → 返回 null(409)且不触达 DB', async () => {
+    let touched = false;
+    const db = {
+        from() {
+            touched = true;
+            const b = { update() { return b; }, eq() { return b; }, gte() { return b; }, lte() { return b; }, select() { return Promise.resolve({ data: [], error: null }); } };
+            return b;
+        },
+    };
+    const r = await repo.updateDeviceQuota(db, 'x', 100, 'not-a-date');
+    assert.equal(r, null);
+    assert.equal(touched, false, '非法时间不应触达 DB');
+});

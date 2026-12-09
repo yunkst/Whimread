@@ -301,27 +301,46 @@ async function countActiveJwts(db, androidId) {
 }
 
 /**
- * 乐观锁(规格 §9):expected 更新时间不匹配(WHERE 未命中,representation 0 行)
- * → 返回 null,调用方映射 409 CONCURRENT_MODIFY。命中后 representation 直接
- * 返回新值,无需回读。
+ * 乐观锁窗口(规格 §9):expected 更新时间失配 → null,调用方映射 409 CONCURRENT_MODIFY。
+ *
+ * ⚠️ 用 ±1s 窗口而非精确相等:PG 直连模式下 GET 返回的 timestamptz 经 JS Date
+ * 序列化只保留毫秒,而库内 now() 带微秒尾数,精确相等永远失配(409)——新注册
+ * 设备在管理台永远改不了,k8s 迁移后管理台首次真实使用才暴露(2026-12-09)。
+ * 窗口语义:页面加载到提交间隔超过 1s 的其他管理员修改仍会被拦截,单管理员
+ * 场景下亚秒级并发修改漏判可接受。
  */
+function lockWindow(expectedUpdatedAt) {
+    const expected = new Date(expectedUpdatedAt);
+    if (Number.isNaN(expected.getTime())) return null;
+    return {
+        from: new Date(expected.getTime() - 1000),
+        to: new Date(expected.getTime() + 1000),
+    };
+}
+
 async function updateDeviceQuota(db, androidId, newBalance, expectedUpdatedAt) {
+    const win = lockWindow(expectedUpdatedAt);
+    if (!win) return null;
     const { data: rows, error, raw } = await db.from('devices')
         .update({ quota_balance: Number(newBalance), updated_at: new Date().toISOString() })
         .eq('android_id', androidId)
-        .eq('updated_at', expectedUpdatedAt)
+        .gte('updated_at', win.from)
+        .lte('updated_at', win.to)
         .select('quota_balance, updated_at');
     if (error) throw error;
     if (!rows || rows.length === 0) return null;   // 乐观锁失配 / 设备不存在
     return { quota_balance: toNum(rows[0].quota_balance), updated_at: rows[0].updated_at };
 }
 
-/** 同 updateDeviceQuota 的乐观锁模式,列为 status(封禁/解封) */
+/** 同 updateDeviceQuota 的乐观锁模式(±1s 窗口),列为 status(封禁/解封) */
 async function updateDeviceStatus(db, androidId, status, expectedUpdatedAt) {
+    const win = lockWindow(expectedUpdatedAt);
+    if (!win) return null;
     const { data: rows, error } = await db.from('devices')
         .update({ status, updated_at: new Date().toISOString() })
         .eq('android_id', androidId)
-        .eq('updated_at', expectedUpdatedAt)
+        .gte('updated_at', win.from)
+        .lte('updated_at', win.to)
         .select('status, updated_at');
     if (error) throw error;
     if (!rows || rows.length === 0) return null;
