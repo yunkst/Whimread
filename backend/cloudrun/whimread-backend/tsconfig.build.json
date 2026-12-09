@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "declaration": false,
+    "sourceMap": true
+  },
+  "include": [
+    "server.ts", "routes.ts", "event-bridge.ts", "common/**/*.ts",
+    "device-auth/**/*.ts", "admin-console/**/*.ts", "script-repo/**/*.ts",
+    "app-release/**/*.ts", "feedback/**/*.ts", "llm-proxy/**/*.ts"
+  ],
+  "exclude": ["__tests__", "node_modules", "dist"]
+}

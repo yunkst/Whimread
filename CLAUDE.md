@@ -1220,7 +1220,7 @@ flutter build web                              # Web应用
 
 ### API集成更新
 
-1. **确认后端接口契约**（后端在本仓之外：`../whimread-admin`）
+1. **确认后端接口契约**（后端在本仓 `backend/` 目录，契约定义见 `backend/contracts/`）
 
 2. **更新API包装器**（如需要）
    - 修改 `lib/services/api_service_wrapper.dart`（手写 Dio 调用，无生成客户端）

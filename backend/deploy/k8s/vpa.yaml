@@ -1,0 +1,39 @@
+# VPA 推荐对象（updateMode: Off，仅给监控面板出建议，不自动改资源）
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: cove-db-vpa
+  namespace: cove
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cove-db
+  updatePolicy:
+    updateMode: "Off"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: cove-core-vpa
+  namespace: cove
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cove-core
+  updatePolicy:
+    updateMode: "Off"
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: cove-web-vpa
+  namespace: cove
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cove-web
+  updatePolicy:
+    updateMode: "Off"

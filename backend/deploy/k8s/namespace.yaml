@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cove
+  labels:
+    app.kubernetes.io/name: cove
+    app.kubernetes.io/managed-by: kubectl

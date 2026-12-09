@@ -1,0 +1,15 @@
+# 对外域名 TLS 证书 (cert-manager HTTP-01，无需 DNS API 权限)
+# ⚠️ 要求域名 DNS 已指向本集群 APISIX 入口；DNS 切换后几分钟内自动出证
+# 旧方案（ClusterIssuer letsencrypt-prod / DNS-01）因 dnspod 凭据无 dazhi.site 权限而弃用
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cove-tls
+  namespace: cove
+spec:
+  secretName: cove-tls
+  issuerRef:
+    name: letsencrypt-http01
+    kind: Issuer
+  dnsNames:
+    - whimread.dazhi.site

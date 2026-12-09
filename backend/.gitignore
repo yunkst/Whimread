@@ -1,0 +1,14 @@
+.env
+node_modules/
+dist/
+
+# 云托管运维临时文件(内含服务环境变量明文,严禁入库)
+scripts/cloudbase-ops/req.json
+
+# K8s 直部清单:真实密钥与凭据只留本机,严禁入库
+deploy/k8s/secret.yaml
+deploy/k8s/*.local.yaml
+deploy/k8s/*.local.txt
+
+# 本地备份(含旧库个人数据,严禁入库)
+backups/

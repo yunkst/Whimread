@@ -1,0 +1,96 @@
+# cove-db：集群内单实例 PostgreSQL 18 + PVC(cbs)
+# 镜像 entrypoint 期望挂 /var/lib/postgresql（自己在子目录管理数据）
+# 密码来自 cove-secrets 的 POSTGRES_PASSWORD；应用侧 PG_CONNECTION_STRING
+# 也在同一 Secret，两处必须一致。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cove-db
+  namespace: cove
+spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cove-db
+  template:
+    metadata:
+      labels:
+        app: cove-db
+    spec:
+      imagePullSecrets:
+        - name: tcr-registry-secret
+      containers:
+        - name: postgres
+          image: ccr.ccs.tencentyun.com/c2h4-gitops/postgres:18
+          env:
+            - name: POSTGRES_USER
+              value: cove
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cove-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              value: cove
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - containerPort: 5432
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "cove", "-d", "cove"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "cove", "-d", "cove"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: pg-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: pg-data
+          persistentVolumeClaim:
+            claimName: cove-db-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cove-db-data
+  namespace: cove
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: cbs
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cove-db
+  namespace: cove
+spec:
+  type: ClusterIP
+  selector:
+    app: cove-db
+  ports:
+    - port: 5432
+      targetPort: 5432

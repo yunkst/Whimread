@@ -13,7 +13,7 @@
 - AI 托管模式：LLM 请求走打包注入的托管后端（`--dart-define=BACKEND_BASE_URL`），
   设备注册领免费额度；不注入则回退用户自配 AI 供应商模式
 
-> 2026-09-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已迁至私有仓 `D:\myspace\whimread-admin`，本仓仅保留 Flutter 客户端；AI 托管模式的部署与迁移见该仓 README-cloudbase.md。
+> 2026-12-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已合入本仓 `backend/` 目录（源为本地私有仓 `D:\myspace\whimread-admin`，真机凭据仍只留该仓本机未跟踪文件）；AI 托管模式的部署与迁移见 `backend/README-cloudbase.md`。
 
 ## 常用命令
 
@@ -37,9 +37,10 @@ android/ ios/ web/ windows/ linux/ macos/
 assets/               # 字体 / 模型 / 图片
 docs/                 # 开发者文档（架构图 / 日志规范 / 计划）
 tool/                 # 测试脚本 / 字体子集化
+backend/              # 后端服务（cloudrun/cloudbase/admin-console/contracts + 部署工具链，真机凭据不入库）
 ```
 
-> 2026-09-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已迁至私有仓 `D:\myspace\whimread-admin`，本仓仅保留 Flutter 客户端；AI 托管模式的部署与迁移见该仓 README-cloudbase.md。
+> 2026-12-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已合入本仓 `backend/` 目录（源为本地私有仓 `D:\myspace\whimread-admin`，真机凭据仍只留该仓本机未跟踪文件）；AI 托管模式的部署与迁移见 `backend/README-cloudbase.md`。
 
 ## 规则
 
