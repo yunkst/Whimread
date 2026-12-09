@@ -9,7 +9,7 @@ labels:
 images:
   # 升级流程：重新构建推送后手改这里两个 tag（<shortsha>-<序号> 递增，必须带引号）
   - name: ccr.ccs.tencentyun.com/c2h4/cove-core
-    newTag: "603cde8-1"
+    newTag: "9228c92-1"
   - name: ccr.ccs.tencentyun.com/c2h4/cove-web
     newTag: "a5b06e4-1"
 resources:
