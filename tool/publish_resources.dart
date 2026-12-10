@@ -65,12 +65,9 @@ Future<void> main(List<String> args) async {
     }
   }
   if (sdSoPath == null) {
-    stderr.writeln('缺少 --sd-so <libsds.so 路径>');
-    exit(2);
-  }
-
-  final soFile = File(sdSoPath);
-  if (!await soFile.exists()) {
+    stdout.writeln('未指定 --sd-so：跳过 sd_engine 条目'
+        '（2026-12 起引擎二进制改为随 APK 打包,不再走资源下载通道）');
+  } else if (!await File(sdSoPath).exists()) {
     stderr.writeln('libsds.so 不存在: $sdSoPath');
     exit(2);
   }
@@ -79,23 +76,27 @@ Future<void> main(List<String> args) async {
   if (!await out.exists()) await out.create(recursive: true);
 
   // strip：拷贝到 dist 后对拷贝执行（原始产物保留作崩溃符号存档）
-  File soToPublish;
-  if (stripPath != null) {
-    final stripped = File('${out.path}/libsds.so');
-    await soFile.copy(stripped.path);
-    final before = await stripped.length();
-    final r = Process.run(stripPath, [stripped.path]);
-    final res = await r;
-    if (res.exitCode != 0) {
-      stderr.writeln('llvm-strip 失败(exit ${res.exitCode}): ${res.stderr}');
-      exit(2);
+  // sdSoPath 为 null 时跳过整个 sd_engine 产物处理
+  File? soToPublish;
+  if (sdSoPath != null) {
+    final soFile = File(sdSoPath);
+    if (stripPath != null) {
+      final stripped = File('${out.path}/libsds.so');
+      await soFile.copy(stripped.path);
+      final before = await stripped.length();
+      final r = Process.run(stripPath, [stripped.path]);
+      final res = await r;
+      if (res.exitCode != 0) {
+        stderr.writeln('llvm-strip 失败(exit ${res.exitCode}): ${res.stderr}');
+        exit(2);
+      }
+      final after = await stripped.length();
+      stdout.writeln('libsds.so strip 完成: $before → $after 字节');
+      soToPublish = stripped;
+    } else {
+      soToPublish = soFile;
+      stdout.writeln('⚠️ 未指定 --strip，上传未 strip 的原始 so（体积大数倍）');
     }
-    final after = await stripped.length();
-    stdout.writeln('libsds.so strip 完成: $before → $after 字节');
-    soToPublish = stripped;
-  } else {
-    soToPublish = soFile;
-    stdout.writeln('⚠️ 未指定 --strip，上传未 strip 的原始 so（体积大数倍）');
   }
 
   const fontFiles = [
@@ -127,9 +128,11 @@ Future<void> main(List<String> args) async {
     fonts.add(await fileEntry('$baseUrl/app-resources/v1/ui_fonts', f, name));
   }
 
-  // 2. sd_engine（strip 后的产物）
-  final sd = await fileEntry(
-      '$baseUrl/app-resources/v1/sd_engine', soToPublish, 'libsds.so');
+  // 2. sd_engine（可选：引擎二进制已改随 APK 打包,仅在显式传 --sd-so 时登记）
+  final sd = soToPublish == null
+      ? null
+      : await fileEntry(
+          '$baseUrl/app-resources/v1/sd_engine', soToPublish, 'libsds.so');
 
   // 3. local_dream_qnn（QNN 运行库，多 .so；目录内所有 .so 全量登记）
   List<Map<String, dynamic>> qnnFiles = [];
@@ -159,11 +162,12 @@ Future<void> main(List<String> args) async {
         'version': DateTime.now().toUtc().toIso8601String(),
         'files': fonts,
       },
-      {
-        'id': 'sd_engine',
-        'version': DateTime.now().toUtc().toIso8601String(),
-        'files': [sd],
-      },
+      if (sd != null)
+        {
+          'id': 'sd_engine',
+          'version': DateTime.now().toUtc().toIso8601String(),
+          'files': [sd],
+        },
       if (qnnFiles.isNotEmpty)
         {
           'id': 'local_dream_qnn',
@@ -185,7 +189,9 @@ Future<void> main(List<String> args) async {
     buffer.writeln(
         'app-resources/v1/ui_fonts/${f['name']} → $fontsDir/${f['name']}');
   }
-  buffer.writeln('app-resources/v1/sd_engine/libsds.so → ${soToPublish.path}');
+  if (soToPublish != null) {
+    buffer.writeln('app-resources/v1/sd_engine/libsds.so → ${soToPublish.path}');
+  }
   for (final f in qnnFiles) {
     buffer.writeln(
         'app-resources/v1/local_dream_qnn/${f['name']} → $qnnDir/${f['name']}');
