@@ -20,10 +20,10 @@
 //   先拷贝到 dist 再对拷贝执行 strip（原始产物保留作崩溃符号存档）。
 //   实测 159MB → 57MB。strip 保留 .dynsym，Dart FFI lookup 不受影响。
 //
-// 上传（二选一，tcb CLI 需用 2.x 版本，3.x 不支持旧 COS 桶）：
-//   1. 云开发控制台 → 云存储，把 dist 下文件传到对应路径（公开读 bucket）
-//   2. npx -y @cloudbase/cli@2.12.10 storage upload <本地> <云端路径> \
-//        -e whimread-dev-d0gm4oi0z3099082d
+// 上传（2026-12-10 起桶为独立 COS: cq-1256733196 / ap-chongqing / 域名 cos.dazhi.site）：
+//   1. coscli（推荐）：coscli cp <本地文件> cos://cq-1256733196/<云端 key>
+//   2. 腾讯云控制台 → COS → 该桶 → 文件列表,按 UPLOAD_LIST.txt 逐个上传
+//   3. 临时批量:容器内 cos-nodejs-sdk-v5 putObject(参考 backend 部署记录)
 //
 // 注意：
 //   - libsds.so 从 gradle 构建产物收集：
@@ -43,8 +43,7 @@ Future<void> main(List<String> args) async {
   String? qnnDir;
   String? ldEngineSo;
   var fontsDir = 'assets/fonts';
-  var baseUrl =
-      'https://7768-whimread-dev-d0gm4oi0z3099082d-1256733196.tcb.qcloud.la';
+  var baseUrl = 'https://cos.dazhi.site';
   var outDir = 'tool/app_resources/dist';
 
   for (var i = 0; i < args.length; i++) {

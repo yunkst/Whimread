@@ -68,11 +68,11 @@ class OcrModelEntry {
 
 class OcrModelDownloader {
   /// 公网 manifest URL(只读)
-  /// bucket = 7768-whimread-dev-d0gm4oi0z3099082d-1256733196
+  /// bucket = cq-1256733196(ap-chongqing,自定义源站域名 cos.dazhi.site)
   /// path = /ocr-models/v1/manifest.json
-  /// 公开读 ACL,无需签名
+  /// 公开读 ACL,无需签名;2026-12-10 从 CloudBase 桶迁移至独立 COS 桶
   static const String manifestUrl =
-      'https://7768-whimread-dev-d0gm4oi0z3099082d-1256733196.tcb.qcloud.la/'
+      'https://cos.dazhi.site/'
       'ocr-models/v1/manifest.json';
 
   static const String _localDir = 'ocr_models';

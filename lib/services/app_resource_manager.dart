@@ -4,7 +4,7 @@
 ///   - arm64 APK 135MB 中，UI 字体 ~38MB + libsds.so ~57MB 占 70%
 ///   - 连同 OCR 模型（~21MB，此前已动态化）统一纳入启动校验 + 下载
 ///   - manifest 沿用 OcrModelDownloader 验证过的模式：
-///     CloudBase 公开读 bucket + json manifest + sha256 校验 + 原子替换
+///     COS 公开读 bucket + json manifest + sha256 校验 + 原子替换
 ///
 /// 资源清单（`app-resources/v1/manifest.json`，各资源独立版本化）：
 ///   - ui_fonts  : Noto Serif/Sans SC 四个 ttf，下载后用 FontLoader 运行时注册
@@ -205,8 +205,9 @@ abstract final class ResourceIds {
 
 class AppResourceManager {
   /// 公网统一 manifest URL（只读，bucket 同 OCR 模型）
+  /// 2026-12-10 从 CloudBase 桶迁移至独立 COS 桶(自定义源站域名 cos.dazhi.site)
   static const String manifestUrl =
-      'https://7768-whimread-dev-d0gm4oi0z3099082d-1256733196.tcb.qcloud.la/'
+      'https://cos.dazhi.site/'
       'app-resources/v1/manifest.json';
 
   static const int _maxRetries = 3;
