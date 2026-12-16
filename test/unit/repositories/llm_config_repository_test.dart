@@ -15,7 +15,6 @@ import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/models/llm_provider_config.dart';
 import 'package:novel_app/services/llm_config/provider_key_store.dart';
-import 'package:novel_app/repositories/llm_config_repository.dart';
 
 import '../../helpers/test_database_setup.dart' as test_db;
 
