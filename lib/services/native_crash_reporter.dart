@@ -2,14 +2,12 @@
 ///
 /// 与 Kotlin [CrashReporter]（MethodChannel `com.example.novel_app/crash`）
 /// 配合，负责：app 冷启动时读取上次 native crash 的 dump 文件，收集版本/
-/// 设备环境信息，弹 [CrashReportDialog] 引导用户一键上传到后端
-/// （kind=native_crash，附带近期日志，经 [FeedbackService] 提交）。
+/// 设备环境信息，弹 [CrashReportDialog] 供用户复制崩溃报告。
 ///
 /// 流程：
 /// 1. `checkDumps` → Kotlin 读 filesDir/crash/*.txt
 /// 2. 有 dump → 收集 PackageInfo + AndroidDeviceInfo
-/// 3. showDialog → 用户选"上传报告"则弹框内 [FeedbackService] 提交，
-///    或"复制全部"自行留存；网络不可用时复制是兜底路径
+/// 3. showDialog → 展示崩溃信息（可选中/一键复制）
 /// 4. 弹框关闭 → `deleteDumps` 清掉（下次启动不再弹）
 ///
 /// 全程 try-catch：dump 读取/解析失败不阻塞 app 启动。
@@ -21,11 +19,8 @@ import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../widgets/crash_report_dialog.dart';
-import 'feedback_service.dart';
-import 'logger_service.dart';
 
-/// GitHub 仓库地址(设置页「去 Star」等入口仍在使用;
-/// 崩溃/反馈提交已改为走后端,不再引用此常量)。
+/// GitHub 仓库地址
 const String kGitHubRepo = 'https://github.com/yunkst/Whimread';
 
 class NativeCrashReporter {
@@ -34,7 +29,7 @@ class NativeCrashReporter {
   static const MethodChannel _channel =
       MethodChannel('com.example.novel_app/crash');
 
-  /// 冷启动时调用：检测上次崩溃并弹框引导上传。
+  /// 冷启动时调用：检测上次崩溃并弹框。
   ///
   /// 返回 true 表示检测到崩溃并弹了框。
   /// 任何异常都吞掉（只 debugPrint），绝不阻塞 app 启动。
@@ -55,7 +50,7 @@ class NativeCrashReporter {
 
       if (!context.mounted) return true;
 
-      final uploaded = await showDialog<bool>(
+      await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (_) => CrashReportDialog(
@@ -65,13 +60,7 @@ class NativeCrashReporter {
         ),
       );
 
-      if (uploaded == true) {
-        LoggerService.instance.i('native crash 报告已上传到后端',
-            category: LogCategory.general,
-            tags: ['crash', 'native_crash', 'uploaded']);
-      }
-
-      // 无论用户是否上传，弹框关闭即删 dump，避免下次启动重复弹。
+      // 弹框关闭即删 dump，避免下次启动重复弹。
       await _channel.invokeMethod('deleteDumps');
       return true;
     } catch (e, stack) {

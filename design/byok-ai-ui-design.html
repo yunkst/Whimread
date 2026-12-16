@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>直连 AI 供应商 · UI 设计稿 — Whimread 随心阅读</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700;900&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ================= 主题变量（晨读书馆 / 暗夜书馆，对齐 app_colors.dart） ================= */
+:root, [data-theme="light"] {
+  --page-bg: #F4EFE3;
+  --page-ink: #2B2620;
+  --bg: #FFFDF8;          /* 暖白纸 paper */
+  --paper: #FFFDF8;
+  --paper-2: #F7F1E3;     /* 次级纸面 */
+  --paper-3: #EBE3D2;     /* chatInputBackground */
+  --ink: #2B2620;
+  --ink-soft: #6B6358;
+  --ink-faint: #9C8A6E;   /* chatHintText */
+  --accent: #8C5A1F;      /* agentAccent 亮色 */
+  --accent-2: #B8843A;    /* chatButtonPrimary / 琥珀主色 */
+  --chip-bg: rgba(184, 132, 58, .12);
+  --chip-ink: #8C5A1F;
+  --chip-line: rgba(184, 132, 58, .35);
+  --divider: #E5DDCC;
+  --card-shadow: 0 1px 3px rgba(43,38,32,.08), 0 8px 28px rgba(43,38,32,.10);
+  --phone-shadow: 0 2px 6px rgba(43,38,32,.12), 0 20px 48px rgba(43,38,32,.18);
+  --ok: #5E7A3C; --ok-bg: #E0E8CF;
+  --err: #B23A2E; --err-bg: #F3DAD5;
+  --warn: #B8732A; --warn-bg: #F3E2C5;
+}
+[data-theme="dark"] {
+  --page-bg: #17130D;
+  --page-ink: #E8DCC4;
+  --bg: #241F16;          /* paper dark */
+  --paper: #241F16;
+  --paper-2: #2E2820;
+  --paper-3: #241F16;
+  --ink: #E8DCC4;
+  --ink-soft: #B5A482;
+  --ink-faint: #7A6B52;
+  --accent: #B8843A;
+  --accent-2: #D9A05B;
+  --chip-bg: rgba(217, 160, 91, .16);
+  --chip-ink: #E8C891;
+  --chip-line: rgba(217, 160, 91, .42);
+  --divider: #3A3128;
+  --card-shadow: 0 1px 3px rgba(0,0,0,.4), 0 8px 28px rgba(0,0,0,.5);
+  --phone-shadow: 0 2px 6px rgba(0,0,0,.5), 0 20px 48px rgba(0,0,0,.6);
+  --ok: #7A9A55; --ok-bg: #2A3A14;
+  --err: #D9685A; --err-bg: #4A1A14;
+  --warn: #E0A050; --warn-bg: #4A2E08;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--page-bg);
+  color: var(--page-ink);
+  transition: background .35s, color .35s;
+  line-height: 1.6;
+}
+.serif { font-family: "Noto Serif SC", Georgia, "STSong", "SimSun", serif; }
+.mono { font-family: "JetBrains Mono", Consolas, monospace; }
+
+/* ================= 顶栏 ================= */
+.topbar {
+  position: sticky; top: 0; z-index: 100;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--divider);
+  padding: 14px 28px;
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+}
+.topbar h1 { font-size: 19px; font-weight: 700; letter-spacing: .5px; }
+.topbar h1 small { font-weight: 400; color: var(--ink-soft); font-size: 13px; margin-left: 10px; }
+.topbar .spacer { flex: 1; }
+.screen-nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.screen-nav button {
+  border: 1px solid var(--divider); background: var(--paper);
+  color: var(--ink-soft); padding: 4px 12px; border-radius: 999px;
+  font-size: 12.5px; cursor: pointer; transition: all .15s;
+}
+.screen-nav button:hover { border-color: var(--accent); color: var(--accent); }
+.theme-toggle {
+  border: 1px solid var(--divider); background: var(--paper); color: var(--ink);
+  padding: 6px 14px; border-radius: 999px; cursor: pointer; font-size: 13px;
+}
+.theme-toggle:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ================= 布局 ================= */
+.wrap { max-width: 1180px; margin: 0 auto; padding: 32px 28px 80px; }
+.section { margin-bottom: 72px; scroll-margin-top: 90px; }
+.section-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px; }
+.section-head .no {
+  font-size: 13px; font-weight: 700; color: var(--accent);
+  border: 1.5px solid var(--accent); border-radius: 8px; padding: 1px 9px;
+  letter-spacing: 1px; flex-shrink: 0;
+}
+.section-head h2 { font-size: 22px; font-weight: 700; }
+.section-head .route { color: var(--ink-soft); font-size: 13px; }
+.section-sub { color: var(--ink-soft); font-size: 14px; margin-bottom: 22px; }
+.card {
+  background: var(--bg); border: 1px solid var(--divider);
+  border-radius: 18px; box-shadow: var(--card-shadow);
+  padding: 26px; transition: box-shadow .3s;
+}
+.card.flash { animation: flash 1.4s ease; }
+@keyframes flash {
+  0% { box-shadow: 0 0 0 3px var(--accent-2), var(--card-shadow); }
+  100% { box-shadow: var(--card-shadow); }
+}
+.duo { display: flex; gap: 30px; flex-wrap: wrap; align-items: flex-start; }
+.duo .mock-area { flex: 0 0 auto; }
+.duo .notes { flex: 1 1 340px; min-width: 300px; }
+
+/* ================= 交互说明 ================= */
+.notes h3 { font-size: 15px; color: var(--accent); margin: 18px 0 8px; letter-spacing: .5px; }
+.notes h3:first-child { margin-top: 0; }
+.notes ol { padding-left: 20px; font-size: 14px; color: var(--ink); }
+.notes ol li { margin-bottom: 7px; }
+.notes ol li b { color: var(--accent); }
+.notes .tip {
+  background: var(--chip-bg); border-radius: 10px; padding: 10px 14px;
+  font-size: 13px; color: var(--ink-soft); margin-top: 14px;
+}
+.notes .tip b { color: var(--chip-ink); }
+
+/* ================= 手机框 ================= */
+.phone-row { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+.phone {
+  width: 330px; height: 648px; border-radius: 30px; overflow: hidden;
+  border: 1px solid var(--divider); background: var(--bg);
+  box-shadow: var(--phone-shadow); position: relative; flex-shrink: 0;
+  display: flex; flex-direction: column;
+}
+.phone .statusbar {
+  height: 26px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; font-size: 11px; color: var(--ink-soft); background: var(--paper);
+  flex-shrink: 0;
+}
+.phone .screen-body { flex: 1; overflow: hidden; display: flex; flex-direction: column; position: relative; }
+.phone.mini { width: 300px; height: 560px; }
+.phone-label {
+  text-align: center; font-size: 12.5px; color: var(--ink-soft); margin-top: 10px;
+  letter-spacing: 1px;
+}
+.phone-label b { color: var(--accent); }
+
+/* ================= App Bar ================= */
+.appbar {
+  height: 50px; background: var(--paper); border-bottom: 1px solid var(--divider);
+  display: flex; align-items: center; padding: 0 8px; gap: 2px; flex-shrink: 0;
+}
+.appbar .icon {
+  width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; color: var(--ink-soft); font-size: 17px; cursor: pointer;
+  flex-shrink: 0; user-select: none;
+}
+.appbar .icon:hover { background: var(--chip-bg); color: var(--accent); }
+.appbar .title {
+  flex: 1; min-width: 0; font-size: 16.5px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 8px;
+}
+.appbar .subtitle { font-size: 11px; color: var(--ink-soft); font-weight: 400; display: block; }
+
+/* ================= 通用 chip / 徽标 ================= */
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--chip-bg); color: var(--chip-ink);
+  font-size: 11.5px; font-weight: 600; border-radius: 999px;
+  padding: 2.5px 9px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  border: 1px solid var(--chip-line);
+  transition: transform .12s;
+}
+.chip:hover { transform: scale(1.05); }
+.chip:active { transform: scale(.97); }
+.chip.sm { font-size: 10.5px; padding: 1.5px 7px; }
+.chip.plain { background: transparent; color: var(--ink-soft); border-color: var(--divider); }
+.chip.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.chip.err { background: var(--err-bg); color: var(--err); border-color: transparent; }
+
+/* ================= 供应商管理页 ================= */
+.page-scroll { flex: 1; overflow-y: auto; background: var(--bg); padding-bottom: 88px; }
+.active-card {
+  margin: 14px 14px 6px; padding: 16px; border-radius: 16px;
+  background: linear-gradient(140deg, color-mix(in srgb, var(--accent-2) 18%, var(--paper)), var(--paper));
+  border: 1px solid var(--chip-line);
+  box-shadow: 0 4px 16px rgba(184,132,58,.12);
+  position: relative;
+}
+.active-card .tag {
+  font-size: 10px; font-weight: 700; letter-spacing: 1px; color: var(--chip-ink);
+  background: var(--chip-bg); border: 1px solid var(--chip-line);
+  padding: 1px 8px; border-radius: 999px; display: inline-block;
+}
+.active-card .prov-name { font-size: 17px; font-weight: 700; color: var(--ink); margin-top: 8px; }
+.active-card .prov-url { font-size: 11.5px; color: var(--ink-soft); font-family: "JetBrains Mono", monospace; margin-top: 2px; }
+.active-card .status-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.dot-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.active-card .model-line {
+  display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft);
+  margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--divider);
+}
+.active-card .model-line b { color: var(--ink); font-weight: 600; }
+.sec-label {
+  font-size: 12px; color: var(--ink-soft); letter-spacing: 1px;
+  margin: 16px 18px 8px; display: flex; justify-content: space-between;
+}
+.provider-list { padding: 0 12px; }
+.provider-item {
+  display: flex; align-items: center; gap: 12px; padding: 12px 10px;
+  border-radius: 14px; border: 1px solid transparent; cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.provider-item:hover { background: var(--paper-2); border-color: var(--divider); }
+.provider-item.active { background: var(--chip-bg); border-color: var(--chip-line); }
+.provider-item .radio {
+  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
+  border: 1.5px solid var(--divider); display: grid; place-items: center;
+  color: transparent; font-size: 11px;
+}
+.provider-item.active .radio { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+.provider-item .p-info { flex: 1; min-width: 0; }
+.provider-item .p-name { font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.provider-item .p-meta {
+  font-size: 11.5px; color: var(--ink-soft); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.provider-item .p-more { color: var(--ink-soft); font-size: 16px; padding: 4px 6px; border-radius: 8px; }
+.provider-item .p-more:hover { background: var(--paper-3); }
+.privacy-note {
+  margin: 18px 18px 0; font-size: 11.5px; color: var(--ink-soft);
+  display: flex; gap: 8px; align-items: flex-start; line-height: 1.6;
+}
+.bottom-fab {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: #fff; border: none; border-radius: 999px; padding: 12px 28px;
+  font-size: 14px; font-weight: 700; cursor: pointer; z-index: 10;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent-2) 45%, transparent);
+  display: flex; align-items: center; gap: 8px; letter-spacing: .5px;
+  font-family: "Noto Sans SC", sans-serif;
+}
+.bottom-fab:hover { transform: translateX(-50%) translateY(-2px); }
+.empty-state { text-align: center; padding: 64px 28px 0; color: var(--ink-soft); }
+.empty-state .glyph {
+  width: 72px; height: 72px; border-radius: 50%; margin: 0 auto 16px;
+  display: grid; place-items: center; font-size: 30px;
+  background: var(--chip-bg); border: 1px solid var(--chip-line); color: var(--accent-2);
+}
+.empty-state .t1 { font-size: 16px; color: var(--ink); font-weight: 600; }
+.empty-state .t2 { font-size: 13px; margin: 8px 0 20px; line-height: 1.7; }
+.empty-state .cta {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: #fff; border: none; border-radius: 999px; padding: 11px 24px;
+  font-size: 14px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent-2) 45%, transparent);
+  font-family: "Noto Sans SC", sans-serif;
+}
+
+/* ================= 表单（添加/编辑供应商） ================= */
+.form-scroll { flex: 1; overflow-y: auto; background: var(--bg); padding: 12px 16px 24px; }
+.form-group { margin-bottom: 14px; }
+.form-group label {
+  font-size: 12.5px; color: var(--ink-soft); display: flex; justify-content: space-between;
+  margin-bottom: 6px;
+}
+.form-group label .opt { color: var(--ink-faint); font-size: 11px; }
+.form-group input, .form-group textarea {
+  width: 100%; background: var(--paper-2); border: 1px solid var(--divider);
+  border-radius: 11px; padding: 11px 13px; font-size: 13.5px; color: var(--ink);
+  font-family: inherit; line-height: 1.5; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+.form-group input:focus, .form-group textarea:focus {
+  border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--chip-bg);
+}
+.form-group .hint { font-size: 11px; color: var(--ink-faint); margin-top: 5px; line-height: 1.5; }
+.input-wrap { position: relative; }
+.input-wrap .tail-icon {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 34px; height: 34px; border: none; background: transparent; cursor: pointer;
+  color: var(--ink-soft); font-size: 15px; border-radius: 8px;
+}
+.input-wrap .tail-icon:hover { background: var(--paper-3); color: var(--accent); }
+.input-wrap input { padding-right: 42px; }
+.preset-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 16px; }
+.preset {
+  border: 1px solid var(--divider); background: var(--paper-2); color: var(--ink-soft);
+  padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  transition: all .12s; font-family: inherit;
+}
+.preset:hover { border-color: var(--chip-line); color: var(--chip-ink); }
+.preset.sel { background: var(--chip-bg); border-color: var(--accent-2); color: var(--chip-ink); font-weight: 700; }
+.model-row { display: flex; gap: 8px; align-items: stretch; }
+.model-row input { flex: 1; }
+.btn-ghost {
+  border: 1px solid var(--chip-line); background: var(--chip-bg); color: var(--chip-ink);
+  border-radius: 11px; padding: 0 13px; font-size: 12.5px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; font-family: inherit; transition: all .12s;
+}
+.btn-ghost:hover { filter: brightness(1.05); }
+.btn-ghost:disabled { opacity: .5; cursor: default; }
+.suggest-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.test-result {
+  border-radius: 11px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5;
+  margin-bottom: 14px; display: flex; gap: 8px; align-items: flex-start;
+}
+.test-result.ok { background: var(--ok-bg); color: var(--ok); }
+.test-result.err { background: var(--err-bg); color: var(--err); }
+.test-result.loading { background: var(--chip-bg); color: var(--chip-ink); }
+.test-actions { display: flex; gap: 8px; margin-bottom: 14px; }
+.btn-test {
+  flex: 1; border: 1px solid var(--divider); background: var(--paper-2); color: var(--ink);
+  border-radius: 11px; padding: 11px; font-size: 13px; font-weight: 600; cursor: pointer;
+  font-family: inherit; display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.btn-test:hover { border-color: var(--accent-2); color: var(--accent); }
+.btn-primary {
+  width: 100%; background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: #fff; border: none; border-radius: 12px; padding: 13px;
+  font-size: 15px; font-weight: 700; cursor: pointer; letter-spacing: .5px;
+  font-family: "Noto Sans SC", sans-serif;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent-2) 40%, transparent);
+}
+.spin {
+  width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--chip-line);
+  border-top-color: var(--accent-2); animation: spin .9s linear infinite; display: inline-block;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ================= 模型选择抽屉 ================= */
+.dim-layer {
+  position: absolute; inset: 0; background: rgba(0,0,0,.32); z-index: 20;
+  display: flex; align-items: flex-end;
+}
+.sheet {
+  background: var(--paper); border-radius: 22px 22px 0 0; width: 100%;
+  max-height: 86%; display: flex; flex-direction: column;
+  box-shadow: 0 -10px 40px rgba(0,0,0,.28);
+  animation: up .25s ease;
+}
+@keyframes up { from { transform: translateY(40px); opacity: .5; } }
+.sheet .grab { width: 36px; height: 4px; border-radius: 999px; background: var(--divider); margin: 10px auto 6px; flex-shrink: 0; }
+.sheet-head {
+  display: flex; align-items: center; gap: 8px; padding: 4px 16px 10px;
+  border-bottom: 1px solid var(--divider); flex-shrink: 0;
+}
+.sheet-head .st {
+  font-size: 15.5px; font-weight: 700; color: var(--ink); font-family: "Noto Serif SC", serif;
+  flex: 1;
+}
+.sheet-head .ic-btn {
+  width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent;
+  color: var(--ink-soft); cursor: pointer; font-size: 15px;
+}
+.sheet-head .ic-btn:hover { background: var(--paper-2); color: var(--accent); }
+.sheet-search { padding: 10px 14px 6px; flex-shrink: 0; }
+.sheet-search input {
+  width: 100%; background: var(--paper-2); border: 1px solid var(--divider);
+  border-radius: 10px; padding: 9px 12px; font-size: 13px; color: var(--ink);
+  outline: none; font-family: inherit;
+}
+.sheet-search input:focus { border-color: var(--accent-2); }
+.sheet-list { flex: 1; overflow-y: auto; padding: 4px 8px 14px; }
+.prov-head {
+  display: flex; align-items: center; gap: 8px; padding: 12px 10px 6px;
+  font-size: 11.5px; color: var(--ink-soft); letter-spacing: .5px;
+}
+.prov-head .pname { font-weight: 700; color: var(--accent); }
+.prov-head .cnt { margin-left: auto; font-family: "JetBrains Mono", monospace; font-size: 10.5px; }
+.model-item {
+  display: flex; align-items: center; gap: 10px; padding: 11px 12px;
+  border-radius: 11px; cursor: pointer; transition: background .12s;
+}
+.model-item:hover { background: var(--paper-2); }
+.model-item.sel { background: var(--chip-bg); }
+.model-item .m-name {
+  flex: 1; min-width: 0; font-size: 13.5px; color: var(--ink);
+  font-family: "JetBrains Mono", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.model-item .m-tag {
+  font-size: 10px; color: var(--ink-soft); border: 1px solid var(--divider);
+  border-radius: 5px; padding: 1px 5px;
+}
+.model-item .m-check { color: var(--accent-2); font-size: 15px; }
+.sheet-foot {
+  padding: 10px 14px 16px; border-top: 1px solid var(--divider); flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px;
+}
+.sheet-foot .manual {
+  flex: 1; font-size: 12.5px; color: var(--ink-soft); cursor: pointer;
+  display: flex; align-items: center; gap: 6px;
+}
+.sheet-foot .manual:hover { color: var(--accent); }
+.sheet-foot .manage { font-size: 12px; color: var(--chip-ink); font-weight: 600; cursor: pointer; }
+
+/* ================= Agent 对话窗 ================= */
+.chat-head {
+  padding: 8px 8px 8px 14px; background: var(--paper);
+  border-bottom: 1px solid var(--divider); flex-shrink: 0;
+}
+.chat-head .row1 { display: flex; align-items: center; gap: 8px; }
+.chat-head .crest {
+  width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--chip-bg); border: 1px solid var(--chip-line); color: var(--accent-2);
+  font-size: 14px; flex-shrink: 0;
+}
+.chat-head .title {
+  font-family: "Noto Serif SC", serif; font-weight: 700; font-size: 16px; color: var(--ink);
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chat-head .hbtn {
+  width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent;
+  color: var(--ink-soft); cursor: pointer; font-size: 15px; display: grid; place-items: center;
+  flex-shrink: 0;
+}
+.chat-head .hbtn:hover { background: var(--paper-2); color: var(--ink); }
+.chat-head .row2 {
+  display: flex; align-items: center; gap: 8px; margin-top: 7px; padding-right: 4px;
+}
+.chat-head .ctx {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11.5px; color: var(--ink-soft); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chat-head .ctx .ico { color: var(--accent-2); font-size: 12px; }
+.model-chip {
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  flex-wrap: nowrap; white-space: nowrap;
+  background: var(--paper-2); border: 1px solid var(--divider);
+  border-radius: 999px; padding: 3px 9px; font-size: 11px; color: var(--ink-soft);
+  cursor: pointer; transition: all .12s; max-width: 190px; height: 26px;
+  line-height: 1;
+}
+.model-chip:hover { border-color: var(--accent-2); color: var(--accent); }
+.model-chip b {
+  color: var(--ink); font-weight: 600;
+  flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-chip .prov-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+  flex-shrink: 0; display: inline-block;
+}
+.model-chip .chev { flex-shrink: 0; color: var(--ink-soft); font-size: 10px; }
+.status-strip {
+  margin: 8px 12px 0; padding: 8px 11px; border-radius: 9px;
+  background: var(--chip-bg); border: 1px solid var(--chip-line);
+  border-left: 3px solid var(--accent-2);
+  display: flex; align-items: center; gap: 9px; flex-shrink: 0;
+}
+.status-strip.err { background: var(--err-bg); border-color: rgba(178,58,43,.18); border-left-color: var(--err); color: var(--err); }
+.status-strip .s-txt { font-size: 11.5px; color: var(--ink); flex: 1; line-height: 1.45; }
+.status-strip.err .s-txt { color: var(--err); }
+.status-strip .s-btn {
+  border: 1px solid currentColor; background: transparent; color: var(--err);
+  border-radius: 7px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+  white-space: nowrap; font-family: inherit;
+}
+.chat-body { flex: 1; overflow-y: auto; padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
+.turn { display: flex; flex-direction: column; gap: 3px; }
+.turn.user { align-items: flex-end; }
+.turn.bot { align-items: flex-start; }
+.bubble {
+  max-width: 86%; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.65;
+}
+.turn.user .bubble {
+  background: var(--chip-bg); border: 1px solid var(--chip-line); color: var(--ink);
+  border-top-right-radius: 5px;
+}
+.turn.bot .bubble {
+  background: var(--paper-2); border: 1px solid var(--divider); color: var(--ink);
+  border-top-left-radius: 5px; font-family: "Noto Serif SC", serif;
+}
+.meta-line { font-size: 10.5px; color: var(--ink-faint); padding: 0 3px; font-family: "JetBrains Mono", monospace; }
+.tool-card {
+  align-self: stretch; background: var(--paper); border: 1px dashed var(--divider);
+  border-radius: 11px; padding: 8px 11px;
+}
+.tool-card .th { display: flex; align-items: center; gap: 7px; font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: var(--ink-soft); }
+.tool-card .th .ok { margin-left: auto; color: var(--ok); }
+.tool-card .tb { font-size: 12px; color: var(--ink); margin-top: 4px; }
+.tool-card .tb .cta { color: var(--accent); font-weight: 600; font-size: 11.5px; margin-left: 6px; cursor: pointer; }
+.chat-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; gap: 8px; padding: 16px 24px;
+}
+.chat-empty .seal {
+  width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--chip-bg); border: 1px solid var(--chip-line); color: var(--accent-2);
+  font-size: 28px; margin-bottom: 4px;
+}
+.chat-empty h3 { font-family: "Noto Serif SC", serif; font-size: 17px; color: var(--ink); letter-spacing: .5px; }
+.chat-empty p { font-size: 12px; color: var(--ink-soft); line-height: 1.7; }
+.quick-prompts { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; margin-top: 10px; }
+.quick-prompts .qp {
+  border: 1px solid var(--divider); background: var(--paper); color: var(--ink-soft);
+  padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  transition: all .12s;
+}
+.quick-prompts .qp:hover { border-color: var(--accent-2); color: var(--accent); background: var(--chip-bg); }
+.composer {
+  border-top: 1px solid var(--divider); background: var(--paper);
+  padding: 8px 10px 10px; flex-shrink: 0;
+}
+.composer .sugg-row { display: flex; gap: 6px; margin-bottom: 7px; flex-wrap: wrap; }
+.composer .sugg {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--ink-soft); background: var(--paper-2);
+  border: 1px solid var(--divider); padding: 3px 9px; border-radius: 999px; cursor: pointer;
+}
+.composer .sugg:hover { border-color: var(--chip-line); color: var(--accent); }
+.input-row {
+  display: flex; align-items: flex-end; gap: 4px;
+  background: var(--paper-2); border: 1px solid var(--divider);
+  border-radius: 14px; padding: 4px 4px 4px 10px; transition: all .15s;
+}
+.input-row:focus-within { border-color: var(--chip-line); box-shadow: 0 0 0 3px var(--chip-bg); }
+.input-row .field {
+  flex: 1; border: none; background: none; resize: none; outline: none;
+  font-family: inherit; font-size: 13px; color: var(--ink); line-height: 1.5;
+  padding: 7px 0; min-height: 31px;
+}
+.input-row .field::placeholder { color: var(--ink-faint); }
+.input-row .att { width: 30px; height: 30px; border: none; background: transparent; color: var(--ink-faint); font-size: 18px; cursor: pointer; }
+.input-row .send {
+  width: 34px; height: 34px; border: none; border-radius: 11px;
+  background: var(--accent-2); color: #fff; font-size: 15px; cursor: pointer;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent-2) 50%, transparent);
+}
+
+/* ================= 引导页 ================= */
+.onboard-wrap {
+  flex: 1; display: flex; flex-direction: column; justify-content: center;
+  padding: 0 28px; background: var(--bg);
+}
+.onboard-ico {
+  width: 96px; height: 96px; border-radius: 50%; margin: 0 auto 24px;
+  display: grid; place-items: center; font-size: 44px;
+  background: var(--chip-bg); border: 1px solid var(--chip-line); color: var(--accent-2);
+}
+.onboard-title {
+  font-family: "Noto Serif SC", serif; font-size: 24px; font-weight: 700;
+  color: var(--ink); text-align: center; margin-bottom: 12px;
+}
+.onboard-desc { font-size: 13px; color: var(--ink-soft); text-align: center; line-height: 1.7; }
+.onboard-presets {
+  display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 22px 0 24px;
+}
+.onboard-presets .op {
+  border: 1px solid var(--divider); background: var(--paper-2); color: var(--ink);
+  border-radius: 12px; padding: 10px 14px; font-size: 12.5px; cursor: pointer;
+  display: flex; align-items: center; gap: 6px; font-weight: 500;
+}
+.onboard-presets .op:hover { border-color: var(--accent-2); color: var(--accent); }
+.onboard-skip { text-align: center; font-size: 12.5px; color: var(--ink-soft); margin-top: 14px; cursor: pointer; }
+.onboard-skip:hover { color: var(--accent); }
+
+/* ================= 异常态网格 ================= */
+.state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.state-card {
+  background: var(--bg); border: 1px solid var(--divider); border-radius: 16px;
+  padding: 18px; box-shadow: var(--card-shadow);
+}
+.state-card .st-title { font-size: 14px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+.state-card .st-desc { font-size: 12px; color: var(--ink-soft); margin-bottom: 12px; line-height: 1.6; }
+.mock-box {
+  border: 1px solid var(--divider); border-radius: 12px; background: var(--paper);
+  padding: 12px; font-size: 12px; color: var(--ink-soft);
+}
+.mock-box .editor {
+  background: var(--paper-2); border: 1px solid var(--divider); border-radius: 11px;
+  padding: 9px 11px; color: var(--ink-faint); font-size: 12px; margin-top: 6px;
+}
+.mini-strip {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px;
+  font-size: 11.5px; line-height: 1.4;
+}
+.mini-strip.warn { background: var(--warn-bg); color: var(--warn); }
+.mini-strip.err { background: var(--err-bg); color: var(--err); }
+.mini-strip.ok { background: var(--ok-bg); color: var(--ok); }
+.mini-strip .grow { flex: 1; }
+.mini-strip button {
+  border: 1px solid currentColor; background: transparent; color: inherit;
+  border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; font-family: inherit;
+}
+
+/* ================= 总览 / 表格 ================= */
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 20px; }
+.principle { background: var(--bg); border: 1px solid var(--divider); border-radius: 14px; padding: 18px; box-shadow: var(--card-shadow); }
+.principle .pic { font-size: 23px; margin-bottom: 8px; }
+.principle h4 { font-size: 14.5px; color: var(--ink); margin-bottom: 6px; }
+.principle p { font-size: 12.5px; color: var(--ink-soft); line-height: 1.65; }
+.flowmap { margin-top: 26px; background: var(--bg); border: 1px solid var(--divider); border-radius: 16px; padding: 22px; box-shadow: var(--card-shadow); }
+.flowmap h3 { font-size: 15px; color: var(--accent); margin-bottom: 16px; }
+.flow-lanes { display: flex; flex-direction: column; gap: 12px; }
+.flow-lane { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-lane .stage { font-size: 11.5px; color: var(--ink-soft); width: 72px; flex-shrink: 0; text-align: right; }
+.flow-node {
+  border: 1.5px solid var(--divider); background: var(--paper); color: var(--ink);
+  font-size: 12.5px; padding: 6px 13px; border-radius: 10px; cursor: pointer; transition: all .15s;
+}
+.flow-node:hover { border-color: var(--accent-2); color: var(--accent); }
+.flow-node.hot { border-color: var(--accent-2); background: var(--chip-bg); color: var(--chip-ink); font-weight: 700; }
+.flow-arrow { color: var(--ink-soft); opacity: .6; font-size: 13px; }
+.meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 840px) { .meta-grid { grid-template-columns: 1fr; } }
+.meta-box { background: var(--bg); border: 1px solid var(--divider); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); }
+.meta-box h3 { font-size: 15px; color: var(--accent); margin-bottom: 12px; }
+.meta-box ul { padding-left: 18px; font-size: 13px; color: var(--ink-soft); }
+.meta-box ul li { margin-bottom: 8px; line-height: 1.6; }
+.meta-box ul li b { color: var(--ink); }
+table.dep { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+table.dep th, table.dep td { border-bottom: 1px solid var(--divider); padding: 9px 10px; text-align: left; vertical-align: top; }
+table.dep th { color: var(--ink-soft); font-weight: 600; font-size: 11.5px; letter-spacing: .5px; }
+table.dep td b { color: var(--ink); }
+kbd {
+  background: var(--paper-2); border: 1px solid var(--divider); border-radius: 5px;
+  padding: 1px 6px; font-size: 11.5px; color: var(--ink); font-family: "JetBrains Mono", monospace;
+}
+</style>
+</head>
+<body data-theme="light">
+
+<div class="topbar">
+  <h1>直连 AI 供应商 · UI 设计稿<small>Whimread 随心阅读 — 点击琥珀色元素可跳转，右上角切暗色</small></h1>
+  <div class="spacer"></div>
+  <div class="screen-nav">
+    <button data-goto="s1">供应商管理</button>
+    <button data-goto="s2">添加供应商</button>
+    <button data-goto="s3">模型选择</button>
+    <button data-goto="s4">对话窗</button>
+    <button data-goto="s5">首次引导</button>
+    <button data-goto="s6">异常态</button>
+    <button data-goto="s7">后端依赖处置</button>
+  </div>
+  <button class="theme-toggle" id="themeBtn">🌙 暗夜书馆</button>
+</div>
+
+<div class="wrap">
+
+  <!-- ================= 总览 ================= -->
+  <div class="section" id="overview">
+    <div class="section-head">
+      <span class="no">总览</span>
+      <h2>设计原则与交互流程</h2>
+    </div>
+    <p class="section-sub">去掉打包后端依赖：客户端直接连接用户自己的 OpenAI 兼容 LLM 供应商。可配置多个供应商、随时切换；供应商支持查询模型列表时自动拉取，不支持时手动输入。</p>
+
+    <div class="principles">
+      <div class="principle">
+        <div class="pic">🔌</div>
+        <h4>直连 · 无中转</h4>
+        <p>请求从设备直达供应商（baseUrl + /chat/completions，SSE 流式与工具调用协议不变）；Key 只存在本机安全存储。</p>
+      </div>
+      <div class="principle">
+        <div class="pic">🗂️</div>
+        <h4>多供应商 · 一键切换</h4>
+        <p>供应商管理页集中增删改；对话内点模型 chip 打开统一抽屉，跨供应商直接选任意模型（选模型即切供应商）。</p>
+      </div>
+      <div class="principle">
+        <div class="pic">🔎</div>
+        <h4>模型自动发现</h4>
+        <p>支持 <span class="mono">GET {baseUrl}/models</span> 的供应商自动列出模型；不支持的（或拉取失败）退回手动输入模型 ID + 常用建议。</p>
+      </div>
+      <div class="principle">
+        <div class="pic">🩺</div>
+        <h4>可诊断 · 可自愈</h4>
+        <p>保存前可「测试连接」；对话报错分型给动作按钮（改 Key / 重选模型 / 重试），不再只有一条裸错误文案。</p>
+      </div>
+    </div>
+
+    <div class="flowmap">
+      <h3>交互流程图（点击节点跳到对应画面）</h3>
+      <div class="flow-lanes">
+        <div class="flow-lane">
+          <span class="stage">配置</span>
+          <button class="flow-node" data-goto="s1">设置 → AI 供应商</button><span class="flow-arrow">→</span>
+          <button class="flow-node hot" data-goto="s2">添加供应商（预设/表单/测试连接/拉模型）</button><span class="flow-arrow">→</span>
+          <button class="flow-node" data-goto="s1">保存并设为当前</button>
+        </div>
+        <div class="flow-lane">
+          <span class="stage">切换</span>
+          <button class="flow-node" data-goto="s1">管理页点选供应商</button><span class="flow-arrow">／</span>
+          <button class="flow-node" data-goto="s3">对话内点模型 chip → 模型抽屉</button><span class="flow-arrow">→</span>
+          <button class="flow-node" data-goto="s4">立刻生效（后续请求）</button>
+        </div>
+        <div class="flow-lane">
+          <span class="stage">使用</span>
+          <button class="flow-node" data-goto="s4">Agent 对话窗</button><span class="flow-arrow">→</span>
+          <button class="flow-node" data-goto="s4">空状态快捷提示 / 建议 chip</button><span class="flow-arrow">→</span>
+          <button class="flow-node" data-goto="s4">流式回复 · 工具卡 · 重试条</button>
+        </div>
+        <div class="flow-lane">
+          <span class="stage">首次</span>
+          <button class="flow-node" data-goto="s5">引导页「连接你的 AI」</button><span class="flow-arrow">→</span>
+          <button class="flow-node" data-goto="s2">配置供应商</button><span class="flow-arrow">／</span>
+          <button class="flow-node" data-goto="s5">稍后再配（先体验阅读）</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S1 供应商管理 ================= -->
+  <div class="section card" id="s1">
+    <div class="section-head">
+      <span class="no">画面 1</span>
+      <h2>设置 → AI 供应商（管理中心）</h2>
+      <span class="route">入口：设置 → AI 组首项</span>
+    </div>
+    <p class="section-sub">一个页面管完：当前生效的供应商置顶成卡片；下面列出全部供应商，点选即切换；右上「+」或底部按钮添加。</p>
+    <div class="duo">
+      <div class="mock-area phone-row">
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="appbar">
+                <div class="icon">←</div>
+                <div class="title serif">AI 供应商</div>
+                <div class="icon" data-goto="s2">＋</div>
+              </div>
+              <div class="page-scroll">
+                <div class="active-card">
+                  <span class="tag">当前使用</span>
+                  <div class="prov-name serif">DeepSeek</div>
+                  <div class="prov-url">https://api.deepseek.com/v1</div>
+                  <div class="status-row">
+                    <span class="chip ok sm"><span class="dot-ok"></span>已连接 · 42ms</span>
+                    <span class="chip plain sm">3 个模型</span>
+                  </div>
+                  <div class="model-line">
+                    <span>当前模型</span>
+                    <b class="mono">deepseek-chat</b>
+                    <span style="margin-left:auto;color:var(--accent);font-weight:600">切换 ›</span>
+                  </div>
+                </div>
+
+                <div class="sec-label"><span>全部供应商</span><span>3 个</span></div>
+                <div class="provider-list">
+                  <div class="provider-item active">
+                    <div class="radio">✓</div>
+                    <div class="p-info">
+                      <div class="p-name">DeepSeek</div>
+                      <div class="p-meta">deepseek-chat · api.deepseek.com</div>
+                    </div>
+                    <div class="p-more">⋮</div>
+                  </div>
+                  <div class="provider-item">
+                    <div class="radio">✓</div>
+                    <div class="p-info">
+                      <div class="p-name">硅基流动</div>
+                      <div class="p-meta">Qwen/Qwen2.5-72B-Instruct · api.siliconflow.cn</div>
+                    </div>
+                    <div class="p-more">⋮</div>
+                  </div>
+                  <div class="provider-item">
+                    <div class="radio">✓</div>
+                    <div class="p-info">
+                      <div class="p-name">OpenRouter</div>
+                      <div class="p-meta">anthropic/claude-3.5-sonnet · openrouter.ai</div>
+                    </div>
+                    <div class="p-more">⋮</div>
+                  </div>
+                </div>
+
+                <div class="privacy-note">
+                  <span>🔒</span>
+                  <span>API Key 仅保存在本机安全存储（Keystore / Keychain），不会上传到任何服务器，也不会写入应用日志。</span>
+                </div>
+              </div>
+              <button class="bottom-fab" data-goto="s2">＋ 添加供应商</button>
+            </div>
+          </div>
+          <div class="phone-label">管理中心 · <b>当前使用卡片 + 列表</b></div>
+        </div>
+
+        <div>
+          <div class="phone mini">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="appbar">
+                <div class="icon">←</div>
+                <div class="title serif">AI 供应商</div>
+                <div class="icon" data-goto="s2">＋</div>
+              </div>
+              <div class="empty-state">
+                <div class="glyph">🔌</div>
+                <div class="t1 serif">还没有配置 AI 供应商</div>
+                <div class="t2">添加你自己的 OpenAI 兼容<br>供应商后即可使用全部 AI 能力。</div>
+                <button class="cta" data-goto="s2">＋ 添加供应商</button>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">空态 · <b>引导添加</b></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h3>交互逻辑</h3>
+        <ol>
+          <li><b>当前使用卡片</b>：置顶展示激活供应商的名称、地址、连通状态（最近一次测试/请求结果）、模型数与当前模型；点「切换 ›」直达模型抽屉（画面 3）。</li>
+          <li><b>列表点选</b>：点任一行左侧圆点即切换为当前供应商（立即持久化，后续所有 AI 请求生效，无需重启）。</li>
+          <li><b>行尾 ⋮ 菜单</b>：编辑 / 复制一份 / 测试连接 / 删除（删除当前供应商时先弹确认，若还有其它供应商则自动切换到第一条）。</li>
+          <li><b>添加</b>：右上 ＋ 与底部按钮同一入口 → 画面 2。</li>
+          <li><b>设置页入口</b>：原「AI 模型选择」+「点 Star 补充额度」两项合并为一项「AI 供应商」，副标题显示「当前：DeepSeek · deepseek-chat」；无供应商时显示「点击配置 AI 供应商」。</li>
+        </ol>
+        <div class="tip"><b>与旧版差异</b>：托管模式的「额度徽标 / Star 兑换 / 后端模型目录」全部移除；模型与供应商的选择合并到同一套本机配置里。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S2 添加/编辑供应商 ================= -->
+  <div class="section card" id="s2">
+    <div class="section-head">
+      <span class="no">画面 2</span>
+      <h2>添加 / 编辑供应商</h2>
+      <span class="route">表单 + 预设 + 测试连接 + 拉取模型</span>
+    </div>
+    <p class="section-sub">顶部常见供应商预设一键填入地址；Key 默认掩码，可切换查看；「测试连接」和「拉取模型」是可选的辅助动作，不阻塞保存。</p>
+    <div class="duo">
+      <div class="mock-area phone-row">
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="appbar">
+                <div class="icon">←</div>
+                <div class="title serif">添加供应商</div>
+              </div>
+              <div class="form-scroll">
+                <div class="preset-row" id="presetRow">
+                  <button class="preset sel" data-name="DeepSeek" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+                  <button class="preset" data-name="OpenAI" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+                  <button class="preset" data-name="硅基流动" data-url="https://api.siliconflow.cn/v1" data-model="Qwen/Qwen2.5-72B-Instruct">硅基流动</button>
+                  <button class="preset" data-name="OpenRouter" data-url="https://openrouter.ai/api/v1" data-model="anthropic/claude-3.5-sonnet">OpenRouter</button>
+                  <button class="preset" data-name="自定义" data-url="" data-model="">自定义</button>
+                </div>
+
+                <div class="form-group">
+                  <label><span>名称</span><span class="opt">必填</span></label>
+                  <input id="fName" value="DeepSeek" placeholder="给这个供应商起个名字">
+                </div>
+                <div class="form-group">
+                  <label><span>API 地址（Base URL）</span><span class="opt">必填 · OpenAI 兼容</span></label>
+                  <input id="fUrl" class="mono" value="https://api.deepseek.com/v1" placeholder="https://api.example.com/v1">
+                  <div class="hint">客户端请求 <span class="mono">{地址}/chat/completions</span> 与 <span class="mono">{地址}/models</span></div>
+                </div>
+                <div class="form-group">
+                  <label><span>API Key</span><span class="opt">必填</span></label>
+                  <div class="input-wrap">
+                    <input id="fKey" type="password" value="sk-8f2c1a7d9e4b6c3a0f5e7d2b9c1a4e" placeholder="sk-...">
+                    <button class="tail-icon" id="eyeBtn" title="显示/隐藏">👁</button>
+                  </div>
+                  <div class="hint">仅保存在本机安全存储，不会上传；编辑时留空表示保持不变。</div>
+                </div>
+                <div class="form-group">
+                  <label><span>默认模型</span><span class="opt">可留空稍后选</span></label>
+                  <div class="model-row">
+                    <input id="fModel" class="mono" value="deepseek-chat" placeholder="例如 deepseek-chat">
+                    <button class="btn-ghost" id="fetchBtn">拉取模型</button>
+                  </div>
+                  <div class="hint" id="fetchHint">拉取后可直接点选，也可手动输入模型 ID</div>
+                  <div class="suggest-row" id="suggestRow" style="display:none">
+                    <span class="chip sm" data-model="deepseek-chat" style="cursor:pointer">deepseek-chat ✓</span>
+                    <span class="chip sm plain" data-model="deepseek-reasoner" style="cursor:pointer">deepseek-reasoner</span>
+                    <span class="chip sm plain" data-model="deepseek-v3" style="cursor:pointer">deepseek-v3</span>
+                  </div>
+                </div>
+
+                <div class="test-actions">
+                  <button class="btn-test" id="testBtn">⚡ 测试连接</button>
+                </div>
+                <div id="testResultWrap" style="display:none"></div>
+
+                <button class="btn-primary">保存并设为当前</button>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">添加表单 · <b>预设 + 测试连接 + 拉模型</b></div>
+        </div>
+
+        <div>
+          <div class="phone mini">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="appbar">
+                <div class="icon">←</div>
+                <div class="title serif">编辑供应商</div>
+              </div>
+              <div class="form-scroll">
+                <div class="form-group">
+                  <label><span>名称</span></label>
+                  <input value="DeepSeek">
+                </div>
+                <div class="form-group">
+                  <label><span>API 地址（Base URL）</span></label>
+                  <input class="mono" value="https://api.deepseek.com/v1">
+                </div>
+                <div class="form-group">
+                  <label><span>API Key</span><span class="opt">已保存</span></label>
+                  <div class="input-wrap">
+                    <input type="password" value="sk-••••••••••••••••7f3a" placeholder="留空表示保持不变">
+                    <button class="tail-icon">👁</button>
+                  </div>
+                  <div class="hint">留空表示保持不变；输入新 Key 将覆盖已保存的旧 Key。</div>
+                </div>
+                <div class="form-group">
+                  <label><span>默认模型</span></label>
+                  <div class="model-row">
+                    <input class="mono" value="deepseek-reasoner">
+                    <button class="btn-ghost">拉取模型</button>
+                  </div>
+                </div>
+                <div class="test-result ok">
+                  <span>✓</span><span>连接成功 · 发现 3 个模型 · 320ms</span>
+                </div>
+                <button class="btn-primary">保存修改</button>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">编辑态 · <b>Key 掩码 + 留空不改</b></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h3>交互逻辑</h3>
+        <ol>
+          <li><b>预设</b>：点击即填「名称 + Base URL + 建议默认模型」；选「自定义」清空地址让用户手填。预设只是输入助手，不改协议。</li>
+          <li><b>测试连接</b>：调 <span class="mono">GET {baseUrl}/models</span>（带 Bearer Key）——成功显示「连接成功 · 发现 N 个模型 · 耗时」；401 显示「API Key 无效或已过期」；超时/域名错误显示对应文案。测试只作参考，不阻止保存。</li>
+          <li><b>拉取模型</b>：成功后把模型列成可点 chip，点一下填入「默认模型」；若该供应商不返回模型列表（或网络失败），提示「该供应商不支持模型列表查询，请手动输入模型 ID」并保留输入框。</li>
+          <li><b>Key 安全</b>：输入框默认 password + 眼睛切换；存入 flutter_secure_storage，编辑时以掩码显示，留空保持原值；日志与导出中不出现 Key 明文。</li>
+          <li><b>保存</b>：新供应商首条自动设为当前；编辑不改变「当前」归属（除非明确点击「保存并设为当前」）。</li>
+        </ol>
+        <div class="tip"><b>为什么不需要「测试模型」</b>：大多数 OpenAI 兼容供应商的模型列表接口就是 <span class="mono">GET /models</span>，与真实请求使用同一 Base URL 和 Key，测试连接成功即代表地址、鉴权、协议三件事都通。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S3 模型选择抽屉 ================= -->
+  <div class="section card" id="s3">
+    <div class="section-head">
+      <span class="no">画面 3</span>
+      <h2>模型选择抽屉（对话内 / 设置内共用）</h2>
+      <span class="route">对话顶栏模型 chip 的落点</span>
+    </div>
+    <p class="section-sub">按供应商分组展示模型，可搜索；点任一模型 = 切换该供应商 + 设置该模型，一步到位。支持手动输入模型 ID。</p>
+    <div class="duo">
+      <div class="mock-area phone-row">
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="chat-head" style="opacity:.45">
+                <div class="row1">
+                  <div class="crest">✒</div>
+                  <div class="title">写作助手</div>
+                  <button class="hbtn">⋮</button>
+                  <button class="hbtn">⛶</button>
+                  <button class="hbtn">＋</button>
+                  <button class="hbtn">✕</button>
+                </div>
+                <div class="row2">
+                  <span class="ctx"><span class="ico">📖</span>阅读《云海仙途》· 第12章</span>
+                </div>
+              </div>
+              <div class="chat-body" style="opacity:.35">
+                <div class="turn user"><div class="bubble">把这一章的结尾改得悬疑一点。</div></div>
+                <div class="turn bot"><div class="bubble">已重写结尾……</div></div>
+              </div>
+              <div class="dim-layer">
+                <div class="sheet">
+                  <div class="grab"></div>
+                  <div class="sheet-head">
+                    <span class="st">选择模型</span>
+                    <button class="ic-btn" title="刷新模型列表">↻</button>
+                    <button class="ic-btn" title="关闭">✕</button>
+                  </div>
+                  <div class="sheet-search">
+                    <input class="search-input" placeholder="搜索模型名称…">
+                  </div>
+                  <div class="sheet-list" id="modelList">
+                    <div class="prov-head"><span class="pname">DeepSeek</span><span>api.deepseek.com</span><span class="cnt">3</span></div>
+                    <div class="model-item sel" data-name="deepseek-chat deepseek">
+                      <span class="m-name">deepseek-chat</span>
+                      <span class="m-tag">当前</span>
+                      <span class="m-check">✓</span>
+                    </div>
+                    <div class="model-item" data-name="deepseek-reasoner deepseek">
+                      <span class="m-name">deepseek-reasoner</span>
+                      <span class="m-tag">推理</span>
+                    </div>
+                    <div class="model-item" data-name="deepseek-v3 deepseek">
+                      <span class="m-name">deepseek-v3</span>
+                    </div>
+
+                    <div class="prov-head"><span class="pname">硅基流动</span><span>api.siliconflow.cn</span><span class="cnt">2</span></div>
+                    <div class="model-item" data-name="Qwen/Qwen2.5-72B-Instruct qwen 硅基流动">
+                      <span class="m-name">Qwen/Qwen2.5-72B-Instruct</span>
+                    </div>
+                    <div class="model-item" data-name="deepseek-ai/DeepSeek-V3 硅基流动">
+                      <span class="m-name">deepseek-ai/DeepSeek-V3</span>
+                    </div>
+
+                    <div class="prov-head"><span class="pname">OpenRouter</span><span>openrouter.ai</span><span class="cnt">2</span></div>
+                    <div class="model-item" data-name="anthropic/claude-3.5-sonnet claude openrouter">
+                      <span class="m-name">anthropic/claude-3.5-sonnet</span>
+                    </div>
+                    <div class="model-item" data-name="google/gemini-2.0-flash gemini openrouter">
+                      <span class="m-name">google/gemini-2.0-flash</span>
+                    </div>
+                  </div>
+                  <div class="sheet-foot">
+                    <span class="manual">✎ 手动输入模型 ID…</span>
+                    <span class="manage" data-goto="s1">管理供应商 ›</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">模型抽屉 · <b>跨供应商选模型 = 切换</b></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h3>交互逻辑</h3>
+        <ol>
+          <li><b>分组</b>：每个供应商一段标题（名称 + 域名 + 模型数），下面是它的模型；当前激活模型带 ✓ 与「当前」标记。</li>
+          <li><b>点选</b>：点任一行 → 立即把该供应商设为当前 + 模型写为该行模型 → 关抽屉 + Toast「已切换到 硅基流动 · Qwen/Qwen2.5-72B-Instruct」。</li>
+          <li><b>刷新 ↻</b>：对所有供应商重新拉取 <span class="mono">/models</span>（带本地缓存兜底，失败保留旧列表并轻提示）；单个供应商拉取失败时在该分组内显示「无法获取模型列表 · 手输模型 ID」。</li>
+          <li><b>搜索</b>：本地按模型名过滤（含供应商名也可命中）。</li>
+          <li><b>手动输入模型 ID</b>：底部按钮弹一个输入框，保存后作为当前供应商的模型（用于不支持 /models 的供应商）。</li>
+          <li><b>管理供应商 ›</b>：跳转画面 1（设置内打开时该链接省略）。</li>
+        </ol>
+        <div class="tip"><b>抽屉打开时自动刷新一次</b>：与旧版模型抽屉一致，保证新加的供应商和模型立刻可见；目录有 5 分钟缓存，刷新并发进行不阻塞展示。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S4 Agent 对话窗（重做） ================= -->
+  <div class="section card" id="s4">
+    <div class="section-head">
+      <span class="no">画面 4</span>
+      <h2>Agent 对话窗口 — 重做</h2>
+      <span class="route">主界面</span>
+    </div>
+    <p class="section-sub">顶栏瘦身：上下文行右侧直接放「供应商 · 模型」chip（替代旧的独立 chip 行 + 额度徽标）；空状态给出三个可点的快捷提示；报错条带动作按钮。</p>
+    <div class="duo">
+      <div class="mock-area phone-row">
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="chat-head">
+                <div class="row1">
+                  <div class="crest">✒</div>
+                  <div class="title">写作助手</div>
+                  <button class="hbtn" title="场景与设置">⋮</button>
+                  <button class="hbtn" title="全屏">⛶</button>
+                  <button class="hbtn" title="新建会话">＋</button>
+                  <button class="hbtn" title="关闭">✕</button>
+                </div>
+                <div class="row2">
+                  <span class="ctx"><span class="ico">📖</span>阅读《云海仙途》· 第12章</span>
+                  <span class="model-chip" data-goto="s3" title="切换模型"><span class="prov-dot"></span><span>DeepSeek ·</span><b>deepseek-chat</b><span class="chev">▾</span></span>
+                </div>
+              </div>
+              <div class="chat-body">
+                <div class="turn user">
+                  <div class="bubble">把第 12 章结尾改得悬疑一点，保留原来的节奏。</div>
+                  <div class="meta-line">14:02</div>
+                </div>
+                <div class="turn bot">
+                  <div class="bubble">已重写结尾——主角发现信纸背面的字迹，竟与三年前那封未寄出的信一模一样。<br><br>保留了你原有的呼吸感，只在末段轻轻一转。</div>
+                  <div class="meta-line">写作助手 · 14:02</div>
+                </div>
+                <div class="tool-card">
+                  <div class="th"><span>✎ update_chapter_content</span><span class="ok">✓ done</span></div>
+                  <div class="tb">已写入第 12 章 · 2,184 字 <span class="cta">查看章节 ›</span></div>
+                </div>
+                <div class="turn bot">
+                  <div class="bubble">需要我为这个悬念配一张插图吗？</div>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="sugg-row">
+                  <span class="sugg">✨ 续写本章</span>
+                  <span class="sugg">👤 人物卡</span>
+                  <span class="sugg">🖼 场景插图</span>
+                </div>
+                <div class="input-row">
+                  <textarea class="field" rows="1" placeholder="和写作助手说点什么…"></textarea>
+                  <button class="att" title="添加图片">＋</button>
+                  <button class="send" title="发送">➤</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">对话 · <b>顶栏合并 + 模型 chip 常驻</b></div>
+        </div>
+
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="chat-head">
+                <div class="row1">
+                  <div class="crest">✒</div>
+                  <div class="title">写作助手</div>
+                  <button class="hbtn">⋮</button>
+                  <button class="hbtn">⛶</button>
+                  <button class="hbtn">＋</button>
+                  <button class="hbtn">✕</button>
+                </div>
+                <div class="row2">
+                  <span class="ctx"><span class="ico">📖</span>阅读《云海仙途》· 第12章</span>
+                  <span class="model-chip"><span class="prov-dot"></span><span>DeepSeek ·</span><b>deepseek-chat</b><span class="chev">▾</span></span>
+                </div>
+              </div>
+              <div class="chat-empty">
+                <div class="seal">✒</div>
+                <h3>开始今天的写作</h3>
+                <p>告诉我你想写什么，或从下方提示开始一段新的章节。</p>
+                <div class="quick-prompts">
+                  <span class="qp">✨ 续写本章</span>
+                  <span class="qp">🔖 给这章写个番外</span>
+                  <span class="qp">👤 梳理本章人物关系</span>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="input-row">
+                  <textarea class="field" rows="1" placeholder="和写作助手说点什么…"></textarea>
+                  <button class="att">＋</button>
+                  <button class="send">➤</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">空状态 · <b>可点快捷提示</b></div>
+        </div>
+
+        <div>
+          <div class="phone mini">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="chat-head">
+                <div class="row1">
+                  <div class="crest">✒</div>
+                  <div class="title">写作助手</div>
+                  <button class="hbtn">⋮</button>
+                  <button class="hbtn">✕</button>
+                </div>
+                <div class="row2">
+                  <span class="ctx"><span class="ico">📖</span>阅读《云海仙途》· 第12章</span>
+                  <span class="model-chip"><span class="prov-dot"></span><span>DeepSeek ·</span><b>deepseek-chat</b><span class="chev">▾</span></span>
+                </div>
+              </div>
+              <div class="status-strip err">
+                <span class="s-txt">API Key 无效或已过期（401）</span>
+                <button class="s-btn">修改供应商</button>
+                <button class="s-btn">重试</button>
+              </div>
+              <div class="chat-body">
+                <div class="turn user"><div class="bubble">再帮我把这段场景写得冷一点。</div></div>
+                <div class="turn bot"><div class="bubble" style="opacity:.5">（等待重新生成…）</div></div>
+              </div>
+              <div class="composer" style="opacity:.55">
+                <div class="input-row">
+                  <textarea class="field" rows="1" placeholder="和写作助手说点什么…"></textarea>
+                  <button class="att">＋</button>
+                  <button class="send">➤</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">错误态 · <b>分型文案 + 动作按钮</b></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h3>交互逻辑</h3>
+        <ol>
+          <li><b>顶栏两行</b>：第一行 = 图标 + 场景名 + 场景菜单（⋮，含切场景 / 会话历史 / 管理供应商）/ 全屏 / 新建 / 关闭；第二行 = 阅读上下文（可点换书）+ 模型 chip（可点开模型抽屉）。</li>
+          <li><b>模型 chip</b>：显示「供应商名 · 模型名」，前带绿色/红色小圆点表示最近一次请求健康状态；点击直达画面 3。未配置任何供应商时 chip 变为「未配置 AI ›」，点击跳转供应商管理。</li>
+          <li><b>空状态</b>：三个快捷提示（续写本章 / 给这章写个番外 / 梳理本章人物关系）点一下直接填入输入框并聚焦（不自动发送，给用户修改余地）。</li>
+          <li><b>输入区</b>：有内容时隐藏建议 chip 行（避免拥挤），空时显示 3 个快捷操作；发送按钮在有文字或附件时点亮。</li>
+          <li><b>错误条</b>：按错误类型给出动作：401/403 → 「修改供应商」+「重试」；404/模型不存在 → 「切换模型」+「重试」；网络/超时 → 自动重试条（保留倒计时）+ 停止；未配置供应商 → 「配置 AI 供应商」。</li>
+          <li><b>移除</b>：QuotaBadge（AI 剩余点数）与 402 额度耗尽专门分支全部删除。</li>
+        </ol>
+        <div class="tip"><b>为什么把 chip 并入第二行</b>：旧版 header 占三行（标题 / 上下文 / chip 行），聊天内容区被压到很短；合并后省出 ~28px 高度给消息流，且「当前在用哪个模型」紧挨上下文，语义更连贯。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S5 首次引导 ================= -->
+  <div class="section card" id="s5">
+    <div class="section-head">
+      <span class="no">画面 5</span>
+      <h2>首次启动引导 — AI 配置步骤</h2>
+      <span class="route">Onboarding 第 2 步</span>
+    </div>
+    <p class="section-sub">旧文案「AI 已内置就绪」不再成立（不再有托管后端）。改为「连接你的 AI 供应商」：可当场配置，也可先跳过体验阅读与抓书。</p>
+    <div class="duo">
+      <div class="mock-area phone-row">
+        <div>
+          <div class="phone">
+            <div class="statusbar"><span>9:41</span><span>▾ 🔋</span></div>
+            <div class="screen-body">
+              <div class="appbar" style="border:none;background:transparent">
+                <div style="flex:1"></div>
+                <div style="padding:10px 14px;font-size:13px;color:var(--ink-soft)">跳过</div>
+              </div>
+              <div class="onboard-wrap">
+                <div class="onboard-ico">🔌</div>
+                <div class="onboard-title">连接你的 AI 供应商</div>
+                <div class="onboard-desc">
+                  随心阅读不内置 AI 账号——用你自己的<br>OpenAI 兼容供应商，Key 只保存在本机。
+                </div>
+                <div class="onboard-presets">
+                  <span class="op">🐋 DeepSeek</span>
+                  <span class="op">⚡ OpenAI</span>
+                  <span class="op">🔷 硅基流动</span>
+                  <span class="op">✎ 自定义</span>
+                </div>
+                <button class="btn-primary" data-goto="s2">配置供应商</button>
+                <div class="onboard-skip">稍后再配，先体验阅读与抓书 →</div>
+              </div>
+              <div style="padding:12px 24px 20px">
+                <div style="display:flex;justify-content:center;gap:6px">
+                  <span style="width:8px;height:8px;border-radius:4px;background:var(--divider)"></span>
+                  <span style="width:24px;height:8px;border-radius:4px;background:var(--accent-2)"></span>
+                  <span style="width:8px;height:8px;border-radius:4px;background:var(--divider)"></span>
+                  <span style="width:8px;height:8px;border-radius:4px;background:var(--divider)"></span>
+                  <span style="width:8px;height:8px;border-radius:4px;background:var(--divider)"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-label">引导第 2 步 · <b>可配置 · 可跳过</b></div>
+        </div>
+      </div>
+      <div class="notes">
+        <h3>交互逻辑</h3>
+        <ol>
+          <li><b>四个预设入口</b>：点任一预设直接进入添加供应商页并预填该预设（表单自动带上名称/地址/建议模型）。</li>
+          <li><b>「配置供应商」</b>：进入添加表单；保存成功返回引导页并自动前进到下一步。</li>
+          <li><b>「稍后再配」</b>：继续走完引导进入书架；之后首次触发 AI 能力时若仍无供应商，会弹出引导卡片直达供应商管理。</li>
+          <li><b>第 5 步文案</b>：旧版「AI 能力已内置，开箱即用。模型与额度可在设置中管理」改为「阅读与抓书已就绪。随时可在「设置 → AI 供应商」接入你的 AI 模型。」</li>
+        </ol>
+        <div class="tip"><b>守卫</b>：已有供应商的升级老用户不会看到此步（引导只在首次安装时出现）；升级后其旧「托管模型选择」状态被忽略，显示为空配置引导。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S6 异常与边界态 ================= -->
+  <div class="section card" id="s6">
+    <div class="section-head">
+      <span class="no">画面 6</span>
+      <h2>异常与边界态合集</h2>
+      <span class="route">兜底体验</span>
+    </div>
+    <p class="section-sub">所有失败都要有出口：告诉用户哪里出了问题，给出下一步动作。</p>
+    <div class="state-grid">
+      <div class="state-card">
+        <div class="st-title">未配置供应商时打开对话</div>
+        <div class="st-desc">空状态替换为配置引导，不展示无法工作的输入框。</div>
+        <div class="mock-box" style="text-align:center;padding:22px 12px">
+          <div style="font-size:28px;margin-bottom:6px">🔌</div>
+          <div class="serif" style="font-size:14.5px;color:var(--ink);font-weight:600">还没有可用的 AI 供应商</div>
+          <div style="font-size:11.5px;color:var(--ink-soft);margin:6px 0 12px;line-height:1.6">配置一个 OpenAI 兼容供应商，<br>即可使用写作助手与阅读增强。</div>
+          <button class="cta" style="border:none;border-radius:999px;padding:8px 18px;font-size:12.5px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--accent-2),var(--accent));cursor:pointer" data-goto="s2">配置 AI 供应商</button>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">401 / 403：Key 无效</div>
+        <div class="st-desc">停止自动重试（重试无意义），错误条上直接给修复入口。</div>
+        <div class="mock-box">
+          <div class="mini-strip err">
+            <span class="grow">API Key 无效或已过期（401）</span>
+            <button>修改供应商</button>
+            <button>重试</button>
+          </div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">404：模型不存在</div>
+        <div class="st-desc">供应商返回模型未找到；引导重选模型而不是改 Key。</div>
+        <div class="mock-box">
+          <div class="mini-strip warn">
+            <span class="grow">当前供应商没有模型 <span class="mono">deepseek-xx</span>（404）</span>
+            <button>切换模型</button>
+            <button>重试</button>
+          </div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">拉取模型列表失败</div>
+        <div class="st-desc">供应商不支持 <span class="mono">/models</span> 或网络异常时，退回手动输入。</div>
+        <div class="mock-box">
+          <div style="font-size:11.5px;color:var(--ink-soft);margin-bottom:8px">默认模型</div>
+          <div style="display:flex;gap:6px">
+            <div style="flex:1;background:var(--paper-2);border:1px solid var(--divider);border-radius:9px;padding:8px 10px;color:var(--ink);font-family:monospace;font-size:12px">输入模型 ID</div>
+            <div style="border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--chip-ink);border-radius:9px;padding:8px 10px;font-size:11.5px;font-weight:600">拉取模型</div>
+          </div>
+          <div class="mini-strip warn" style="margin-top:8px">
+            <span class="grow">该供应商不支持模型列表查询，请手动输入模型 ID</span>
+          </div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">测试连接三态</div>
+        <div class="st-desc">表单内的连接测试反馈：进行中 / 成功 / 失败。</div>
+        <div class="mock-box" style="display:flex;flex-direction:column;gap:6px">
+          <div class="mini-strip" style="background:var(--chip-bg);color:var(--chip-ink)">
+            <span class="spin" style="border-top-color:currentColor"></span>
+            <span class="grow">正在测试连接…</span>
+          </div>
+          <div class="mini-strip ok">
+            <span>✓</span><span class="grow">连接成功 · 发现 3 个模型 · 320ms</span>
+          </div>
+          <div class="mini-strip err">
+            <span>✕</span><span class="grow">连接失败：API Key 无效（401）</span>
+          </div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">网络抖动 / 5xx：自动重试</div>
+        <div class="st-desc">瞬态错误保留原重试条（倒计时 + 停止），不做标题化改造。</div>
+        <div class="mock-box">
+          <div class="mini-strip warn">
+            <span class="spin" style="border-top-color:var(--warn)"></span>
+            <span class="grow">网络重试 · 2/8 · 限流 · HTTP 429 <span style="font-family:monospace">7s</span></span>
+            <button>停止</button>
+          </div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="st-title">删除当前供应商</div>
+        <div class="st-desc">确认后自动把「当前」让给剩余第一条；全删光则回到空态。</div>
+        <div class="mock-box">
+          <div style="font-size:12.5px;color:var(--ink);font-weight:600;margin-bottom:6px">删除 DeepSeek？</div>
+          <div style="font-size:11.5px;color:var(--ink-soft);line-height:1.6">该供应商的 API Key 将同时从本机清除。当前将自动切换到「硅基流动」。</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+            <span style="font-size:11.5px;color:var(--ink-soft);padding:4px 10px">取消</span>
+            <span style="font-size:11.5px;color:var(--err);font-weight:700;padding:4px 10px">删除</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= S7 后端依赖处置 ================= -->
+  <div class="section" id="s7">
+    <div class="section-head">
+      <span class="no">附</span>
+      <h2>后端依赖处置清单 & 请你确认的点</h2>
+    </div>
+
+    <div class="meta-grid">
+      <div class="meta-box">
+        <h3>🧩 后端相关能力怎么处置（建议默认）</h3>
+        <table class="dep">
+          <tr><th>能力</th><th>现状</th><th>建议处置</th></tr>
+          <tr><td><b>LLM 请求</b></td><td>托管后端 llm-proxy + 设备 JWT</td><td>客户端直连供应商（复用现有 OpenAI 兼容 SSE/tool_calls 传输层）</td></tr>
+          <tr><td><b>模型目录</b></td><td>GET {backend}/v1/models</td><td>各供应商 GET {baseUrl}/models；不支持则手动输入</td></tr>
+          <tr><td><b>设备鉴权 / JWT</b></td><td>设备注册 + TEE attestation</td><td>删除（不再需要账号）</td></tr>
+          <tr><td><b>额度 / Star 兑换 / QuotaBadge</b></td><td>托管计费点 + 引导</td><td>删除</td></tr>
+          <tr><td><b>云端脚本仓库</b></td><td>分享 / 下载提取脚本（走 ApiServiceWrapper + 设备 JWT）</td><td>随后端一起移除（脚本面板保留本地管理 + AI 生成）</td></tr>
+          <tr><td><b>日志上报</b></td><td>LogReporterService 批量上报</td><td>移除（保留本地日志查看/导出）</td></tr>
+          <tr><td><b>问题反馈</b></td><td>FeedbackSubmitScreen → 后端</td><td>改为复制诊断信息 + 打开 GitHub Issues（可讨论）</td></tr>
+          <tr><td><b>检查更新</b></td><td>后端优先 + GitHub 兜底</td><td>只保留 GitHub Releases</td></tr>
+          <tr><td><b>Attestation 7-tap 诊断</b></td><td>设备证书链查看</td><td>删除</td></tr>
+          <tr><td><b>BACKEND_BASE_URL</b></td><td>仓库变量注入</td><td>移除构建参数，客户端零后端地址</td></tr>
+        </table>
+      </div>
+      <div class="meta-box">
+        <h3>✅ 请你确认的 4 个点</h3>
+        <ul>
+          <li><b>非 LLM 后端能力</b>：按左表建议全删（云端脚本仓库、日志上报、问题反馈改 GitHub、后端更新检查），还是只删 LLM/额度相关、其余保留？</li>
+          <li><b>模型抽屉跨供应商一步切换</b>：选模型即切供应商（画面 3），还是供应商切换与模型选择分开两步？</li>
+          <li><b>Key 存储</b>：API Key 存 flutter_secure_storage（本机加密），复用现有 <span class="mono">llm_configs</span> 表存名称/地址/模型（无需新迁移或只需小迁移加列）。是否接受？</li>
+          <li><b>首次启动</b>：AI 配置步骤可跳过（推荐，先体验阅读与抓书），还是强制配置后才能进入？</li>
+        </ul>
+        <div class="tip" style="margin-top:14px"><b>确认后</b>：按此设计稿实施，含供应商 CRUD + 安全存储、模型拉取缓存、对话窗口/设置/引导 UI 改造、后端依赖清理，以及对应单测与全量回归。</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// 主题切换
+const themeBtn = document.getElementById('themeBtn');
+themeBtn.addEventListener('click', () => {
+  const body = document.body;
+  const dark = body.getAttribute('data-theme') === 'dark';
+  body.setAttribute('data-theme', dark ? 'light' : 'dark');
+  themeBtn.textContent = dark ? '🌙 暗夜书馆' : '☀️ 晨读书馆';
+});
+
+// 跳转：所有 [data-goto] 元素点击后滚动到目标画面并闪烁提示
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-goto]');
+  if (!el) return;
+  const target = document.getElementById(el.getAttribute('data-goto'));
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.classList.remove('flash');
+  void target.offsetWidth;
+  target.classList.add('flash');
+});
+
+// 预设切换（画面 2）
+const presetRow = document.getElementById('presetRow');
+if (presetRow) {
+  presetRow.querySelectorAll('.preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      presetRow.querySelectorAll('.preset').forEach(b => b.classList.remove('sel'));
+      btn.classList.add('sel');
+      const name = btn.dataset.name || '';
+      const url = btn.dataset.url || '';
+      const model = btn.dataset.model || '';
+      document.getElementById('fName').value = name === '自定义' ? '' : name;
+      document.getElementById('fUrl').value = url;
+      document.getElementById('fModel').value = model;
+    });
+  });
+}
+
+// 显示/隐藏 Key
+const eyeBtn = document.getElementById('eyeBtn');
+if (eyeBtn) {
+  eyeBtn.addEventListener('click', () => {
+    const f = document.getElementById('fKey');
+    f.type = f.type === 'password' ? 'text' : 'password';
+  });
+}
+
+// 拉取模型（模拟）
+const fetchBtn = document.getElementById('fetchBtn');
+if (fetchBtn) {
+  fetchBtn.addEventListener('click', () => {
+    const hint = document.getElementById('fetchHint');
+    hint.textContent = '正在获取模型列表…';
+    fetchBtn.disabled = true;
+    setTimeout(() => {
+      hint.textContent = '已获取 3 个模型，点击即可填入';
+      document.getElementById('suggestRow').style.display = 'flex';
+      fetchBtn.disabled = false;
+      fetchBtn.textContent = '重新拉取';
+    }, 700);
+  });
+}
+document.querySelectorAll('#suggestRow .chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.getElementById('fModel').value = chip.dataset.model;
+    document.querySelectorAll('#suggestRow .chip').forEach(c => {
+      c.classList.remove('plain');
+      c.textContent = c.dataset.model;
+    });
+    chip.classList.add('plain');
+    chip.textContent = chip.dataset.model + ' ✓';
+  });
+});
+
+// 测试连接（模拟）
+const testBtn = document.getElementById('testBtn');
+if (testBtn) {
+  testBtn.addEventListener('click', () => {
+    const wrap = document.getElementById('testResultWrap');
+    wrap.style.display = 'block';
+    wrap.innerHTML = '<div class="test-result loading"><span class="spin"></span><span>正在测试连接…</span></div>';
+    testBtn.disabled = true;
+    setTimeout(() => {
+      wrap.innerHTML = '<div class="test-result ok"><span>✓</span><span>连接成功 · 发现 3 个模型 · 320ms</span></div>';
+      testBtn.disabled = false;
+    }, 900);
+  });
+}
+
+// 模型抽屉搜索（画面 3）
+const searchInput = document.querySelector('.search-input');
+if (searchInput) {
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    document.querySelectorAll('#modelList .model-item').forEach(item => {
+      const name = (item.dataset.name || item.textContent).toLowerCase();
+      item.style.display = !q || name.includes(q) ? 'flex' : 'none';
+    });
+  });
+}
+</script>
+</body>
+</html>

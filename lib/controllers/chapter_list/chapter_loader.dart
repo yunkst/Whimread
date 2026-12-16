@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/chapter_mutation_provider.dart';
 import '../../models/chapter.dart';
-import '../../services/api_service_wrapper.dart';
 import '../../services/headless_webview_chapter_list_service.dart';
 import '../../services/headless_webview_errors.dart';
 import '../../services/logger_service.dart';
@@ -16,7 +15,6 @@ import '../../core/interfaces/repositories/i_novel_repository.dart';
 /// 持有 `Ref` 调 `chapterMutationProvider`，写库 + bump signal 触发章节列表软刷新。
 class ChapterLoader {
   final Ref _ref;
-  final ApiServiceWrapper _api;
   final IChapterRepository _chapterRepo;
   final INovelRepository _novelRepo;
   final HeadlessWebViewChapterListService _chapterListHeadlessService;
@@ -24,20 +22,13 @@ class ChapterLoader {
 
   ChapterLoader({
     required Ref ref,
-    required ApiServiceWrapper api,
     required IChapterRepository chapterRepository,
     required INovelRepository novelRepository,
     required HeadlessWebViewChapterListService chapterListHeadlessService,
   })  : _ref = ref,
-        _api = api,
         _chapterRepo = chapterRepository,
         _novelRepo = novelRepository,
         _chapterListHeadlessService = chapterListHeadlessService;
-
-  /// 初始化API服务
-  Future<void> initApi() async {
-    await _api.init();
-  }
 
   /// 加载章节列表
   /// [novelUrl] 小说URL

@@ -24,7 +24,7 @@ sha256sum -c SHA256SUMS.txt
 
 1. 下载对应架构的 APK
 2. 在 Android 设备上安装（允许「未知来源」）
-3. 首次启动配置后端 API 地址
+3. 在「设置 → AI 供应商」添加你自己的 OpenAI 兼容供应商与 API Key（Key 仅保存在本机）
 
 ## 📝 更新日志
 

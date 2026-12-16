@@ -5,22 +5,18 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../core/backend/backend_config.dart';
 import '../models/app_version.dart';
 import '../utils/device_arch.dart';
 import 'app_update_check_exception.dart';
 import 'app_update_result.dart';
-import 'backend_release_service.dart';
 import 'github_release_service.dart';
 import 'logger_service.dart';
 import 'preferences_service.dart';
 
 /// APP更新服务
 ///
-/// 更新源双链：打包注入了 `BACKEND_BASE_URL` 时首选托管后端
-/// （[BackendReleaseService]），失败或未注入则回退 GitHub Releases
-/// （[GithubReleaseService]）。两条源的通道语义对齐（stable 跳过预览版，
-/// preview 取含预览版的最新一条）。
+/// 更新源：GitHub Releases（[GithubReleaseService]）——stable 跳过预览版，
+/// preview 取含预览版的最新一条。
 class AppUpdateService {
   static const String _ignoreVersionKey = 'app_update_ignore_version';
   static const String _previewChannelKey = 'app_update_preview_channel';
@@ -28,26 +24,13 @@ class AppUpdateService {
       MethodChannel('com.example.novel_app/app_install');
 
   final GithubReleaseService _githubService;
-  final BackendReleaseService? _backendService;
-
-  /// 测试注入的后端地址覆盖；null 时走统一入口 [resolveBackendHost]。
-  /// 显式传 `''` 可禁用后端路径（测试「未配置后端」场景）。
-  final String? _backendBaseUrlOverride;
   final Future<PackageInfo> Function()? _packageInfoGetter;
 
   AppUpdateService({
     GithubReleaseService? githubService,
-    BackendReleaseService? backendReleaseService,
-    String? backendBaseUrl,
     Future<PackageInfo> Function()? packageInfoGetter,
   })  : _githubService = githubService ?? GithubReleaseService(),
-        _backendService = backendReleaseService,
-        _backendBaseUrlOverride = backendBaseUrl,
         _packageInfoGetter = packageInfoGetter;
-
-  /// 解析后端地址（测试覆盖优先，否则统一走 resolveBackendHost）
-  Future<String> _resolveBackendBaseUrl() async =>
-      _backendBaseUrlOverride ?? await resolveBackendHost();
 
   /// 获取当前APP版本信息
   Future<PackageInfo> getCurrentVersion() async {
@@ -77,8 +60,6 @@ class AppUpdateService {
     bool includePrerelease = false,
   }) async {
     try {
-      // 后端优先，失败回退 GitHub；两源都失败时若后端错误在先，
-      // 归类为 CheckFailed（避免把网络故障误报成「已是最新」）
       final appVersion = await _resolveLatestVersion(
         includePrerelease: includePrerelease,
       );
@@ -123,70 +104,17 @@ class AppUpdateService {
     }
   }
 
-  /// 解析最新可用版本：后端优先，失败或未配置回退 GitHub
+  /// 解析最新可用版本（GitHub Releases 唯一更新源）。
   ///
-  /// 返回 null 表示两源都正常但均无可用 release；后端曾失败且 GitHub 也
-  /// 无结果时，重抛后端异常让调用方归为 [AppUpdateCheckFailed]。
+  /// 返回 null 表示无可用 release；网络/限流等错误抛
+  /// [AppUpdateCheckException] 让调用方归为 [AppUpdateCheckFailed]。
   Future<AppVersion?> _resolveLatestVersion({
     required bool includePrerelease,
   }) async {
-    Object? backendError;
-    final backendBaseUrl = await _resolveBackendBaseUrl();
-    if (backendBaseUrl.isNotEmpty) {
-      try {
-        final service =
-            _backendService ?? BackendReleaseService(baseUrl: backendBaseUrl);
-        final fromBackend = await _appVersionFromBackend(
-          service,
-          includePrerelease: includePrerelease,
-        );
-        if (fromBackend != null) return fromBackend;
-        // 后端正常但无 release（新部署 / 未同步）：继续走 GitHub 兜底
-      } on AppUpdateCheckException catch (e) {
-        backendError = e;
-      }
-    }
-
-    final fromGithub = await _appVersionFromGithub(
-      includePrerelease: includePrerelease,
-    );
-    if (fromGithub != null) return fromGithub;
-    if (backendError is AppUpdateCheckException) throw backendError;
-    return null;
+    return _appVersionFromGithub(includePrerelease: includePrerelease);
   }
 
-  /// 从托管后端构造 AppVersion（downloadUrl 指向后端 / CDN）
-  Future<AppVersion?> _appVersionFromBackend(
-    BackendReleaseService service, {
-    required bool includePrerelease,
-  }) async {
-    final release = await service.fetchLatestRelease(
-      includePrerelease: includePrerelease,
-    );
-    if (release == null) return null;
-
-    final arch = await DeviceArchDetector.getCurrent();
-    final file = release.apkFileFor(arch.apkNameSegment);
-    if (file == null) {
-      LoggerService.instance.w(
-        '后端 release ${release.version} 无可用 APK (arch=${arch.apkNameSegment})',
-        category: LogCategory.general,
-        tags: ['update', 'arch', 'noapk'],
-      );
-      return null;
-    }
-
-    return AppVersion(
-      version: release.version,
-      downloadUrl: file.url,
-      fileSize: file.size,
-      changelog: release.changelog,
-      createdAt: release.publishedAt,
-      sha256: file.sha256.isEmpty ? null : file.sha256,
-    );
-  }
-
-  /// 从 GitHub Releases 构造 AppVersion（兜底路径，行为与历史版本一致）
+  /// 从 GitHub Releases 构造 AppVersion
   Future<AppVersion?> _appVersionFromGithub({
     required bool includePrerelease,
   }) async {

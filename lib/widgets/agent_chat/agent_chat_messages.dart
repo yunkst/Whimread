@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/agent_scenario_provider.dart';
 import '../../core/providers/chat_session_providers.dart';
+import '../../core/providers/llm_providers_provider.dart';
 import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/providers/agent_chat_state.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../models/agent_chat_message.dart';
+import '../../screens/llm_provider_management_screen.dart';
 import '../empty_states/empty_state_view.dart';
 import 'agent_icons.dart';
 import 'agent_message_bubble.dart';
@@ -17,7 +19,10 @@ import 'compaction_marker_card.dart';
 class AgentChatMessages extends ConsumerStatefulWidget {
   final void Function(AgentChatMessage)? onRollback;
 
-  const AgentChatMessages({super.key, this.onRollback});
+  /// 空状态快捷提示点击回调：把提示文本填入输入框（不自动发送）。
+  final void Function(String text)? onQuickPrompt;
+
+  const AgentChatMessages({super.key, this.onRollback, this.onQuickPrompt});
 
   @override
   ConsumerState<AgentChatMessages> createState() => _AgentChatMessagesState();
@@ -124,6 +129,70 @@ class _AgentChatMessagesState extends ConsumerState<AgentChatMessages> {
     }
   }
 
+  Widget _buildEmptyState(AppColors colors) {
+    const quickPrompts = <String>[
+      '✨ 续写本章',
+      '🔖 给这章写个番外',
+      '👤 梳理本章人物关系',
+    ];
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: colors.chatButtonPrimary.withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+                border: Border.all(
+                    color: colors.chatButtonPrimary.withValues(alpha: 0.20)),
+              ),
+              child: Icon(AgentIcons.quill,
+                  size: 30, color: colors.chatButtonPrimary),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              '开始今天的写作',
+              style: AppTypography.novelTitle.copyWith(
+                fontSize: 17,
+                color: colors.ink.withValues(alpha: 0.85),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '告诉我你想写什么，或从下方提示开始一段新的章节。',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: colors.inkSoft,
+                height: 1.5,
+              ),
+            ),
+            if (widget.onQuickPrompt != null) ...[
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final p in quickPrompts)
+                    ActionChip(
+                      label: Text(p, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => widget.onQuickPrompt!(p),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final chatState = ref.watch(currentChatStateProvider);
@@ -158,24 +227,23 @@ class _AgentChatMessagesState extends ConsumerState<AgentChatMessages> {
     });
 
     if (isEmpty) {
-      return EmptyStateView(
-        icon: AgentIcons.quill,
-        title: '开始今天的写作',
-        subtitle: '告诉我你想写什么，或从下方提示开始一段新的章节。',
-        iconWidget: Container(
-          width: 62,
-          height: 62,
-          decoration: BoxDecoration(
-            color: colors.chatButtonPrimary.withValues(alpha: 0.10),
-            shape: BoxShape.circle,
-            border: Border.all(
-                color: colors.chatButtonPrimary.withValues(alpha: 0.20)),
+      final providers = ref.watch(llmProvidersProvider);
+      if (providers.loaded && !providers.hasAny) {
+        // 未配置任何供应商：引导去配置，而不是展示无法工作的输入引导
+        return EmptyStateView(
+          icon: Icons.power_off_outlined,
+          title: '还没有可用的 AI 供应商',
+          subtitle: '配置一个 OpenAI 兼容供应商，\n即可使用写作助手与阅读增强。',
+          actionText: '配置 AI 供应商',
+          onAction: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const LlmProviderManagementScreen(),
+            ),
           ),
-          child: Icon(AgentIcons.quill,
-              size: 30, color: colors.chatButtonPrimary),
-        ),
-        titleStyle: AppTypography.novelTitle.copyWith(fontSize: 17),
-      );
+          titleStyle: AppTypography.novelTitle.copyWith(fontSize: 17),
+        );
+      }
+      return _buildEmptyState(colors);
     }
 
     return Stack(children: [

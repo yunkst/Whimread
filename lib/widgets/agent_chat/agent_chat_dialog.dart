@@ -130,10 +130,13 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
               ValueListenableBuilder<RetryState?>(
                 valueListenable: RetrySignals.instance.notifier,
                 builder: (context, _, child) =>
-                    AgentStatusStrip(onStop: _stopGeneration),
+                    AgentStatusStrip(onStop: _stopGeneration, onRetry: _retryLastRound),
               ),
               Expanded(
-                child: AgentChatMessages(onRollback: _handleRollback),
+                child: AgentChatMessages(
+                  onRollback: _handleRollback,
+                  onQuickPrompt: _fillQuickPrompt,
+                ),
               ),
               AgentChatComposer(
                 controller: _inputController,
@@ -155,6 +158,19 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
   /// （含子 Agent 级联取消 + 当前轮 partial 落库 + token cancel）。
   void _stopGeneration() {
     ref.read(currentSessionProvider)?.cancel();
+  }
+
+  /// 重试上次失败的回合（error 态「重试」按钮）。
+  void _retryLastRound() {
+    ref.read(currentSessionProvider)?.retryLastRound();
+  }
+
+  /// 空状态快捷提示：填入输入框并聚焦（不自动发送，给用户修改余地）。
+  void _fillQuickPrompt(String text) {
+    _inputController.text = text;
+    _inputController.selection =
+        TextSelection.collapsed(offset: text.length);
+    if (_focusNode.canRequestFocus) _focusNode.requestFocus();
   }
 
   /// 弹出会话历史底部抽屉（当前 scenario 下的会话列表）

@@ -182,9 +182,28 @@ void main() {
       );
     });
 
-    test('QuotaExhaustedException → 保留原中文文案', () {
+    test('QuotaExhaustedException → 引导更换供应商', () {
       const e = QuotaExhaustedException('{}', '');
-      expect(llmErrorUserMessage(e), contains('免费额度已用完'));
+      expect(llmErrorUserMessage(e), contains('余额不足'));
+      expect(llmErrorUserMessage(e), contains('更换供应商'));
+    });
+
+    test('NonRetryableHttpException 401/403 → 引导修改供应商', () {
+      const e = NonRetryableHttpException(401, '', '');
+      expect(llmErrorUserMessage(e), contains('API Key'));
+      expect(llmErrorUserMessage(e), contains('修改'));
+    });
+
+    test('NonRetryableHttpException 404 → 引导切换模型', () {
+      const e = NonRetryableHttpException(404, '', '');
+      expect(llmErrorUserMessage(e), contains('切换模型'));
+    });
+
+    test('NonRetryableHttpException 400/422 → 请求被拒绝文案', () {
+      expect(llmErrorUserMessage(const NonRetryableHttpException(400, '', '')),
+          contains('拒绝'));
+      expect(llmErrorUserMessage(const NonRetryableHttpException(422, '', '')),
+          contains('拒绝'));
     });
 
     test('未知异常 → 原样透传(保留诊断信息)', () {

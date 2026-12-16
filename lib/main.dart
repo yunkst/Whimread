@@ -9,24 +9,17 @@ import 'screens/resource_bootstrap/resource_bootstrap_screen.dart';
 import 'services/app_update_service.dart';
 import 'services/app_resource_manager.dart' show ResourceItemStatus;
 import 'services/app_update_result.dart';
-import 'core/providers/service_providers.dart';
 import 'core/providers/image_model_download_providers.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/providers/onboarding_providers.dart';
 import 'core/providers/ui_providers.dart';
 import 'core/providers/agent_scenario_provider.dart';
-import 'core/providers/device_quota_provider.dart';
 import 'core/providers/resource_bootstrap_providers.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_typography.dart';
 import 'utils/toast_utils.dart';
-import 'services/ai/llm_usage_notifier.dart';
-import 'services/device/device_auth_service.dart';
-import 'services/feedback_service.dart';
 import 'services/logger_service.dart';
 import 'services/llm_logger/llm_logger.dart';
-import 'services/log_reporter_service.dart';
-import 'services/managed_models/managed_model_service.dart';
 import 'services/native_crash_reporter.dart' show NativeCrashReporter;
 import 'services/novel_agent/agent_scenario.dart';
 import 'services/startup_prompts_runner.dart';
@@ -130,23 +123,6 @@ void main() async {
     tags: ['startup', 'llm-logger'],
   );
 
-  // 初始化日志上报服务（在 LoggerService 之后）
-  try {
-    await LogReporterService.instance.init();
-    LoggerService.instance.i(
-      'LogReporterService 初始化完成',
-      category: LogCategory.general,
-      tags: ['startup', 'log-reporter'],
-    );
-  } catch (e, stackTrace) {
-    LoggerService.instance.e(
-      'LogReporterService 初始化失败: $e',
-      stackTrace: stackTrace.toString(),
-      category: LogCategory.general,
-      tags: ['startup', 'log-reporter', 'error'],
-    );
-  }
-
   // 启用详细的错误日志 - 全局错误处理器（带去重）
   FlutterError.onError = (FlutterErrorDetails details) {
     _logGlobalError('flutter-error', details.exception, details.stack,
@@ -201,46 +177,11 @@ void main() async {
 
   // 捕获未处理的异步错误
   runZonedGuarded(() async {
-    // 初始化 API 服务 - 使用Provider容器
+    // 直连供应商模式：客户端不再依赖任何内置后端服务（无设备注册/额度/日志上报）
     final container = ProviderContainer();
-    try {
-      final apiService = container.read(apiServiceWrapperProvider);
-      await apiService.init();
-      // 设备注册服务复用已初始化的 Dio 实例（AI 托管模式）；
-      // 反向注入设备 JWT 请求头，备份/媒体/日志等请求以设备身份鉴权
-      DeviceAuthService.instance.useWrapper(apiService);
-      apiService.authHeaderProvider = DeviceAuthService.instance.authedHeaders;
-      // 401 时经 wrapper 拦截器自动重注册换新 JWT（30 天凭证过期自愈）
-      apiService.unauthorizedRecoveryProvider =
-          DeviceAuthService.instance.renewAuthHeaders;
-      await DeviceAuthService.instance.loadCached();
-
-      // 共享 Dio 拓扑收口：日志上报 / 反馈提交 / 托管模型目录都挂到
-      // apiService.dio，吃统一的 401 续签 + 拦截器链。
-      // Dio 上的 QuietLogInterceptor 会尊重上报 / 反馈请求里的 quiet 标记。
-      LogReporterService.instance.useDio(apiService.dio);
-      FeedbackService.instance.useDio(apiService.dio);
-      ManagedModelService.instance.useApiWrapper(apiService);
-    } catch (e, stackTrace) {
-      LoggerService.instance.e(
-        'API Service Error: $e',
-        stackTrace: stackTrace.toString(),
-        category: LogCategory.network,
-        tags: ['api', 'service', 'error'],
-      );
-
-      // 继续运行，用户可以在设置中配置
-    }
 
     // 生图模型下载/转换的对账（异步执行，不阻塞启动）
     unawaited(_recoverImageModelDownloads(container));
-
-    // 额度自动刷新桥：任何 LLM 请求到达终态 → 1.5s 防抖后强刷额度。
-    // 注册在容器创建后、runApp 前后皆可；放 try 块外避免 apiService
-    // 初始化失败时桥也一起丢失。
-    LlmUsageNotifier.instance.addListener(() {
-      container.read(deviceQuotaProvider.notifier).onAiUsage();
-    });
 
     runApp(UncontrolledProviderScope(
       container: container,
@@ -615,8 +556,6 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
 
     switch (state) {
       case AppLifecycleState.paused:
-        // 立即上报缓冲日志，避免丢失
-        LogReporterService.instance.flush();
         break;
       case AppLifecycleState.resumed:
         // 切后台被系统冻结后恢复前台：库里 downloading 但任务已死的行

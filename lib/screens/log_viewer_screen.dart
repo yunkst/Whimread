@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../services/logger_service.dart';
 import '../core/providers/service_providers.dart';
+import '../services/logger_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/theme/log_level_colors.dart';
@@ -229,7 +229,7 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
   // AppBar 动作按钮
   // ═══════════════════════════════════════════════════════════════
 
-  /// AppBar 右侧动作按钮组：搜索 / 分类过滤 / 级别过滤 / 导出 / 复制 / 上报 / 清空。
+  /// AppBar 右侧动作按钮组：搜索 / 分类过滤 / 级别过滤 / 导出 / 复制 / 清空。
   List<Widget> _buildAppBarActions() {
     return [
       // 搜索按钮
@@ -259,18 +259,6 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
         icon: const Icon(Icons.copy),
         onPressed: _copyAllLogs,
         tooltip: '复制全部日志',
-      ),
-      // 上报按钮
-      IconButton(
-        icon: const Icon(Icons.cloud_upload_outlined),
-        onPressed: () async {
-          final reporter = ref.read(logReporterServiceProvider);
-          await reporter.flush();
-          if (mounted) {
-            ToastUtils.showSuccess('日志已上报');
-          }
-        },
-        tooltip: '上报日志',
       ),
       // 清空按钮
       IconButton(

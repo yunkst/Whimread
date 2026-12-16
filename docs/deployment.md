@@ -47,8 +47,8 @@ sudo chmod +x /usr/local/bin/docker-compose
 
 ```bash
 # 克隆项目
-git clone https://github.com/yunkst/novel_builder.git
-cd novel_builder
+git clone https://github.com/yunkst/Whimread.git
+cd Whimread
 
 # 检出稳定版本
 git checkout v1.0.0  # 或最新的稳定版本
@@ -118,7 +118,7 @@ server {
 
     # 静态文件服务（用于 Flutter Web）
     location / {
-        root /path/to/novel_builder/web;
+        root /path/to/Whimread/web;
         try_files $uri $uri/ /index.html;
     }
 
@@ -153,8 +153,8 @@ docker-compose exec backend alembic upgrade head
 
 ```bash
 # 克隆项目
-git clone https://github.com/yunkst/novel_builder.git
-cd novel_builder
+git clone https://github.com/yunkst/Whimread.git
+cd Whimread
 
 # 启动开发环境
 docker-compose up -d
@@ -433,5 +433,5 @@ docker system prune -a
 
 如果在部署过程中遇到问题，请通过以下方式获取帮助：
 
-- GitHub Issues：https://github.com/yunkst/novel_builder/issues/new/choose
+- GitHub Issues：https://github.com/yunkst/Whimread/issues/new/choose
 - 文档：https://novel-builder.readthedocs.io

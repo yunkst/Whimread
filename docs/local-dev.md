@@ -6,7 +6,7 @@
 ## 1. 起后端栈（PostgreSQL + Backend）
 
 ```bash
-cd /path/to/novel_builder
+cd /path/to/Whimread
 cp docker-compose.override.yml.example docker-compose.override.yml
 # 按需编辑 override：LLM_UPSTREAM_API_KEY 填你的 DeepSeek/其他 OpenAI 兼容 key；
 # 本地联调建议 ATTESTATION_REQUIRED=false（无需真机 attestation）。

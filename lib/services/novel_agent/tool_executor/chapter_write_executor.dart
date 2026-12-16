@@ -610,15 +610,17 @@ class ChapterWriteExecutor with ToolExecutorHelpers {
     String scenarioId = ScenarioIds.writing,
     void Function(int generatedChars)? onProgress,
   }) async {
-    final llm =
-        await ref.read(llmConfigServiceProvider).buildActiveProvider(scenarioId);
+    final built =
+        await ref.read(llmConfigServiceProvider).buildActiveProviderResult(scenarioId);
+    final llm = built.provider;
     if (llm == null) {
-      LoggerService.instance.w('AI 服务不可用: $failTag',
+      final message = built.error ?? LlmConfigService.unavailableMessage;
+      LoggerService.instance.w('AI 服务不可用: $failTag ($message)',
           category: LogCategory.ai,
           tags: ['agent', 'tool', failTag, 'llm_unavailable']);
       return _RewriteResult.failure({
         'error': 'llm_unavailable',
-        'message': LlmConfigService.unavailableMessage,
+        'message': message,
       });
     }
 

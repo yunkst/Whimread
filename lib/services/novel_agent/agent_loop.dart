@@ -27,7 +27,11 @@ import 'dart:convert';
 import 'package:novel_app/services/logger_service.dart';
 import 'package:novel_app/utils/cancellation_token.dart';
 import 'package:novel_app/utils/retry_helper.dart'
-    show QuotaExhaustedException, RetryPolicy, RetryableHttpException,
+    show
+        NonRetryableHttpException,
+        QuotaExhaustedException,
+        RetryPolicy,
+        RetryableHttpException,
         isTransientNetworkError;
 
 import '../dsl_engine/llm_provider.dart';
@@ -36,6 +40,20 @@ import 'agent_event.dart';
 import 'agent_scenario.dart';
 import 'context_compactor.dart';
 import 'tool_result_formatter.dart';
+
+/// 不可重试 HTTP 错误 → UI 分型（决定错误条动作）
+AgentErrorKind _classifyAgentError(NonRetryableHttpException e) {
+  if (e is QuotaExhaustedException) return AgentErrorKind.quotaExhausted;
+  switch (e.statusCode) {
+    case 401:
+    case 403:
+      return AgentErrorKind.authFailed;
+    case 404:
+      return AgentErrorKind.modelNotFound;
+    default:
+      return AgentErrorKind.other;
+  }
+}
 
 /// Agent 循环取消行为
 ///
@@ -312,7 +330,8 @@ class AgentLoop {
       // 本轮流式累积结果：提升到 try 外声明，catch 块需要读取
       // fullContent.length（本轮已 emit 的 partial 字符数）以构造
       // RetryEvent.emittedChars，供 session/projector 精确截断。
-      final streamingResult = StreamingResult();
+      // 由 _consumeLlmStream 一次性赋值（非 final：record 解构赋值需要）
+      StreamingResult streamingResult = StreamingResult();
       String? streamFinishReason;
       int contentChunkCount = 0;
 
@@ -328,156 +347,20 @@ class AgentLoop {
         drainSupplementaryInjections('');
 
         // 0b. 上下文压缩检查（每轮 LLM 调用前）
-        //     防止 messages 无限增长导致超出 LLM 上下文窗口。
-        //     三种触发：字符阈值 / 启发式 token 阈值（无 usage 时的 fallback）/
-        //     真实 promptTokens 超限（上一轮 LLM usage，最准）/ length 强制。
-        final forced = _forceCompaction;
-        if (forced || _compactor.needsCompaction(messages,
-            realPromptTokens: _lastPromptTokens)) {
-          final triggerDesc = forced
-              ? 'finish_reason=length 强制'
-              : (_lastPromptTokens != null
-                  ? '真实 promptTokens=$_lastPromptTokens'
-                  : '超过阈值 (${_config.compaction.maxContextChars} 字符 / '
-                      '${_config.compaction.maxContextTokens} tokens)');
-          LoggerService.instance.w(
-            '触发上下文压缩: 消息总量 ${messages.length} 条，$triggerDesc',
-            category: LogCategory.ai,
-            tags: ['agent', 'compaction', 'triggered', _scenario.id],
-          );
-          final result = _compactor.compact(
-            messages: messages,
-            systemPrompt: systemPrompt,
-          );
-          // 无可压缩内容（如首轮即 length：无老消息可丢）→ 不 apply 不 emit，
-          // 避免插入"丢弃 0 条"的空压缩提示污染上下文与 DB marker。
-          if (result.droppedMessageCount == 0 &&
-              result.rewrittenContent.isEmpty) {
-            LoggerService.instance.w(
-              '压缩无内容可丢弃，跳过 (messages=${messages.length}, '
-              'chars=${result.originalChars}, scenario=${_scenario.id})',
-              category: LogCategory.ai,
-              tags: ['agent', 'compaction', 'skipped', _scenario.id],
-            );
-          } else {
-            messages
-              ..clear()
-              ..addAll(result.messages);
-            emit(CompactionEvent(
-              removedChars: result.removedChars,
-              originalChars: result.originalChars,
-              compactedChars: result.compactedChars,
-              keptMessageCount: result.keptMessageCount,
-              droppedMessageCount: result.droppedMessageCount,
-              droppedAgentFromIndex: result.droppedAgentFromIndex,
-              compactionNote: result.messages[1].content ?? '',
-              rewrittenContent: result.rewrittenContent,
-            ));
-          }
-          _forceCompaction = false;
-        }
+        _maybeCompact(messages, systemPrompt, emit);
 
-        // 1. 调用 LLM（流式 + 工具定义），逐 chunk 实时 emit
-        final toolsCount = _scenario.tools.length;
-        LoggerService.instance.d(
-            '调用 LLM (round $round, $toolsCount 个工具, 流式, scenario=${_scenario.id})',
-            category: LogCategory.ai,
-            tags: ['agent', 'llm', 'request']);
-
-        // ★ 流式超时：超过 [llmStreamTimeout] 无事件到达 → TimeoutException
-        // → 由 catch 块判定为瞬态网络错误，触发 round 重试
-        final streamTimeout = _config.llmStreamTimeout;
-        final streamSource = _llm
-            .chatStreamWithTools(
+        // 1. 调用 LLM（流式 + 工具定义），逐 chunk 实时 emit 并累积。
+        // streamingResult 由调用方持有传入：流中途失败（瞬态网络错误）时
+        // catch 仍需读取 fullContent.length 构造 RetryEvent.emittedChars，
+        // 让 session/projector 精确截断本轮已流出的 partial。
+        (contentChunkCount, streamFinishReason) = await _consumeLlmStream(
+          streamingResult: streamingResult,
           messages: messages,
-          tools: _scenario.tools,
-          toolChoice: 'auto',
-        )
-            .timeout(
-          streamTimeout,
-          onTimeout: (EventSink<LlmStreamChunk> sink) {
-            sink.addError(TimeoutException(
-              'LLM 流式响应超过 ${streamTimeout.inMinutes} 分钟无事件',
-              streamTimeout,
-            ));
-            sink.close();
-          },
+          round: round,
+          emit: emit,
+          cancellationToken: cancellationToken,
         );
 
-        // 任务 20/21：显式 subscription + Completer 消费流式响应。
-        // - 当 [cancelBehavior] == [AgentLoopCancelBehavior.immediate] 时，注册
-        //   cancellationToken 监听器，cancel 时 cancel subscription 立即退出
-        //   （子 Agent 秒级退出，不等本轮 LLM 输出完）。
-        // - 当 [cancelBehavior] == [AgentLoopCancelBehavior.graceful]（默认/主 Agent）时，
-        //   不注册监听器，保持原 await for 的“本轮输出完再停”语义。
-        // 处理逻辑与原 await for 完全等价：emit 文本、累积 tool_calls、记 finishReason。
-        final streamCompleter = Completer<void>();
-        late final StreamSubscription<LlmStreamChunk> streamSub;
-        void Function()? unregisterCancel;
-
-        void completeStream() {
-          if (!streamCompleter.isCompleted) {
-            streamCompleter.complete();
-          }
-        }
-
-        streamSub = streamSource.listen(
-          (chunk) {
-            // 实时 emit 思维链增量 → 仅 UI 展示（文字游戏"GM 思考"开关）；
-            // 不入 streamingResult、不影响历史与压缩。
-            if (chunk.isReasoning) {
-              emit(ReasoningDeltaEvent(chunk.reasoningChunk!));
-            }
-            // 实时 emit 文本增量 → UI 流式展示
-            if (chunk.isContent) {
-              contentChunkCount++;
-              // 累积 content chunk：fullContent 供 assistant 消息入栈与
-              // RetryEvent.emittedChars 使用。缺失会导致 LLM 上下文丢失
-              // 本轮文本（v1.7.3 起遗留 bug，连带 isAbnormalEmpty 误判）。
-              streamingResult.contentChunks.add(chunk.contentChunk!);
-              emit(TextDeltaEvent(chunk.contentChunk!));
-            }
-            // 累积 tool_calls delta
-            if (chunk.isToolCallDelta) {
-              streamingResult.toolCallDeltas.addAll(chunk.toolCallDeltas);
-            }
-            // 记录 finish_reason
-            if (chunk.isFinished) {
-              streamFinishReason = chunk.finishReason;
-            }
-            // 被动消费 usage：网关在末帧附带 prompt/completion tokens，
-            // 用于下一轮压缩判定的真实 token 依据。无值时静默忽略。
-            final usage = chunk.usage;
-            if (usage != null && usage.promptTokens != null) {
-              _lastPromptTokens = usage.promptTokens;
-            }
-          },
-          onError: (e, s) {
-            unregisterCancel?.call();
-            if (!streamCompleter.isCompleted) {
-              streamCompleter.completeError(e, s);
-            }
-          },
-          onDone: () {
-            unregisterCancel?.call();
-            completeStream();
-          },
-        );
-
-        if (_config.cancelBehavior == AgentLoopCancelBehavior.immediate) {
-          unregisterCancel = cancellationToken?.register(() {
-            if (!streamCompleter.isCompleted) {
-              streamSub.cancel();
-              completeStream();
-            }
-          });
-        }
-
-        try {
-          await streamCompleter.future;
-        } finally {
-          unregisterCancel?.call();
-        }
 
         // 2. 流结束后聚合 tool_calls
         final toolCalls = streamingResult.buildToolCalls();
@@ -641,16 +524,17 @@ class AgentLoop {
         roundRetryCount = 0;
         round++;
       } catch (e, stack) {
-        // 额度耗尽（HTTP 402 insufficient_quota）：不是瞬态错误，重试不会
-        // 自愈，短路重试预算直接把事件抛给用户；quotaExhausted=true 让
-        // UI 在错误条上挂「去 Star 补额度」动作入口。
-        if (e is QuotaExhaustedException) {
+        // 不可重试的 HTTP 客户端错误（401/403 Key 无效、404 模型/端点不存在、
+        // 402 余额不足、400/422 请求被拒）：重试不会自愈，短路重试预算直接
+        // 抛给用户；按状态码分型让 UI 在错误条上给出对应修复动作。
+        if (e is NonRetryableHttpException) {
+          final kind = _classifyAgentError(e);
           LoggerService.instance.w(
-              'Agent 循环遇额度耗尽 (round=$round, scenario=${_scenario.id})，'
-              '跳过重试直接提示用户',
+              'Agent 循环遇不可重试错误 (round=$round, status=${e.statusCode}, '
+              'scenario=${_scenario.id})，跳过重试直接提示用户',
               category: LogCategory.ai,
-              tags: ['agent', 'loop', 'quota_exhausted', _scenario.id]);
-          emit(AgentErrorEvent(e.toString(), quotaExhausted: true));
+              tags: ['agent', 'loop', 'non_retryable', _scenario.id]);
+          emit(AgentErrorEvent(llmErrorUserMessage(e), errorKind: kind));
           RetrySignals.instance.clear();
           return;
         }
@@ -730,7 +614,12 @@ class AgentLoop {
             category: LogCategory.ai,
             tags: ['agent', 'loop', 'error', _scenario.id]);
         // 终态文案:异常串直接渲染进聊天流,裸 toString() 对用户不可读
-        emit(AgentErrorEvent(llmErrorUserMessage(e)));
+        emit(AgentErrorEvent(
+          llmErrorUserMessage(e),
+          errorKind: e is NonRetryableHttpException
+              ? _classifyAgentError(e)
+              : AgentErrorKind.other,
+        ));
         RetrySignals.instance.clear();
         return;
       }
@@ -763,6 +652,183 @@ class AgentLoop {
     RetrySignals.instance.clear();
     LoggerService.instance.i('Agent 循环完成（达到最大轮数, scenario=${_scenario.id}）',
         category: LogCategory.ai, tags: ['agent', 'loop_end', _scenario.id]);
+  }
+
+  /// 上下文压缩检查（每轮 LLM 调用前，就地改写 [messages]）。
+  ///
+  /// 防止 messages 无限增长导致超出 LLM 上下文窗口。触发条件：字符阈值 /
+  /// 启发式 token 阈值（无 usage 时的 fallback）/ 真实 promptTokens 超限
+  /// （上一轮 LLM usage，最准）/ finish_reason=length 强制。无可压缩内容
+  /// （如首轮即 length：无老消息可丢）时不 apply 不 emit，避免插入
+  /// "丢弃 0 条"的空压缩提示污染上下文与 DB marker。
+  void _maybeCompact(
+    List<ChatMessage> messages,
+    String systemPrompt,
+    void Function(AgentEvent) emit,
+  ) {
+    final forced = _forceCompaction;
+    if (!forced &&
+        !_compactor.needsCompaction(messages,
+            realPromptTokens: _lastPromptTokens)) {
+      return;
+    }
+    final triggerDesc = forced
+        ? 'finish_reason=length 强制'
+        : (_lastPromptTokens != null
+            ? '真实 promptTokens=$_lastPromptTokens'
+            : '超过阈值 (${_config.compaction.maxContextChars} 字符 / '
+                '${_config.compaction.maxContextTokens} tokens)');
+    LoggerService.instance.w(
+      '触发上下文压缩: 消息总量 ${messages.length} 条，$triggerDesc',
+      category: LogCategory.ai,
+      tags: ['agent', 'compaction', 'triggered', _scenario.id],
+    );
+    final result = _compactor.compact(
+      messages: messages,
+      systemPrompt: systemPrompt,
+    );
+    if (result.droppedMessageCount == 0 && result.rewrittenContent.isEmpty) {
+      LoggerService.instance.w(
+        '压缩无内容可丢弃，跳过 (messages=${messages.length}, '
+        'chars=${result.originalChars}, scenario=${_scenario.id})',
+        category: LogCategory.ai,
+        tags: ['agent', 'compaction', 'skipped', _scenario.id],
+      );
+    } else {
+      messages
+        ..clear()
+        ..addAll(result.messages);
+      emit(CompactionEvent(
+        removedChars: result.removedChars,
+        originalChars: result.originalChars,
+        compactedChars: result.compactedChars,
+        keptMessageCount: result.keptMessageCount,
+        droppedMessageCount: result.droppedMessageCount,
+        droppedAgentFromIndex: result.droppedAgentFromIndex,
+        compactionNote: result.messages[1].content ?? '',
+        rewrittenContent: result.rewrittenContent,
+      ));
+    }
+    _forceCompaction = false;
+  }
+
+  /// 调用 LLM 并消费本轮流式响应：订阅 + 逐 chunk emit + 分类累积。
+  ///
+  /// chunk 直接累积进调用方持有的 [streamingResult]（就地写入）——流中途
+  /// 失败时 catch 仍能读到已流出的 partial。返回
+  /// `(contentChunkCount, streamFinishReason)`。
+  ///
+  /// - 流式超时：超过 [AgentLoopConfig.llmStreamTimeout] 无事件到达 →
+  ///   TimeoutException（由 [run] 的 catch 判定为瞬态网络错误触发轮级重试）
+  /// - cancelBehavior=immediate 时注册取消监听：cancel 即刻 cancel
+  ///   subscription 秒级退出（子 Agent）；graceful（默认/主 Agent）保持
+  ///   "本轮输出完再停"语义。处理逻辑与原 await for 完全等价。
+  /// - reasoning delta 仅 emit UI（文字游戏"GM 思考"开关），不入
+  ///   streamingResult、不影响历史与压缩；usage 被动消费记录
+  ///   [_lastPromptTokens]（下一轮压缩判定的真实 token 依据）。
+  Future<(int, String?)> _consumeLlmStream({
+    required StreamingResult streamingResult,
+    required List<ChatMessage> messages,
+    required int round,
+    required void Function(AgentEvent) emit,
+    required CancellationToken? cancellationToken,
+  }) async {
+    final toolsCount = _scenario.tools.length;
+    LoggerService.instance.d(
+        '调用 LLM (round $round, $toolsCount 个工具, 流式, scenario=${_scenario.id})',
+        category: LogCategory.ai,
+        tags: ['agent', 'llm', 'request']);
+
+    int contentChunkCount = 0;
+    String? streamFinishReason;
+
+    // 流式超时：无事件到达 → TimeoutException → catch 判瞬态重试
+    final streamTimeout = _config.llmStreamTimeout;
+    final streamSource = _llm
+        .chatStreamWithTools(
+      messages: messages,
+      tools: _scenario.tools,
+      toolChoice: 'auto',
+    )
+        .timeout(
+      streamTimeout,
+      onTimeout: (EventSink<LlmStreamChunk> sink) {
+        sink.addError(TimeoutException(
+          'LLM 流式响应超过 ${streamTimeout.inMinutes} 分钟无事件',
+          streamTimeout,
+        ));
+        sink.close();
+      },
+    );
+
+    // 显式 subscription + Completer 消费流式响应（原任务 20/21）。
+    final streamCompleter = Completer<void>();
+    late final StreamSubscription<LlmStreamChunk> streamSub;
+    void Function()? unregisterCancel;
+
+    void completeStream() {
+      if (!streamCompleter.isCompleted) {
+        streamCompleter.complete();
+      }
+    }
+
+    streamSub = streamSource.listen(
+      (chunk) {
+        // 实时 emit 思维链增量 → 仅 UI 展示；不入累积结果
+        if (chunk.isReasoning) {
+          emit(ReasoningDeltaEvent(chunk.reasoningChunk!));
+        }
+        // 实时 emit 文本增量 → UI 流式展示
+        if (chunk.isContent) {
+          contentChunkCount++;
+          // 累积 content chunk：fullContent 供 assistant 消息入栈与
+          // RetryEvent.emittedChars 使用。缺失会导致 LLM 上下文丢失
+          // 本轮文本（v1.7.3 起遗留 bug，连带 isAbnormalEmpty 误判）。
+          streamingResult.contentChunks.add(chunk.contentChunk!);
+          emit(TextDeltaEvent(chunk.contentChunk!));
+        }
+        // 累积 tool_calls delta
+        if (chunk.isToolCallDelta) {
+          streamingResult.toolCallDeltas.addAll(chunk.toolCallDeltas);
+        }
+        // 记录 finish_reason
+        if (chunk.isFinished) {
+          streamFinishReason = chunk.finishReason;
+        }
+        // 被动消费 usage：网关在末帧附带 prompt/completion tokens
+        final usage = chunk.usage;
+        if (usage != null && usage.promptTokens != null) {
+          _lastPromptTokens = usage.promptTokens;
+        }
+      },
+      onError: (e, s) {
+        unregisterCancel?.call();
+        if (!streamCompleter.isCompleted) {
+          streamCompleter.completeError(e, s);
+        }
+      },
+      onDone: () {
+        unregisterCancel?.call();
+        completeStream();
+      },
+    );
+
+    if (_config.cancelBehavior == AgentLoopCancelBehavior.immediate) {
+      unregisterCancel = cancellationToken?.register(() {
+        if (!streamCompleter.isCompleted) {
+          streamSub.cancel();
+          completeStream();
+        }
+      });
+    }
+
+    try {
+      await streamCompleter.future;
+    } finally {
+      unregisterCancel?.call();
+    }
+
+    return (contentChunkCount, streamFinishReason);
   }
 
   /// 修复「assistant(tool_calls) 缺配套 tool 结果」的消息尾部。

@@ -179,7 +179,21 @@ extension RetryErrorCategoryLabel on RetryErrorCategory {
 /// 重试预算内过程态仍走 RetryBanner / [RetryErrorCategoryLabel]；
 /// 本函数只负责预算耗尽后的终态。
 String llmErrorUserMessage(Object e) {
-  if (e is QuotaExhaustedException) return e.toString(); // 已是中文文案
+  if (e is QuotaExhaustedException) {
+    return '当前 AI 供应商余额不足，请充值或在「设置 → AI 供应商」更换供应商';
+  }
+  if (e is NonRetryableHttpException) {
+    if (e.statusCode == 401 || e.statusCode == 403) {
+      return 'API Key 无效或已过期（${e.statusCode}），请到「设置 → AI 供应商」修改';
+    }
+    if (e.statusCode == 404) {
+      return '当前供应商没有该模型或接口不存在（404），请切换模型';
+    }
+    if (e.statusCode == 400 || e.statusCode == 422) {
+      return 'AI 请求被供应商拒绝（${e.statusCode}），请检查模型名称或稍后重试';
+    }
+    return 'AI 请求失败（错误 ${e.statusCode}），请检查供应商配置';
+  }
   if (e is RetryableHttpException) {
     if (e.statusCode == 429) return 'AI 请求过于频繁，请稍等片刻再试';
     if (e.statusCode >= 500) {

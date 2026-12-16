@@ -6,10 +6,10 @@
 import 'dart:async' as _i3;
 
 import 'package:mockito/mockito.dart' as _i1;
-import 'package:mockito/src/dummies.dart' as _i7;
+import 'package:mockito/src/dummies.dart' as _i8;
 import 'package:novel_app/models/site_script.dart' as _i6;
 import 'package:novel_app/repositories/site_script_repository.dart' as _i5;
-import 'package:novel_app/services/logger_service.dart' as _i8;
+import 'package:novel_app/services/logger_service.dart' as _i7;
 import 'package:novel_app/services/ocr_restore_service.dart' as _i4;
 import 'package:sqflite/sqflite.dart' as _i2;
 
@@ -222,90 +222,6 @@ class MockSiteScriptRepository extends _i1.Mock
       ) as _i3.Future<({String? id, String? reason, bool success})>);
 
   @override
-  _i3.Future<({String id, bool isInsert})> insertRemoteDownload(
-          _i6.SiteScript? script) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #insertRemoteDownload,
-          [script],
-        ),
-        returnValue: _i3.Future<({String id, bool isInsert})>.value((
-          id: _i7.dummyValue<String>(
-            this,
-            Invocation.method(
-              #insertRemoteDownload,
-              [script],
-            ),
-          ),
-          isInsert: false
-        )),
-      ) as _i3.Future<({String id, bool isInsert})>);
-
-  @override
-  _i3.Future<void> updateFromRemote(
-    String? id, {
-    required String? chapterListJs,
-    required String? chapterContentJs,
-    String? bookshelfJs = '',
-    String? urlPattern = '',
-    String? sampleUrl = '',
-    bool? chapterListOcr = false,
-    bool? chapterContentOcr = false,
-    required String? sha256,
-    required int? remoteVersion,
-  }) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #updateFromRemote,
-          [id],
-          {
-            #chapterListJs: chapterListJs,
-            #chapterContentJs: chapterContentJs,
-            #bookshelfJs: bookshelfJs,
-            #urlPattern: urlPattern,
-            #sampleUrl: sampleUrl,
-            #chapterListOcr: chapterListOcr,
-            #chapterContentOcr: chapterContentOcr,
-            #sha256: sha256,
-            #remoteVersion: remoteVersion,
-          },
-        ),
-        returnValue: _i3.Future<void>.value(),
-        returnValueForMissingStub: _i3.Future<void>.value(),
-      ) as _i3.Future<void>);
-
-  @override
-  _i3.Future<void> markShared(
-    String? id, {
-    required String? remoteId,
-    required int? version,
-    required String? sha256,
-  }) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #markShared,
-          [id],
-          {
-            #remoteId: remoteId,
-            #version: version,
-            #sha256: sha256,
-          },
-        ),
-        returnValue: _i3.Future<void>.value(),
-        returnValueForMissingStub: _i3.Future<void>.value(),
-      ) as _i3.Future<void>);
-
-  @override
-  _i3.Future<void> markUnshared(String? id) => (super.noSuchMethod(
-        Invocation.method(
-          #markUnshared,
-          [id],
-        ),
-        returnValue: _i3.Future<void>.value(),
-        returnValueForMissingStub: _i3.Future<void>.value(),
-      ) as _i3.Future<void>);
-
-  @override
   _i3.Future<void> setEnabled(
     String? id,
     bool? enabled,
@@ -327,7 +243,7 @@ class MockSiteScriptRepository extends _i1.Mock
     String? opTag,
     _i3.Future<T> Function()? body, {
     String Function(Object)? message,
-    _i8.LogCategory? category,
+    _i7.LogCategory? category,
     List<String>? tags,
   }) =>
       (super.noSuchMethod(
@@ -343,8 +259,8 @@ class MockSiteScriptRepository extends _i1.Mock
             #tags: tags,
           },
         ),
-        returnValue: _i7.ifNotNull(
-              _i7.dummyValueOrNull<T>(
+        returnValue: _i8.ifNotNull(
+              _i8.dummyValueOrNull<T>(
                 this,
                 Invocation.method(
                   #guard,

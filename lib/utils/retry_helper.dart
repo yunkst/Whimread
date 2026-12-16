@@ -24,8 +24,11 @@ import '../services/logger_service.dart';
 
 /// HTTP 错误统一走 [RetryableHttpException]
 ///
-/// 所有 4xx/5xx 统一抛 [RetryableHttpException]，[RetryConfig.defaultShouldRetry]
-/// 一律重试。非 HTTP 的 Dart 逻辑异常（FormatException/StateError 等）不重试。
+/// 4xx/5xx 中可自愈的（429 限流 / 408 超时 / 5xx 服务端错误）统一抛
+/// [RetryableHttpException]，[RetryConfig.defaultShouldRetry] 重试。
+/// 明确不可重试的客户端错误（401/403 Key 无效、404 模型或地址错误、402
+/// 余额不足、400 请求格式错误）抛 [NonRetryableHttpException]：重试不会
+/// 自愈，白白消耗预算与时间，应立即让用户看到并给出修复入口。
 class RetryableHttpException implements Exception {
   final int statusCode;
   final String body;
@@ -51,25 +54,35 @@ class RetryableHttpException implements Exception {
       '${retryAfterMs != null ? ', retryAfter=${retryAfterMs}ms' : ''})';
 }
 
-/// 设备额度耗尽（HTTP 402 insufficient_quota）的不可重试异常。
+/// 不可重试的 HTTP 客户端错误（401/402/403/404/400 等）。
 ///
-/// 与 [RetryableHttpException] 区分：402 不是瞬态错误，重试不会自愈，
-/// 必须立即把余额耗尽这件事告诉用户。[RetryConfig.defaultShouldRetry]
-/// 和 [isTransientNetworkError] 对本类型返回 false，传输层和回合层都
-/// 不会重试。toString 直接给出友好中文，错误冒泡到 AgentErrorEvent
-/// 时消息流渲染可读，无需在调用点额外映射文案。
-class QuotaExhaustedException implements Exception {
-  /// 服务端返回的原始响应体（如 `{"error":{"code":"insufficient_quota",...}}`）。
-  /// 保留以便日志诊断与未来结构化解析。
+/// 不继承 [RetryableHttpException]：传输层 [withRetry] 与回合层
+/// [isTransientNetworkError] 天然不重试。错误在 AgentLoop / UI 层被分型：
+/// - 401 / 403 → 引导用户修改供应商（API Key 无效）
+/// - 404 → 引导用户切换模型（模型或端点不存在）
+/// - 402 → 引导用户检查供应商余额（quota 不足）
+class NonRetryableHttpException implements Exception {
+  final int statusCode;
   final String body;
-
-  /// 请求 URL。
   final String url;
 
-  const QuotaExhaustedException(this.body, this.url);
+  const NonRetryableHttpException(this.statusCode, this.body, this.url);
 
   @override
-  String toString() => '免费额度已用完,请联系管理员或在设置中查看设备额度';
+  String toString() =>
+      'NonRetryableHttpException(status=$statusCode, url=$url)';
+}
+
+/// 兼容别名：旧代码/测试引用的 [QuotaExhaustedException]（HTTP 402 余额耗尽）。
+///
+/// 直连供应商模式下它只是 [NonRetryableHttpException] 的一个构造场景，
+/// 保留类型名避免破坏既有引用；产物状态码固定 402。
+class QuotaExhaustedException extends NonRetryableHttpException {
+  const QuotaExhaustedException(String body, String url)
+      : super(402, body, url);
+
+  @override
+  String toString() => '当前 AI 供应商余额不足，请充值或更换供应商';
 }
 
 /// 重试策略
@@ -104,15 +117,9 @@ class RetryConfig {
     this.shouldRetry,
   });
 
-  /// 默认重试判定：瞬态网络错误（含所有 HTTP 4xx/5xx）重试，逻辑错误不重试。
-  ///
-  /// 自 2026-07-17 起所有 HTTP 错误由 [RetryableHttpException] 统一承载
-  /// （传输层 `_postJsonOnce`/`_postJsonStreamHandshake` 一律抛此类型），
-  /// 故此处不再单独判 `HttpException`（该分支不可达）。
-  ///
-  /// [QuotaExhaustedException]（HTTP 402 余额耗尽）不继承
-  /// [RetryableHttpException]、天然不匹配任何分支 → 不重试：余额耗尽
-  /// 重试不会自愈且浪费预算，应立刻让用户看到额度耗尽提示。
+  /// 默认重试判定：瞬态网络错误（网络断开 / 超时 / 可重试 HTTP）重试，
+  /// 逻辑错误与不可重试 HTTP 错误（401/402/403/404 等 [NonRetryableHttpException]）
+  /// 不重试。
   static bool defaultShouldRetry(Object error) {
     if (error is SocketException) return true;
     if (error is HandshakeException) return true;
@@ -319,9 +326,8 @@ int? parseRetryAfterMs(String? headerValue) {
 ///
 /// - [SocketException] / [HandshakeException] → TCP/TLS 层断开
 /// - [TimeoutException] → 超时
-/// - [RetryableHttpException] → HTTP 4xx/5xx（含 429 限流）
-/// - [QuotaExhaustedException]（HTTP 402 余额耗尽）→ false：见
-///   [RetryConfig.defaultShouldRetry] 注释，重试无意义。
+/// - [RetryableHttpException] → 可自愈 HTTP（429 限流 / 408 / 5xx / 400）
+/// - [NonRetryableHttpException]（401/402/403/404 等）→ false：重试无意义。
 /// - 其他（FormatException / StateError 等）→ false（逻辑错误不应重试）
 bool isTransientNetworkError(Object e) {
   if (e is SocketException) return true;

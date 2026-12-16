@@ -84,9 +84,7 @@ class LocalDreamEngineManager {
   bool _stopping = false;
 
   /// 引擎最近输出的环形缓冲（stdout+stderr 混合，仅本次进程）。
-  /// 引擎崩溃的真实原因在 stderr 里，而 LogReporterService 默认只上传
-  /// warning+，d 级转发到不了反馈侧（历史反馈只有 code=1 没有原因）。
-  /// 意外退出时把缓冲以 warning 级吐出去。
+  /// 引擎崩溃的真实原因在 stderr 里，意外退出时把缓冲以 warning 级吐出去。
   static const int _engineOutputBufferSize = 60;
   final List<String> _recentEngineOutput = [];
 

@@ -16,6 +16,9 @@ import '../../repositories/agent_memory_repository.dart';
 import '../../repositories/chat_session_repository.dart';
 import '../../repositories/text_game_repository.dart';
 import '../../repositories/paragraph_annotation_repository.dart';
+import '../../repositories/llm_config_repository.dart';
+import '../../core/interfaces/repositories/i_llm_config_repository.dart';
+import '../../services/llm_config/provider_key_store.dart';
 import '../database/database_connection.dart';
 import '../interfaces/repositories/i_novel_repository.dart';
 import '../interfaces/repositories/i_chapter_repository.dart';
@@ -197,4 +200,19 @@ final chatSessionRepositoryProvider = Provider<ChatSessionRepository>((ref) {
 final textGameRepositoryProvider = Provider<TextGameRepository>((ref) {
   final dbConnection = ref.watch(databaseConnectionProvider);
   return TextGameRepository(dbConnection: dbConnection);
+});
+
+/// LLM 供应商 API Key 安全存储 Provider（测试可 override 为内存实现）
+final llmProviderKeyStoreProvider = Provider<ProviderKeyStore>((ref) {
+  return SecureProviderKeyStore();
+});
+
+/// LLM 供应商配置仓库 Provider（直连模式）
+///
+/// 名称/地址/模型存 llm_configs 表，API Key 存安全存储。
+final llmConfigRepositoryProvider = Provider<ILlmConfigRepository>((ref) {
+  return LlmConfigRepository(
+    dbConnection: ref.watch(databaseConnectionProvider),
+    keyStore: ref.watch(llmProviderKeyStoreProvider),
+  );
 });

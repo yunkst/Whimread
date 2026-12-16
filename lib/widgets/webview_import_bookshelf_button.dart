@@ -170,22 +170,17 @@ class _WebViewImportBookshelfFabState
       );
       return null;
     }
-    final resolved = WebViewJsExecutor.replaceUrlPlaceholder(scriptTemplate, pageUrl);
-    final functionBody = WebViewJsExecutor.extractAsyncFunctionBody(resolved);
-
-    final jsResult = await controller
-        .callAsyncJavaScript(functionBody: functionBody)
-        .timeout(const Duration(seconds: 120));
-    if (jsResult == null || jsResult.error != null) {
+    final pipeline =
+        await WebViewJsExecutor.runExtractScript(controller, scriptTemplate, pageUrl);
+    if (pipeline.error != null || pipeline.nullResult) {
       LoggerService.instance.w(
-        'FAB导入书架: JS执行错误 ${jsResult?.error}',
+        'FAB导入书架: JS执行错误 ${pipeline.error}',
         category: LogCategory.ai,
         tags: ['headless-webview', 'fab-import-bookshelf', 'js-error'],
       );
       return null;
     }
-    final jsonStr = WebViewJsExecutor.stringifyJsResult(jsResult.value);
-    return SiteBookshelfParser.parse(jsonStr);
+    return SiteBookshelfParser.parse(pipeline.resultStr!);
   }
 
   void _toast(String message, {bool isError = false}) {

@@ -18,9 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/image_model_providers.dart';
-import 'package:novel_app/core/providers/services/network_service_providers.dart';
 import 'package:novel_app/models/image_model.dart';
-import 'package:novel_app/services/api_service_wrapper.dart';
 import 'package:novel_app/services/local_dream_embedded/model_pack.dart';
 import 'package:novel_app/services/local_dream_embedded/model_pack_downloader.dart';
 import 'package:path/path.dart' as p;
@@ -72,8 +70,6 @@ void main() {
     container = ProviderContainer(overrides: [
       databaseConnectionProvider
           .overrideWithValue(DatabaseConnection.forTesting(db)),
-      apiServiceWrapperProvider
-          .overrideWithValue(_UnusedApiServiceWrapper()),
     ]);
     final downloaderProvider =
         Provider<LocalDreamModelPackDownloader>((ref) =>
@@ -571,4 +567,3 @@ void main() {
   });
 }
 
-class _UnusedApiServiceWrapper extends ApiServiceWrapper {}

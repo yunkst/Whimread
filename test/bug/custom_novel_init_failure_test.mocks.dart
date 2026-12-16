@@ -3,23 +3,20 @@
 // Do not manually edit this file.
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
-import 'dart:async' as _i6;
+import 'dart:async' as _i4;
 
-import 'package:dio/dio.dart' as _i2;
 import 'package:mockito/mockito.dart' as _i1;
 import 'package:novel_app/core/interfaces/repositories/i_chapter_repository.dart'
-    as _i7;
+    as _i3;
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart'
-    as _i10;
-import 'package:novel_app/models/chapter.dart' as _i8;
-import 'package:novel_app/models/novel.dart' as _i11;
-import 'package:novel_app/models/reading_anchor.dart' as _i12;
-import 'package:novel_app/models/remote_script.dart' as _i3;
-import 'package:novel_app/models/search_result.dart' as _i9;
-import 'package:novel_app/services/api_service_wrapper.dart' as _i5;
+    as _i7;
+import 'package:novel_app/models/chapter.dart' as _i5;
+import 'package:novel_app/models/novel.dart' as _i8;
+import 'package:novel_app/models/reading_anchor.dart' as _i9;
+import 'package:novel_app/models/search_result.dart' as _i6;
 import 'package:novel_app/services/headless_webview_chapter_list_service.dart'
-    as _i13;
-import 'package:novel_app/services/headless_webview_errors.dart' as _i4;
+    as _i10;
+import 'package:novel_app/services/headless_webview_errors.dart' as _i2;
 
 // ignore_for_file: type=lint
 // ignore_for_file: avoid_redundant_argument_values
@@ -35,300 +32,102 @@ import 'package:novel_app/services/headless_webview_errors.dart' as _i4;
 // ignore_for_file: camel_case_types
 // ignore_for_file: subtype_of_sealed_class
 
-class _FakeDio_0 extends _i1.SmartFake implements _i2.Dio {
-  _FakeDio_0(
+class _FakeFetchChapterListResult_0 extends _i1.SmartFake
+    implements _i2.FetchChapterListResult {
+  _FakeFetchChapterListResult_0(
     Object parent,
     Invocation parentInvocation,
   ) : super(
           parent,
           parentInvocation,
         );
-}
-
-class _FakeRemoteScriptPayload_1 extends _i1.SmartFake
-    implements _i3.RemoteScriptPayload {
-  _FakeRemoteScriptPayload_1(
-    Object parent,
-    Invocation parentInvocation,
-  ) : super(
-          parent,
-          parentInvocation,
-        );
-}
-
-class _FakeRemoteShareResult_2 extends _i1.SmartFake
-    implements _i3.RemoteShareResult {
-  _FakeRemoteShareResult_2(
-    Object parent,
-    Invocation parentInvocation,
-  ) : super(
-          parent,
-          parentInvocation,
-        );
-}
-
-class _FakeFetchChapterListResult_3 extends _i1.SmartFake
-    implements _i4.FetchChapterListResult {
-  _FakeFetchChapterListResult_3(
-    Object parent,
-    Invocation parentInvocation,
-  ) : super(
-          parent,
-          parentInvocation,
-        );
-}
-
-/// A class which mocks [ApiServiceWrapper].
-///
-/// See the documentation for Mockito's code generation for more information.
-class MockApiServiceWrapper extends _i1.Mock implements _i5.ApiServiceWrapper {
-  MockApiServiceWrapper() {
-    _i1.throwOnMissingStub(this);
-  }
-
-  @override
-  _i2.Dio get dio => (super.noSuchMethod(
-        Invocation.getter(#dio),
-        returnValue: _FakeDio_0(
-          this,
-          Invocation.getter(#dio),
-        ),
-      ) as _i2.Dio);
-
-  @override
-  bool get isInitialized => (super.noSuchMethod(
-        Invocation.getter(#isInitialized),
-        returnValue: false,
-      ) as bool);
-
-  @override
-  set authHeaderProvider(
-          _i6.Future<Map<String, String>> Function()? _authHeaderProvider) =>
-      super.noSuchMethod(
-        Invocation.setter(
-          #authHeaderProvider,
-          _authHeaderProvider,
-        ),
-        returnValueForMissingStub: null,
-      );
-
-  @override
-  set unauthorizedRecoveryProvider(
-          _i6.Future<Map<String, String>?> Function()?
-              _unauthorizedRecoveryProvider) =>
-      super.noSuchMethod(
-        Invocation.setter(
-          #unauthorizedRecoveryProvider,
-          _unauthorizedRecoveryProvider,
-        ),
-        returnValueForMissingStub: null,
-      );
-
-  @override
-  _i6.Future<void> init({String? baseUrl}) => (super.noSuchMethod(
-        Invocation.method(
-          #init,
-          [],
-          {#baseUrl: baseUrl},
-        ),
-        returnValue: _i6.Future<void>.value(),
-        returnValueForMissingStub: _i6.Future<void>.value(),
-      ) as _i6.Future<void>);
-
-  @override
-  _i6.Future<List<_i3.RemoteScriptMeta>> searchRemoteScripts(
-          {required String? host}) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #searchRemoteScripts,
-          [],
-          {#host: host},
-        ),
-        returnValue: _i6.Future<List<_i3.RemoteScriptMeta>>.value(
-            <_i3.RemoteScriptMeta>[]),
-      ) as _i6.Future<List<_i3.RemoteScriptMeta>>);
-
-  @override
-  _i6.Future<_i3.RemoteScriptPayload> getRemoteScript(String? remoteId) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #getRemoteScript,
-          [remoteId],
-        ),
-        returnValue: _i6.Future<_i3.RemoteScriptPayload>.value(
-            _FakeRemoteScriptPayload_1(
-          this,
-          Invocation.method(
-            #getRemoteScript,
-            [remoteId],
-          ),
-        )),
-      ) as _i6.Future<_i3.RemoteScriptPayload>);
-
-  @override
-  _i6.Future<_i3.RemoteShareResult> shareScriptToRemote({
-    required String? domain,
-    required String? displayName,
-    required String? chapterListJs,
-    required String? chapterContentJs,
-    required String? bookshelfJs,
-    required String? sampleUrl,
-    required String? urlPattern,
-    required bool? chapterListOcr,
-    required bool? chapterContentOcr,
-    required int? preferredMode,
-    required String? sha256,
-  }) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #shareScriptToRemote,
-          [],
-          {
-            #domain: domain,
-            #displayName: displayName,
-            #chapterListJs: chapterListJs,
-            #chapterContentJs: chapterContentJs,
-            #bookshelfJs: bookshelfJs,
-            #sampleUrl: sampleUrl,
-            #urlPattern: urlPattern,
-            #chapterListOcr: chapterListOcr,
-            #chapterContentOcr: chapterContentOcr,
-            #preferredMode: preferredMode,
-            #sha256: sha256,
-          },
-        ),
-        returnValue:
-            _i6.Future<_i3.RemoteShareResult>.value(_FakeRemoteShareResult_2(
-          this,
-          Invocation.method(
-            #shareScriptToRemote,
-            [],
-            {
-              #domain: domain,
-              #displayName: displayName,
-              #chapterListJs: chapterListJs,
-              #chapterContentJs: chapterContentJs,
-              #bookshelfJs: bookshelfJs,
-              #sampleUrl: sampleUrl,
-              #urlPattern: urlPattern,
-              #chapterListOcr: chapterListOcr,
-              #chapterContentOcr: chapterContentOcr,
-              #preferredMode: preferredMode,
-              #sha256: sha256,
-            },
-          ),
-        )),
-      ) as _i6.Future<_i3.RemoteShareResult>);
-
-  @override
-  _i6.Future<void> unshareRemoteScript(String? remoteId) => (super.noSuchMethod(
-        Invocation.method(
-          #unshareRemoteScript,
-          [remoteId],
-        ),
-        returnValue: _i6.Future<void>.value(),
-        returnValueForMissingStub: _i6.Future<void>.value(),
-      ) as _i6.Future<void>);
-
-  @override
-  _i6.Future<List<_i3.RemoteScriptUpdate>> checkRemoteScriptUpdates(
-          {required List<({String remoteId, int version})>? items}) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #checkRemoteScriptUpdates,
-          [],
-          {#items: items},
-        ),
-        returnValue: _i6.Future<List<_i3.RemoteScriptUpdate>>.value(
-            <_i3.RemoteScriptUpdate>[]),
-      ) as _i6.Future<List<_i3.RemoteScriptUpdate>>);
 }
 
 /// A class which mocks [IChapterRepository].
 ///
 /// See the documentation for Mockito's code generation for more information.
 class MockIChapterRepository extends _i1.Mock
-    implements _i7.IChapterRepository {
+    implements _i3.IChapterRepository {
   MockIChapterRepository() {
     _i1.throwOnMissingStub(this);
   }
 
   @override
-  _i6.Future<bool> isChapterCached(String? chapterUrl) => (super.noSuchMethod(
+  _i4.Future<bool> isChapterCached(String? chapterUrl) => (super.noSuchMethod(
         Invocation.method(
           #isChapterCached,
           [chapterUrl],
         ),
-        returnValue: _i6.Future<bool>.value(false),
-      ) as _i6.Future<bool>);
+        returnValue: _i4.Future<bool>.value(false),
+      ) as _i4.Future<bool>);
 
   @override
-  _i6.Future<List<String>> filterUncachedChapters(List<String>? chapterUrls) =>
+  _i4.Future<List<String>> filterUncachedChapters(List<String>? chapterUrls) =>
       (super.noSuchMethod(
         Invocation.method(
           #filterUncachedChapters,
           [chapterUrls],
         ),
-        returnValue: _i6.Future<List<String>>.value(<String>[]),
-      ) as _i6.Future<List<String>>);
+        returnValue: _i4.Future<List<String>>.value(<String>[]),
+      ) as _i4.Future<List<String>>);
 
   @override
-  _i6.Future<Map<String, bool>> getChaptersCacheStatus(
+  _i4.Future<Map<String, bool>> getChaptersCacheStatus(
           List<String>? chapterUrls) =>
       (super.noSuchMethod(
         Invocation.method(
           #getChaptersCacheStatus,
           [chapterUrls],
         ),
-        returnValue: _i6.Future<Map<String, bool>>.value(<String, bool>{}),
-      ) as _i6.Future<Map<String, bool>>);
+        returnValue: _i4.Future<Map<String, bool>>.value(<String, bool>{}),
+      ) as _i4.Future<Map<String, bool>>);
 
   @override
-  _i6.Future<String?> getCachedChapter(String? chapterUrl) =>
+  _i4.Future<String?> getCachedChapter(String? chapterUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getCachedChapter,
           [chapterUrl],
         ),
-        returnValue: _i6.Future<String?>.value(),
-      ) as _i6.Future<String?>);
+        returnValue: _i4.Future<String?>.value(),
+      ) as _i4.Future<String?>);
 
   @override
-  _i6.Future<List<_i8.Chapter>> getCachedNovelChapters(String? novelUrl) =>
+  _i4.Future<List<_i5.Chapter>> getCachedNovelChapters(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getCachedNovelChapters,
           [novelUrl],
         ),
-        returnValue: _i6.Future<List<_i8.Chapter>>.value(<_i8.Chapter>[]),
-      ) as _i6.Future<List<_i8.Chapter>>);
+        returnValue: _i4.Future<List<_i5.Chapter>>.value(<_i5.Chapter>[]),
+      ) as _i4.Future<List<_i5.Chapter>>);
 
   @override
-  _i6.Future<int> getTotalChaptersCount(String? novelUrl) =>
+  _i4.Future<int> getTotalChaptersCount(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getTotalChaptersCount,
           [novelUrl],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<Map<String, ({int cached, int total})>> getChapterCountsForNovels(
+  _i4.Future<Map<String, ({int cached, int total})>> getChapterCountsForNovels(
           List<String>? novelUrls) =>
       (super.noSuchMethod(
         Invocation.method(
           #getChapterCountsForNovels,
           [novelUrls],
         ),
-        returnValue: _i6.Future<Map<String, ({int cached, int total})>>.value(
+        returnValue: _i4.Future<Map<String, ({int cached, int total})>>.value(
             <String, ({int cached, int total})>{}),
-      ) as _i6.Future<Map<String, ({int cached, int total})>>);
+      ) as _i4.Future<Map<String, ({int cached, int total})>>);
 
   @override
-  _i6.Future<
+  _i4.Future<
       ({
-        List<_i9.ChapterSearchResult> results,
+        List<_i6.ChapterSearchResult> results,
         bool truncated
       })> searchInCachedContent(
     String? keyword, {
@@ -340,53 +139,53 @@ class MockIChapterRepository extends _i1.Mock
           [keyword],
           {#novelUrl: novelUrl},
         ),
-        returnValue: _i6.Future<
+        returnValue: _i4.Future<
             ({
-              List<_i9.ChapterSearchResult> results,
+              List<_i6.ChapterSearchResult> results,
               bool truncated
-            })>.value((results: <_i9.ChapterSearchResult>[], truncated: false)),
-      ) as _i6
-          .Future<({List<_i9.ChapterSearchResult> results, bool truncated})>);
+            })>.value((results: <_i6.ChapterSearchResult>[], truncated: false)),
+      ) as _i4
+          .Future<({List<_i6.ChapterSearchResult> results, bool truncated})>);
 }
 
 /// A class which mocks [INovelRepository].
 ///
 /// See the documentation for Mockito's code generation for more information.
-class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
+class MockINovelRepository extends _i1.Mock implements _i7.INovelRepository {
   MockINovelRepository() {
     _i1.throwOnMissingStub(this);
   }
 
   @override
-  _i6.Future<List<_i11.Novel>> getNovels() => (super.noSuchMethod(
+  _i4.Future<List<_i8.Novel>> getNovels() => (super.noSuchMethod(
         Invocation.method(
           #getNovels,
           [],
         ),
-        returnValue: _i6.Future<List<_i11.Novel>>.value(<_i11.Novel>[]),
-      ) as _i6.Future<List<_i11.Novel>>);
+        returnValue: _i4.Future<List<_i8.Novel>>.value(<_i8.Novel>[]),
+      ) as _i4.Future<List<_i8.Novel>>);
 
   @override
-  _i6.Future<bool> isInBookshelf(String? novelUrl) => (super.noSuchMethod(
+  _i4.Future<bool> isInBookshelf(String? novelUrl) => (super.noSuchMethod(
         Invocation.method(
           #isInBookshelf,
           [novelUrl],
         ),
-        returnValue: _i6.Future<bool>.value(false),
-      ) as _i6.Future<bool>);
+        returnValue: _i4.Future<bool>.value(false),
+      ) as _i4.Future<bool>);
 
   @override
-  _i6.Future<String?> findExistingBookshelfUrl(String? novelUrl) =>
+  _i4.Future<String?> findExistingBookshelfUrl(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #findExistingBookshelfUrl,
           [novelUrl],
         ),
-        returnValue: _i6.Future<String?>.value(),
-      ) as _i6.Future<String?>);
+        returnValue: _i4.Future<String?>.value(),
+      ) as _i4.Future<String?>);
 
   @override
-  _i6.Future<int> updateLastReadChapter(
+  _i4.Future<int> updateLastReadChapter(
     String? novelUrl,
     int? chapterIndex,
   ) =>
@@ -398,23 +197,23 @@ class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
             chapterIndex,
           ],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<_i12.ReadingAnchor?> getLastReadAnchor(String? novelUrl) =>
+  _i4.Future<_i9.ReadingAnchor?> getLastReadAnchor(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getLastReadAnchor,
           [novelUrl],
         ),
-        returnValue: _i6.Future<_i12.ReadingAnchor?>.value(),
-      ) as _i6.Future<_i12.ReadingAnchor?>);
+        returnValue: _i4.Future<_i9.ReadingAnchor?>.value(),
+      ) as _i4.Future<_i9.ReadingAnchor?>);
 
   @override
-  _i6.Future<int> updateLastReadAnchor(
+  _i4.Future<int> updateLastReadAnchor(
     String? novelUrl,
-    _i12.ReadingAnchor? anchor,
+    _i9.ReadingAnchor? anchor,
   ) =>
       (super.noSuchMethod(
         Invocation.method(
@@ -424,11 +223,11 @@ class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
             anchor,
           ],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<int> updateBackgroundSetting(
+  _i4.Future<int> updateBackgroundSetting(
     String? novelUrl,
     String? backgroundSetting,
   ) =>
@@ -440,58 +239,57 @@ class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
             backgroundSetting,
           ],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<String?> getBackgroundSetting(String? novelUrl) =>
+  _i4.Future<String?> getBackgroundSetting(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getBackgroundSetting,
           [novelUrl],
         ),
-        returnValue: _i6.Future<String?>.value(),
-      ) as _i6.Future<String?>);
+        returnValue: _i4.Future<String?>.value(),
+      ) as _i4.Future<String?>);
 
   @override
-  _i6.Future<int> getLastReadChapter(String? novelUrl) => (super.noSuchMethod(
+  _i4.Future<int> getLastReadChapter(String? novelUrl) => (super.noSuchMethod(
         Invocation.method(
           #getLastReadChapter,
           [novelUrl],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<_i11.Novel?> getNovelByUrl(String? novelUrl) =>
-      (super.noSuchMethod(
+  _i4.Future<_i8.Novel?> getNovelByUrl(String? novelUrl) => (super.noSuchMethod(
         Invocation.method(
           #getNovelByUrl,
           [novelUrl],
         ),
-        returnValue: _i6.Future<_i11.Novel?>.value(),
-      ) as _i6.Future<_i11.Novel?>);
+        returnValue: _i4.Future<_i8.Novel?>.value(),
+      ) as _i4.Future<_i8.Novel?>);
 
   @override
-  _i6.Future<_i11.Novel?> getNovelById(int? id) => (super.noSuchMethod(
+  _i4.Future<_i8.Novel?> getNovelById(int? id) => (super.noSuchMethod(
         Invocation.method(
           #getNovelById,
           [id],
         ),
-        returnValue: _i6.Future<_i11.Novel?>.value(),
-      ) as _i6.Future<_i11.Novel?>);
+        returnValue: _i4.Future<_i8.Novel?>.value(),
+      ) as _i4.Future<_i8.Novel?>);
 
   @override
-  _i6.Future<String?> getNovelUrlById(int? id) => (super.noSuchMethod(
+  _i4.Future<String?> getNovelUrlById(int? id) => (super.noSuchMethod(
         Invocation.method(
           #getNovelUrlById,
           [id],
         ),
-        returnValue: _i6.Future<String?>.value(),
-      ) as _i6.Future<String?>);
+        returnValue: _i4.Future<String?>.value(),
+      ) as _i4.Future<String?>);
 
   @override
-  _i6.Future<int> updateBackgroundSettingById(
+  _i4.Future<int> updateBackgroundSettingById(
     int? id,
     String? setting,
   ) =>
@@ -503,11 +301,11 @@ class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
             setting,
           ],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 
   @override
-  _i6.Future<int> updateCoverMediaIdById(
+  _i4.Future<int> updateCoverMediaIdById(
     int? id,
     String? mediaId,
   ) =>
@@ -519,35 +317,35 @@ class MockINovelRepository extends _i1.Mock implements _i10.INovelRepository {
             mediaId,
           ],
         ),
-        returnValue: _i6.Future<int>.value(0),
-      ) as _i6.Future<int>);
+        returnValue: _i4.Future<int>.value(0),
+      ) as _i4.Future<int>);
 }
 
 /// A class which mocks [HeadlessWebViewChapterListService].
 ///
 /// See the documentation for Mockito's code generation for more information.
 class MockHeadlessWebViewChapterListService extends _i1.Mock
-    implements _i13.HeadlessWebViewChapterListService {
+    implements _i10.HeadlessWebViewChapterListService {
   MockHeadlessWebViewChapterListService() {
     _i1.throwOnMissingStub(this);
   }
 
   @override
-  _i6.Future<_i4.FetchChapterListResult> fetchChapterList(String? novelUrl) =>
+  _i4.Future<_i2.FetchChapterListResult> fetchChapterList(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #fetchChapterList,
           [novelUrl],
         ),
-        returnValue: _i6.Future<_i4.FetchChapterListResult>.value(
-            _FakeFetchChapterListResult_3(
+        returnValue: _i4.Future<_i2.FetchChapterListResult>.value(
+            _FakeFetchChapterListResult_0(
           this,
           Invocation.method(
             #fetchChapterList,
             [novelUrl],
           ),
         )),
-      ) as _i6.Future<_i4.FetchChapterListResult>);
+      ) as _i4.Future<_i2.FetchChapterListResult>);
 
   @override
   void dispose() => super.noSuchMethod(

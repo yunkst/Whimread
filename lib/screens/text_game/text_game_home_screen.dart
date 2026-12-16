@@ -7,8 +7,6 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/database_providers.dart'
-    show textGameRepositoryProvider;
 import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/providers/text_game_providers.dart';
 import '../../models/text_game.dart';
@@ -17,6 +15,7 @@ import '../../utils/format_utils.dart';
 import '../../widgets/agent_chat/agent_chat_launcher_entry.dart';
 import '../../widgets/agent_chat/model_picker_sheet.dart';
 import '../../widgets/empty_states/empty_state_view.dart';
+import '../../widgets/text_game/game_delete_confirm.dart';
 import '../../widgets/text_game/game_settings_sheet.dart';
 import 'text_game_play_screen.dart';
 
@@ -30,45 +29,6 @@ class TextGameHomeScreen extends ConsumerWidget {
       initialDraft: '我想创建一个文字游戏。我们先把设定聊清楚：'
           '题材、世界观、玩家角色、登场角色、叙事风格和规则。',
     );
-  }
-
-  Future<void> _confirmDelete(
-    BuildContext context,
-    WidgetRef ref,
-    TextGame game,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除游戏'),
-        content: Text('删除「${game.title}」？\n剧情记录将一并删除，不可恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    // 若被删游戏正在推进剧情，先中断该回合（避免向已删除会话继续写消息）
-    final session = ref
-        .read(scenarioSessionsProvider.notifier)
-        .getIfExists(ScenarioIds.textGame);
-    if (session != null && session.sessionId == game.chatSessionId) {
-      await session.cancel();
-      if (!context.mounted) return;
-    }
-    await ref.read(textGameRepositoryProvider).delete(game.id!);
-    if (!context.mounted) return;
-    ref.invalidate(textGamesProvider);
   }
 
   void _showSettings(BuildContext context, WidgetRef ref, TextGame game) {
@@ -150,7 +110,7 @@ class TextGameHomeScreen extends ConsumerWidget {
                               ));
                             },
                             onSettings: () => _showSettings(context, ref, game),
-                            onDelete: () => _confirmDelete(context, ref, game),
+                            onDelete: () => confirmDeleteGame(context, ref, game),
                           );
                         },
                       ),

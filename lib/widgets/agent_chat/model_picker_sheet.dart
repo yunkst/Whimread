@@ -1,24 +1,26 @@
-/// Agent Chat 内嵌的 AI 模型选择底部抽屉
+/// Agent 模型选择底部抽屉（直连供应商模式）
 ///
-/// 与设置页 [ManagedModelPickerScreen] 共享同一份目录(provider);
-/// 此处仅做「当前对话内快速切换」的轻量入口(底部抽屉,免新建会话)。
-///
-/// 数据源 [managedModelProvider],与设置页 / buildManagedProvider 同一份;
-///  选择写入 [ManagedModelService.setSelectedModelId] → 下次 chat/completions
-/// 生效(当前在跑的请求仍用旧模型,符合「作用于后续所有 AI 调用」契约)。
+/// 按供应商分组展示所有已配置供应商的模型（GET {baseUrl}/models 缓存）；
+/// 点任一模型 = 设为当前供应商 + 当前模型（一步到位）。支持搜索、手动输入
+/// 模型 ID、刷新模型列表、跳转供应商管理。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/managed_model_provider.dart';
-import '../../services/managed_models/managed_model_service.dart';
+import '../../core/providers/llm_providers_provider.dart';
+import '../../core/theme/app_colors.dart';
+import '../../models/llm_provider_config.dart';
+import '../../screens/llm_provider_management_screen.dart';
 import '../../utils/toast_utils.dart';
 import '../common/bottom_sheet_header.dart';
 import '../empty_states/empty_state_view.dart';
 
-/// 弹出底部抽屉选择 AI 模型。
-Future<void> showAgentModelPickerSheet(BuildContext context) async {
+/// 弹出模型选择抽屉。
+Future<void> showAgentModelPickerSheet(
+  BuildContext context, {
+  bool showManageProviders = true,
+}) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -26,76 +28,166 @@ Future<void> showAgentModelPickerSheet(BuildContext context) async {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
-    builder: (ctx) => const AgentModelPickerSheet(),
+    builder: (ctx) =>
+        AgentModelPickerSheet(showManageProviders: showManageProviders),
   );
 }
 
-/// 模型选择抽屉本体（[showAgentModelPickerSheet] 的内容；公开供测试直接驱动）
+/// 模型选择抽屉本体（公开供测试直接驱动）
 class AgentModelPickerSheet extends ConsumerStatefulWidget {
-  const AgentModelPickerSheet();
+  final bool showManageProviders;
+
+  const AgentModelPickerSheet({super.key, this.showManageProviders = true});
 
   @override
   ConsumerState<AgentModelPickerSheet> createState() =>
       _AgentModelPickerSheetState();
 }
 
-class _AgentModelPickerSheetState
-    extends ConsumerState<AgentModelPickerSheet> {
+class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
   @override
   void initState() {
     super.initState();
-    // 抽屉打开时强制拉一次目录,避免聊天中目录过时
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref.read(managedModelProvider.notifier).refresh();
+      final providersNotifier = ref.read(llmProvidersProvider.notifier);
+      if (!ref.read(llmProvidersProvider).loaded) {
+        providersNotifier.load();
+      }
+      _refreshModels(force: false);
     });
   }
 
-  Future<void> _onSelect(ManagedModel model) async {
-    final state = ref.read(managedModelProvider);
-    if (state.selectedModelId == model.id) {
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshModels({required bool force}) async {
+    final providers = ref.read(llmProvidersProvider).providers;
+    if (providers.isEmpty) {
+      // 供应商尚未加载完时先等加载，再拉模型
+      final notifier = ref.read(llmProvidersProvider.notifier);
+      await notifier.load(silent: true);
+      if (!mounted) return;
+      await ref
+          .read(providerModelsProvider.notifier)
+          .refreshAll(ref.read(llmProvidersProvider).providers, force: force);
+      return;
+    }
+    await ref
+        .read(providerModelsProvider.notifier)
+        .refreshAll(providers, force: force);
+  }
+
+  Future<void> _select(LlmProviderConfig provider, String model) async {
+    if (provider.id == null) return;
+    final isSame = provider.isDefault && provider.model == model;
+    if (isSame) {
       Navigator.of(context).pop();
       return;
     }
-    await ref.read(managedModelProvider.notifier).select(model.id);
+    final ok = await ref
+        .read(llmProvidersProvider.notifier)
+        .selectModel(provider.id!, model);
     if (!mounted) return;
-    Navigator.of(context).pop();
-    ToastUtils.showSuccess('已切换到 ${model.displayName}', context: context);
+    if (ok) {
+      Navigator.of(context).pop();
+      ToastUtils.showSuccess(
+        '已切换到 ${provider.name} · $model',
+        context: context,
+      );
+    } else {
+      ToastUtils.showError('切换失败，请重试');
+    }
   }
 
-  Future<void> _onRefresh() async {
-    await ref.read(managedModelProvider.notifier).refresh(force: true);
+  Future<void> _manualInput(LlmProviderConfig provider) async {
+    final controller = TextEditingController(text: provider.model);
+    final model = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${provider.name} · 手动输入模型 ID'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13.5),
+          decoration: const InputDecoration(
+            hintText: '例如 deepseek-chat',
+            isDense: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    ).whenComplete(controller.dispose);
+    if (model == null || model.isEmpty || !mounted) return;
+    await _select(provider, model);
+  }
+
+  Future<void> _openManagement() async {
+    Navigator.of(context).pop();
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LlmProviderManagementScreen(),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final state = ref.watch(managedModelProvider);
-    final accent = theme.colorScheme.primary;
+    final colors = context.appColors;
+    final providersState = ref.watch(llmProvidersProvider);
+    final modelsState = ref.watch(providerModelsProvider);
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.55,
-      minChildSize: 0.3,
-      maxChildSize: 0.85,
+      initialChildSize: 0.72,
+      minChildSize: 0.4,
+      maxChildSize: 0.92,
       expand: false,
       builder: (context, scrollController) {
         return Container(
           decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
+            color: colors.paper,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
           ),
           child: Column(
             children: [
               BottomSheetHeader(
                 icon: Icons.tune,
-                title: '切换 AI 模型',
+                title: '选择模型',
                 trailing: IconButton(
+                  tooltip: '刷新模型列表',
                   icon: const Icon(Icons.refresh),
-                  tooltip: '刷新目录',
-                  onPressed: state.loading ? null : _onRefresh,
+                  onPressed: () => _refreshModels(force: true),
                 ),
               ),
-              Expanded(child: _buildBody(state, accent, scrollController)),
+              Expanded(
+                child: _buildBody(
+                  providersState,
+                  modelsState,
+                  scrollController,
+                  theme,
+                  colors,
+                ),
+              ),
+              if (widget.showManageProviders &&
+                  providersState.hasAny &&
+                  modelsState.loadingProviders.isNotEmpty == false)
+                _buildFooter(colors),
             ],
           ),
         );
@@ -103,132 +195,334 @@ class _AgentModelPickerSheetState
     );
   }
 
-  Widget _buildBody(
-    ManagedModelState state,
-    Color accent,
-    ScrollController scrollController,
-  ) {
-    final theme = Theme.of(context);
-    final catalog = state.catalog;
+  Widget _buildFooter(AppColors colors) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.divider)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () {
+                final active = ref.read(llmProvidersProvider).active;
+                if (active != null) _manualInput(active);
+              },
+              child: Row(
+                children: [
+                  Icon(Icons.edit_outlined, size: 15, color: colors.inkSoft),
+                  const SizedBox(width: 6),
+                  Text(
+                    '手动输入模型 ID…',
+                    style: TextStyle(fontSize: 12.5, color: colors.inkSoft),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: _openManagement,
+            child: Text(
+              '管理供应商 ›',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: colors.agentAccent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-    if (catalog == null) {
-      if (state.loading) {
-        return const Center(child: CircularProgressIndicator());
-      }
+  Widget _buildBody(
+    LlmProvidersState providersState,
+    ProviderModelsState modelsState,
+    ScrollController scrollController,
+    ThemeData theme,
+    AppColors colors,
+  ) {
+    if (!providersState.loaded && providersState.loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!providersState.hasAny) {
       return EmptyStateView(
-        icon: Icons.cloud_off_outlined,
-        title: '暂无可用模型',
-        subtitle: '后端目录暂时不可达,请稍后重试',
-        actionText: '重试',
-        onAction: _onRefresh,
+        icon: Icons.power_off_outlined,
+        title: '还没有配置 AI 供应商',
+        subtitle: '添加一个 OpenAI 兼容供应商后，\n即可在此选择模型。',
+        actionText: widget.showManageProviders ? '配置 AI 供应商' : null,
+        onAction: widget.showManageProviders ? _openManagement : null,
       );
     }
 
-    final selectedId = state.selectedModelId ?? catalog.defaultModel?.id;
+    final active = providersState.active;
+    final query = _query.trim().toLowerCase();
 
-    return ListView.separated(
-      controller: scrollController,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      itemCount: catalog.models.length,
-      separatorBuilder: (_, __) =>
-          Divider(height: 1, color: theme.colorScheme.outlineVariant),
-      itemBuilder: (_, i) {
-        final m = catalog.models[i];
-        final isSelected = m.id == selectedId;
-        return _ModelRow(
-          model: m,
-          rateLabel: catalog.rateLabel(m),
-          isSelected: isSelected,
-          accent: accent,
-          onTap: () => _onSelect(m),
-        );
-      },
+    // 构造分组展示数据
+    final groups = <_ProviderGroup>[];
+    for (final p in providersState.providers) {
+      final id = p.id;
+      if (id == null) continue;
+      final fetched = List<String>.from(modelsState.modelsFor(id));
+      // 当前选中的模型即使不在已拉列表里也要显示（手动输入的模型 / 列表未拉）
+      if (p.model.isNotEmpty && !fetched.contains(p.model)) {
+        fetched.insert(0, p.model);
+      }
+      final error = modelsState.errorFor(id);
+      final loading = modelsState.isLoading(id);
+      final nameMatches = query.isEmpty || p.name.toLowerCase().contains(query);
+
+      final matched = query.isEmpty
+          ? fetched
+          : fetched
+              .where((m) =>
+                  m.toLowerCase().contains(query) ||
+                  p.name.toLowerCase().contains(query))
+              .toList();
+
+      // 搜索时：供应商名命中展示全部模型；否则仅展示命中模型；无命中整组隐藏
+      final visibleModels =
+          (query.isNotEmpty && nameMatches && matched.isEmpty && fetched.isNotEmpty)
+              ? fetched
+              : matched;
+      if (query.isNotEmpty && visibleModels.isEmpty && !nameMatches) continue;
+
+      groups.add(_ProviderGroup(
+        provider: p,
+        models: visibleModels,
+        allModelsEmpty: fetched.isEmpty,
+        error: error,
+        loading: loading,
+      ));
+    }
+
+    if (groups.isEmpty) {
+      return Column(
+        children: [
+          _buildSearchBar(colors),
+          Expanded(
+            child: Center(
+              child: Text(
+                '没有匹配「$_query」的模型',
+                style: TextStyle(fontSize: 13, color: colors.inkSoft),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        _buildSearchBar(colors),
+        Expanded(
+          child: ListView(
+            controller: scrollController,
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 14),
+            children: [
+              for (final g in groups) ...[
+                _ProviderGroupHeader(
+                  provider: g.provider,
+                  modelCount: g.models.length,
+                  colors: colors,
+                ),
+                if (g.loading && g.models.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 1.6),
+                        ),
+                        const SizedBox(width: 8),
+                        Text('正在获取模型列表…',
+                            style: TextStyle(
+                                fontSize: 12, color: colors.inkSoft)),
+                      ],
+                    ),
+                  )
+                else if (g.allModelsEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    child: Text(
+                      g.error ?? '该供应商不支持查询模型列表',
+                      style: TextStyle(fontSize: 12, color: colors.inkSoft),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 12, bottom: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ActionChip(
+                        label: const Text('手动输入模型 ID',
+                            style: TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _manualInput(g.provider),
+                      ),
+                    ),
+                  ),
+                ] else
+                  for (final m in g.models)
+                    _ModelRow(
+                      model: m,
+                      provider: g.provider,
+                      isSelected: active?.id == g.provider.id &&
+                          active?.model == m,
+                      colors: colors,
+                      onTap: () => _select(g.provider, m),
+                    ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchBar(AppColors colors) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (v) => setState(() => _query = v),
+        style: TextStyle(fontSize: 13, color: colors.ink),
+        decoration: InputDecoration(
+          hintText: '搜索模型名称…',
+          hintStyle: TextStyle(fontSize: 13, color: colors.chatHintText),
+          prefixIcon: Icon(Icons.search, size: 18, color: colors.inkSoft),
+          isDense: true,
+          filled: true,
+          fillColor: colors.chatInputBackground,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: colors.divider),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: colors.divider),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProviderGroup {
+  final LlmProviderConfig provider;
+  final List<String> models;
+  final bool allModelsEmpty;
+  final String? error;
+  final bool loading;
+
+  const _ProviderGroup({
+    required this.provider,
+    required this.models,
+    required this.allModelsEmpty,
+    required this.error,
+    required this.loading,
+  });
+}
+
+class _ProviderGroupHeader extends StatelessWidget {
+  final LlmProviderConfig provider;
+  final int modelCount;
+  final AppColors colors;
+
+  const _ProviderGroupHeader({
+    required this.provider,
+    required this.modelCount,
+    required this.colors,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
+      child: Row(
+        children: [
+          Text(
+            provider.name,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: colors.agentAccent,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              provider.hostLabel,
+              style: TextStyle(fontSize: 11, color: colors.inkSoft),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (modelCount > 0)
+            Text(
+              '$modelCount',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: colors.inkSoft,
+                fontFamily: 'JetBrainsMono',
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
 class _ModelRow extends StatelessWidget {
-  final ManagedModel model;
-  final String rateLabel;
+  final String model;
+  final LlmProviderConfig provider;
   final bool isSelected;
-  final Color accent;
+  final AppColors colors;
   final VoidCallback onTap;
 
   const _ModelRow({
     required this.model,
-    required this.rateLabel,
+    required this.provider,
     required this.isSelected,
-    required this.accent,
+    required this.colors,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      borderRadius: BorderRadius.circular(11),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? colors.chatButtonPrimary.withValues(alpha: 0.10)
+              : null,
+          borderRadius: BorderRadius.circular(11),
+        ),
         child: Row(
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          model.displayName,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: isSelected
-                                ? accent
-                                : theme.colorScheme.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (model.isBaseline) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            '基准',
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: accent,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    rateLabel,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+              child: Text(
+                model,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: colors.ink,
+                  fontFamily: 'JetBrainsMono',
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 8),
-            Icon(
-              isSelected ? Icons.check_circle : Icons.radio_button_off,
-              color: isSelected ? accent : theme.colorScheme.outline,
-              size: 22,
-            ),
+            if (isSelected)
+              Icon(Icons.check_circle,
+                  size: 17, color: colors.chatButtonPrimary),
           ],
         ),
       ),

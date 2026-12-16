@@ -184,22 +184,13 @@ class HeadlessWebViewRuntime {
     signal.future.ignore();
     _initCompleter = signal;
     try {
-      final controllerCompleter = Completer<InAppWebViewController>();
-
-      _headlessWebView = HeadlessInAppWebView(
-        initialSize: targetDesktop
-            ? BrowserSettingsService.headlessDesktopSize
-            : const Size(-1, -1),
-        onWebViewCreated: (controller) {
-          if (!controllerCompleter.isCompleted) {
-            controllerCompleter.complete(controller);
-          }
-        },
-        // 关键：创建时注册常驻 onLoadStop 回调，供 WebViewPageLoader 协调
-        onLoadStop: _pageLoader.onLoadStopCallback,
-        initialSettings: InAppWebViewSettings(
+      // 创建走共用底座 [spawnHeadlessWebView]；runtime 特有：创建时注册
+      // 常驻 onLoadStop 回调供 WebViewPageLoader 协调；UA 按「创建即目标
+      // 模式」组（不再读全局）。
+      final created = await spawnHeadlessWebView(
+        desktop: targetDesktop,
+        settings: InAppWebViewSettings(
           javaScriptEnabled: true,
-          // UA 与已对齐的 target 模式一致（不再读全局，保证「创建即目标模式」）
           userAgent: targetDesktop
               ? BrowserSettingsService.headlessUserAgent
               : '',
@@ -208,13 +199,11 @@ class HeadlessWebViewRuntime {
           // 禁用不需要的功能
           mediaPlaybackRequiresUserGesture: true,
         ),
+        onLoadStop: _pageLoader.onLoadStopCallback,
+        creationTimeout: _webViewCreationTimeout,
       );
-
-      await _headlessWebView!.run();
-      _controller = await controllerCompleter.future.timeout(
-        _webViewCreationTimeout,
-        onTimeout: () => throw Exception('WebView 创建超时'),
-      );
+      _headlessWebView = created.$2;
+      _controller = created.$1;
 
       _isInitializing = false;
       _initCompleter = null;
@@ -395,4 +384,58 @@ class HeadlessWebViewRuntime {
   }
 
   static String _modeLabelBool(bool desktop) => desktop ? 'desktop' : 'mobile';
+}
+
+// ═══ 创建底座（pool / runtime 共用）═══
+
+/// 创建并启动 HeadlessInAppWebView，等待 controller 就绪——pool 与 runtime
+/// 的创建样板（构造参数 / Completer / 超时 / 失败清理）下沉到本函数单一实现。
+/// 此前同一处修复只落在两份副本之一（runtime 的事件驱动化就没同步到 pool）。
+///
+/// 差异全部经参数注入：
+/// - [desktop]：决定 initialSize（桌面固定尺寸 / 手机模式 -1 平台默认）
+/// - [settings]：runtime 按「创建即目标模式」组 UA；pool 恒 UA + 网络观察开关
+/// - [onLoadStop] / [onLoadStart] / [shouldInterceptRequest]：runtime 的
+///   页面加载协调、pool 的 networkRecorder 钩子经此注入
+///
+/// 失败时 dispose 实例并 rethrow，调用方只做各自的状态清理与等待者通知。
+/// 返回 `(controller, webview)`——webview 由调用方持有以便后续 dispose。
+Future<(InAppWebViewController, HeadlessInAppWebView)> spawnHeadlessWebView({
+  required bool desktop,
+  required InAppWebViewSettings settings,
+  void Function(InAppWebViewController, WebUri?)? onLoadStop,
+  void Function(InAppWebViewController, WebUri?)? onLoadStart,
+  Future<WebResourceResponse?> Function(
+          InAppWebViewController, WebResourceRequest)?
+      shouldInterceptRequest,
+  Duration creationTimeout = const Duration(seconds: 15),
+}) async {
+  final completer = Completer<InAppWebViewController>();
+  final webview = HeadlessInAppWebView(
+    initialSize: desktop
+        ? BrowserSettingsService.headlessDesktopSize
+        // 手机模式：-1 走平台默认（全屏）尺寸
+        : const Size(-1, -1),
+    onWebViewCreated: (controller) {
+      if (!completer.isCompleted) {
+        completer.complete(controller);
+      }
+    },
+    onLoadStop: onLoadStop,
+    onLoadStart: onLoadStart,
+    shouldInterceptRequest: shouldInterceptRequest,
+    initialSettings: settings,
+  );
+
+  try {
+    await webview.run();
+    final controller = await completer.future.timeout(
+      creationTimeout,
+      onTimeout: () => throw Exception('WebView 创建超时'),
+    );
+    return (controller, webview);
+  } catch (_) {
+    webview.dispose();
+    rethrow;
+  }
 }

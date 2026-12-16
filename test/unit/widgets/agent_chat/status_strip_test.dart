@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/providers/agent_chat_state.dart';
 import 'package:novel_app/core/providers/scenario_sessions_provider.dart';
+import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/dsl_engine/retry_signals.dart';
 import 'package:novel_app/widgets/agent_chat/agent_status_strip.dart';
@@ -27,48 +28,101 @@ void main() {
     expect(s?.message, 'boom');
   });
 
-  test('普通 error 不带动作按钮（quotaExhausted=false）', () {
+  test('普通 error：无回调时不带动作按钮', () {
     final s = selectStatus(const AgentChatState(error: 'boom'), null);
     expect(s?.hasAction, isFalse);
   });
 
-  test('额度耗尽 error -> error 态挂「去 Star 补额度」动作', () {
-    var tapped = false;
+  test('普通 error + onRetry -> 只有「重试」次要动作', () {
+    var retried = false;
     final s = selectStatus(
-      const AgentChatState(error: '免费额度已用完', quotaExhausted: true),
+      const AgentChatState(error: 'boom'),
       null,
-      onQuotaAction: () => tapped = true,
+      onRetry: () => retried = true,
     );
-    expect(s?.kind, AgentStatusKind.error);
-    expect(s?.hasAction, isTrue);
-    // 未兑换过时文案改写为 Star 引导（原 toString 文案不指向任何动作）
-    expect(s?.message, contains('GitHub'));
-    expect(s?.message, contains('⭐'));
-    s?.onAction?.call();
-    expect(tapped, isTrue);
-  });
-
-  test('额度耗尽但已 Star 兑换过（一次性权益）-> 不再挂 Star 动作', () {
-    final s = selectStatus(
-      const AgentChatState(error: '免费额度已用完,请联系管理员或在设置中查看设备额度',
-          quotaExhausted: true),
-      null,
-      onQuotaAction: () {},
-      hasRedeemedStar: true,
-    );
-    expect(s?.kind, AgentStatusKind.error);
     expect(s?.hasAction, isFalse);
-    // 已兑换过 → 保持原始错误文案（引导去设置页），不误导用户再撞 ALREADY_REDEEMED
-    expect(s?.message, '免费额度已用完,请联系管理员或在设置中查看设备额度');
+    expect(s?.secondaryLabel, '重试');
+    s?.onSecondaryAction?.call();
+    expect(retried, isTrue);
   });
 
-  test('额度耗但未传 onQuotaAction -> 无回调（安全降级）', () {
+  test('authFailed → 主「修改供应商」+ 次「重试」', () {
+    var open = 0;
+    var retry = 0;
     final s = selectStatus(
-      const AgentChatState(error: '免费额度已用完', quotaExhausted: true),
+      const AgentChatState(
+        error: 'API Key 无效',
+        errorKind: AgentErrorKind.authFailed,
+      ),
+      null,
+      onOpenProviders: () => open++,
+      onRetry: () => retry++,
+    );
+    expect(s?.kind, AgentStatusKind.error);
+    expect(s?.actionLabel, '修改供应商');
+    expect(s?.secondaryLabel, '重试');
+    s?.onAction?.call();
+    s?.onSecondaryAction?.call();
+    expect(open, 1);
+    expect(retry, 1);
+  });
+
+  test('quotaExhausted → 主「更换供应商」+ 次「重试」', () {
+    final s = selectStatus(
+      const AgentChatState(
+        error: '余额不足',
+        errorKind: AgentErrorKind.quotaExhausted,
+      ),
+      null,
+      onOpenProviders: () {},
+      onRetry: () {},
+    );
+    expect(s?.actionLabel, '更换供应商');
+    expect(s?.secondaryLabel, '重试');
+  });
+
+  test('modelNotFound → 主「切换模型」+ 次「重试」', () {
+    var pick = 0;
+    final s = selectStatus(
+      const AgentChatState(
+        error: '没有该模型',
+        errorKind: AgentErrorKind.modelNotFound,
+      ),
+      null,
+      onPickModel: () => pick++,
+      onRetry: () {},
+    );
+    expect(s?.actionLabel, '切换模型');
+    expect(s?.secondaryLabel, '重试');
+    s?.onAction?.call();
+    expect(pick, 1);
+  });
+
+  test('notConfigured → 主「配置 AI 供应商」，不挂重试', () {
+    final s = selectStatus(
+      const AgentChatState(
+        error: '尚未配置 AI 供应商',
+        errorKind: AgentErrorKind.notConfigured,
+      ),
+      null,
+      onOpenProviders: () {},
+      onRetry: () {},
+    );
+    expect(s?.actionLabel, '配置 AI 供应商');
+    expect(s?.secondaryLabel, isNull);
+  });
+
+  test('分型动作未传回调 → 安全降级：无动作按钮', () {
+    final s = selectStatus(
+      const AgentChatState(
+        error: 'API Key 无效',
+        errorKind: AgentErrorKind.authFailed,
+      ),
       null,
     );
     expect(s?.hasAction, isFalse);
     expect(s?.onAction, isNull);
+    expect(s?.secondaryLabel, isNull);
   });
 
   test('error 且 isLoading -> 不返 error（让位 retry/running）', () {

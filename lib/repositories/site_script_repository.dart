@@ -52,13 +52,7 @@ class SiteScriptRepository extends BaseRepository {
     );
   }
 
-  /// 「另存」的 remote 副本 domain 后缀（见 RemoteScriptService.insertAsNewScript）：
-  /// 与同站点的本地脚本在库内共存（domain 列无唯一约束、精确匹配互不干扰）。
-  /// 爬取解析入口 [findByUrlHost] 的变体匹配会剥离该后缀兜底命中，
-  /// 避免副本成为永远无法命中的死数据。
-  static const String kRemoteDomainSuffix = '+remote';
-
-  /// 按 host 变体等价查询脚本（P1 起 FAB / headless 服务的标准查找入口）
+  /// 按 host 变体等价查询脚本（FAB / headless 服务的标准查找入口）
   ///
   /// 先按 [host] 精确匹配（走 DB 索引，绝大多数请求一次命中）；
   /// 未命中再做 [SiteKey] 变体等价匹配——`www.alice.com` 与 `m.alice.com`
@@ -67,10 +61,6 @@ class SiteScriptRepository extends BaseRepository {
   ///
   /// 变体匹配需要全表扫描，但 site_scripts 是用户级小表（<100 行），
   /// 可接受；精确路径仍是主路径。
-  ///
-  /// 匹配优先级：精确 domain > 变体等价（本地/普通行）> 「另存」的
-  /// `+remote` 副本（剥离后缀后变体等价）。本地脚本存在时优先用本地，
-  /// 副本只在本地缺失时兜底。
   Future<SiteScript?> findByUrlHost(String host) async {
     final exact = await getByDomain(host);
     if (exact != null) return exact;
@@ -86,17 +76,6 @@ class SiteScriptRepository extends BaseRepository {
         for (final row in results) {
           if (key.matchesHost(row['domain'] as String?)) {
             return SiteScript.fromMap(row);
-          }
-        }
-        // 第二遍：+remote 副本兜底（剥离后缀后按变体等价匹配）
-        for (final row in results) {
-          final domain = row['domain'] as String?;
-          if (domain != null && domain.endsWith(kRemoteDomainSuffix)) {
-            final baseDomain =
-                domain.substring(0, domain.length - kRemoteDomainSuffix.length);
-            if (key.matchesHost(baseDomain)) {
-              return SiteScript.fromMap(row);
-            }
           }
         }
         return null;
@@ -402,222 +381,6 @@ class SiteScriptRepository extends BaseRepository {
       message: (e) => 'updateScriptPart 失败: domain=$domain - $e',
       category: LogCategory.database,
       tags: ['site_script', 'update_part', 'failed'],
-    );
-  }
-
-  /// 落库一条云端下载的脚本（v47）。
-  ///
-  /// - 若同 domain 已存在**本地自建**脚本（source='local'），**不覆盖**，
-  ///   返回已有 id（isInsert=false），由调用方决定「替换 / 保留 / 另存」。
-  /// - 若同 domain 已存在**同一 remote_id** 的副本，走 UPDATE 覆盖载荷
-  ///   （重新下载/升级场景），返回 (id, isInsert=false)。
-  /// - 否则 INSERT 一条 source='remote' 新记录，写入 sha256 /
-  ///   remote_version / last_synced_at=now，verified 沿用云端已审核
-  ///   语义置 1（管理员审核通过才允许下载）。
-  Future<({String id, bool isInsert})> insertRemoteDownload(
-    SiteScript script,
-  ) {
-    return guard(
-      'site_script.insertRemoteDownload',
-      () async {
-        final db = await database;
-        final now = DateTime.now().millisecondsSinceEpoch;
-
-        // 查-改-写（含重复副本清理）收敛到单事务，同 updateScriptPart
-        return db.transaction<({String id, bool isInsert})>((txn) async {
-        final db = txn;
-        final existing = await db.query(
-          'site_scripts',
-          where: 'domain = ?',
-          whereArgs: [script.domain],
-          orderBy: 'last_used_at DESC',
-        );
-        if (existing.isNotEmpty) {
-          final row = existing.first;
-          final existingSource = row['source'] as String? ?? 'local';
-          if (existingSource == 'local') {
-            // 本地自建脚本优先，不覆盖——调用方提示用户决策
-            LoggerService.instance.i(
-              'insertRemoteDownload: domain=${script.domain} 已有本地脚本，不覆盖 '
-              '(id=${row['id']})',
-              category: LogCategory.database,
-              tags: ['site_script', 'remote_download', 'skip_local'],
-            );
-            return (id: row['id'] as String, isInsert: false);
-          }
-          // 已有 remote 副本：覆盖载荷（重新下载 / 升级）
-          await db.update(
-            'site_scripts',
-            {
-              'chapter_list_js': script.chapterListJs,
-              'chapter_content_js': script.chapterContentJs,
-              'bookshelf_js': script.bookshelfJs,
-              'chapter_list_ocr': script.chapterListOcr ? 1 : 0,
-              'chapter_content_ocr': script.chapterContentOcr ? 1 : 0,
-              'url_pattern': script.urlPattern,
-              'sample_url': script.sampleUrl,
-              'remote_id': script.remoteId,
-              'remote_version': script.remoteVersion,
-              'sha256': script.sha256,
-              'last_synced_at': now,
-              'last_used_at': now,
-            },
-            where: 'id = ?',
-            whereArgs: [row['id']],
-          );
-          // 清理同 domain 的其他 remote 重复副本（同 upsert 策略）
-          if (existing.length > 1) {
-            final keepId = row['id'] as String;
-            await db.delete(
-              'site_scripts',
-              where: 'domain = ? AND id != ?',
-              whereArgs: [script.domain, keepId],
-            );
-          }
-          LoggerService.instance.i(
-            'insertRemoteDownload (update): domain=${script.domain} '
-            'id=${row['id']} version=${script.remoteVersion}',
-            category: LogCategory.database,
-            tags: ['site_script', 'remote_download', 'update'],
-          );
-          return (id: row['id'] as String, isInsert: false);
-        }
-
-        final id = _newScriptId();
-        await db.insert('site_scripts', {
-          ...script.toMap(),
-          'id': id,
-          'created_at': now,
-          'last_used_at': now,
-          'use_count': 0,
-          'verified': 1, // 云端已过审脚本，下载即视为已验证
-          'last_synced_at': now,
-          'source': ScriptSource.remote.storageValue,
-        });
-        LoggerService.instance.i(
-          'insertRemoteDownload (insert): domain=${script.domain} id=$id '
-          'remoteId=${script.remoteId} version=${script.remoteVersion}',
-          category: LogCategory.database,
-          tags: ['site_script', 'remote_download', 'insert'],
-        );
-        return (id: id, isInsert: true);
-        });
-      },
-      message: (e) => 'insertRemoteDownload 失败: domain=${script.domain} - $e',
-      category: LogCategory.database,
-      tags: ['site_script', 'remote_download', 'failed'],
-    );
-  }
-
-  /// 已下载脚本升级到新版本（v47）：仅覆盖载荷与远端元信息。
-  Future<void> updateFromRemote(
-    String id, {
-    required String chapterListJs,
-    required String chapterContentJs,
-    String bookshelfJs = '',
-    String urlPattern = '',
-    String sampleUrl = '',
-    bool chapterListOcr = false,
-    bool chapterContentOcr = false,
-    required String sha256,
-    required int remoteVersion,
-  }) {
-    return guard(
-      'site_script.updateFromRemote',
-      () async {
-        final db = await database;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        await db.update(
-          'site_scripts',
-          {
-            'chapter_list_js': chapterListJs,
-            'chapter_content_js': chapterContentJs,
-            'bookshelf_js': bookshelfJs,
-            'chapter_list_ocr': chapterListOcr ? 1 : 0,
-            'chapter_content_ocr': chapterContentOcr ? 1 : 0,
-            'url_pattern': urlPattern,
-            'sample_url': sampleUrl,
-            'sha256': sha256,
-            'remote_version': remoteVersion,
-            'last_synced_at': now,
-            'verified': 1,
-          },
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-        LoggerService.instance.i(
-          'updateFromRemote: id=$id version=$remoteVersion',
-          category: LogCategory.database,
-          tags: ['site_script', 'update_from_remote', 'success'],
-        );
-      },
-      message: (e) => 'updateFromRemote 失败: id=$id - $e',
-      category: LogCategory.database,
-      tags: ['site_script', 'update_from_remote', 'failed'],
-    );
-  }
-
-  /// 本地脚本共享成功后回写远端元信息（v47）。
-  Future<void> markShared(
-    String id, {
-    required String remoteId,
-    required int version,
-    required String sha256,
-  }) {
-    return guard(
-      'site_script.markShared',
-      () async {
-        final db = await database;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        await db.update(
-          'site_scripts',
-          {
-            'remote_id': remoteId,
-            'remote_version': version,
-            'sha256': sha256,
-            'shared': 1,
-            'last_synced_at': now,
-          },
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-        LoggerService.instance.i(
-          'markShared: id=$id remoteId=$remoteId version=$version',
-          category: LogCategory.database,
-          tags: ['site_script', 'mark_shared', 'success'],
-        );
-      },
-      message: (e) => 'markShared 失败: id=$id - $e',
-      category: LogCategory.database,
-      tags: ['site_script', 'mark_shared', 'failed'],
-    );
-  }
-
-  /// 取消共享（v47）：清空 shared 标记与远端元信息。
-  Future<void> markUnshared(String id) {
-    return guard(
-      'site_script.markUnshared',
-      () async {
-        final db = await database;
-        await db.update(
-          'site_scripts',
-          {
-            'remote_id': null,
-            'remote_version': 0,
-            'shared': 0,
-          },
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-        LoggerService.instance.i(
-          'markUnshared: id=$id',
-          category: LogCategory.database,
-          tags: ['site_script', 'mark_unshared', 'success'],
-        );
-      },
-      message: (e) => 'markUnshared 失败: id=$id - $e',
-      category: LogCategory.database,
-      tags: ['site_script', 'mark_unshared', 'failed'],
     );
   }
 

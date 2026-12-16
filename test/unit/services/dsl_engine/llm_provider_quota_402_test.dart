@@ -29,7 +29,7 @@ void main() {
         throwsA(isA<QuotaExhaustedException>()
             .having((e) => e.body, 'body', contains('insufficient_quota'))
             .having((e) => e.url, 'url', contains('chat/completions'))
-            .having((e) => e.toString(), 'toString', contains('免费额度已用完'))),
+            .having((e) => e.toString(), 'toString', contains('余额不足'))),
       );
     });
 
@@ -56,17 +56,27 @@ void main() {
       );
     });
 
-    test('403/401 等其他 4xx → RetryableHttpException（不受 402 豁免影响）', () {
-      for (final code in [400, 401, 403, 404, 408, 422]) {
+    test('401/403/404/400/422 → NonRetryableHttpException（不重试）', () {
+      for (final code in [400, 401, 403, 404, 422]) {
         expect(
           () => IoLlmHttpClient.throwForHttpFailure(
             statusCode: code, responseBody: '', url: 'https://x/v1',
           ),
-          throwsA(isA<RetryableHttpException>()
+          throwsA(isA<NonRetryableHttpException>()
               .having((e) => e.statusCode, 'statusCode', code)),
-          reason: 'HTTP $code 应保持可重试',
+          reason: 'HTTP $code 是配置/请求错误，不应消耗重试预算',
         );
       }
+    });
+
+    test('408 → RetryableHttpException（保持可重试）', () {
+      expect(
+        () => IoLlmHttpClient.throwForHttpFailure(
+          statusCode: 408, responseBody: '', url: 'https://x/v1',
+        ),
+        throwsA(isA<RetryableHttpException>()
+            .having((e) => e.statusCode, 'statusCode', 408)),
+      );
     });
   });
 }

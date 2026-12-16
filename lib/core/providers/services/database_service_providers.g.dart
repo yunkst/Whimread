@@ -6,32 +6,28 @@ part of 'database_service_providers.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$chapterLoaderHash() => r'f93e00c59b9514eb4131cb629ebe450d036758e6';
+String _$chapterLoaderHash() => r'0cbac4e1b375e61001a90d192513b78d946e4b6e';
 
 /// ChapterLoader Provider
 ///
-/// 提供章节加载器实例，负责从 API 和数据库加载章节数据。
+/// 提供章节加载器实例，负责从 Headless WebView 和数据库加载章节数据。
 ///
 /// **功能**:
-/// - 从 API 获取章节列表
 /// - 从数据库加载缓存章节
-/// - 刷新章节列表
+/// - 经 Headless WebView 刷新章节列表
 /// - 最后阅读位置管理
 ///
 /// **依赖**:
-/// - [apiServiceWrapperProvider] - API 服务
 /// - [databaseServiceProvider] - 数据库服务
 ///
 /// **使用示例**:
 /// ```dart
 /// final chapterLoader = ref.watch(chapterLoaderProvider);
-/// await chapterLoader.initApi();
 /// final chapters = await chapterLoader.loadChapters(novelUrl);
 /// ```
 ///
 /// **注意事项**:
 /// - 不使用 `keepAlive`，每次使用时创建新实例
-/// - 需要先调用 `initApi()` 初始化
 /// - 自动处理缓存和刷新逻辑
 ///
 /// Copied from [chapterLoader].

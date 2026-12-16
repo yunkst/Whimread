@@ -1,21 +1,18 @@
-/// Agent Chat 顶栏的「当前模型」紧凑 chip
+/// Agent Chat 顶栏的「当前供应商 · 模型」紧凑 chip
 ///
-/// 显示规则:
-///   - 有目录 + 有选中 → 显示模型 displayName(短)+ 「基准」徽章(若是 baseline)
-///   - 有目录 + 无选中 → 显示默认模型(baseline)
-///   - 目录未知 + 有选中(selectedId 已持久化) → 显示原始 selectedId + 「未知」徽章,
-///     让用户看到实际计费的模型而不只是「模型」占位;resolveForRequest 已确认该选择
-///     在请求路径上仍在生效(buildManagedProvider 会信任本地选择)。
-///   - 目录未知 + 无选中 → 显示「模型」灰底占位
-///
-/// 点击 → [showAgentModelPickerSheet] 打开底部抽屉快速切换。
+/// - 已配置供应商 → 显示「供应商名 · 模型名」+ 健康小圆点（绿/红/灰）
+/// - 未配置 → 显示「未配置 AI ›」，点击进入供应商管理
+/// - 点击 → [showAgentModelPickerSheet] 打开模型选择抽屉
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/managed_model_provider.dart';
+import '../../core/providers/llm_providers_provider.dart';
+import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../services/novel_agent/agent_event.dart' show AgentErrorKind;
+import '../../screens/llm_provider_management_screen.dart';
 import 'model_picker_sheet.dart';
 
 class ActiveModelChip extends ConsumerWidget {
@@ -23,73 +20,88 @@ class ActiveModelChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(managedModelProvider);
+    final state = ref.watch(llmProvidersProvider);
     final colors = context.appColors;
-    final catalog = state.catalog;
-    final selectedId = state.selectedModelId;
-    final selected = (selectedId != null && catalog != null)
-        ? catalog.byId(selectedId)
-        : (catalog?.defaultModel);
-    // 目录拉取失败但用户已有持久化选择 → 显示原始 id 让 UI 与实际请求模型对齐,
-    // 而不是退化为「模型」占位(占位会让人误以为 baseline 1× 计费)。
-    final showUnknownBadge = catalog == null && selectedId != null;
+    final active = state.active;
 
-    final label = selected?.shortLabel ?? selectedId ?? '模型';
-    final isBaseline = selected?.isBaseline ?? false;
-    final badgeColor =
-        isBaseline ? colors.chatButtonPrimary : colors.inkSoft;
+    if (active == null) {
+      return InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const LlmProviderManagementScreen(),
+          ),
+        ),
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.error.withValues(alpha: 0.5)),
+            color: colors.error.withValues(alpha: 0.08),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline, size: 12, color: colors.error),
+              const SizedBox(width: 4),
+              Text(
+                '未配置 AI ›',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: colors.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // 健康圆点：最近一次对话错误分型决定（auth/quota → 红；其余正常 → 绿）
+    final chatState = ref.watch(currentChatStateProvider);
+    final errorKind = chatState.errorKind;
+    final hasConfigError = errorKind == AgentErrorKind.authFailed ||
+        errorKind == AgentErrorKind.quotaExhausted ||
+        errorKind == AgentErrorKind.notConfigured;
+    final dotColor = hasConfigError ? colors.error : colors.success;
+    final label = active.model.isEmpty ? active.name : '${active.name} · ${active.model}';
 
     return InkWell(
       onTap: () => showAgentModelPickerSheet(context),
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: colors.divider),
+          color: colors.paper,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.tune, size: 12, color: colors.chatButtonPrimary),
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+            ),
             const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: colors.chatButtonPrimary,
-                fontWeight: isBaseline ? FontWeight.w600 : FontWeight.w400,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: colors.inkSoft,
+                  fontWeight: FontWeight.w500,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (isBaseline || showUnknownBadge) ...[
-              const SizedBox(width: 4),
-              _Badge(label: isBaseline ? '基准' : '未知', color: badgeColor),
-            ],
             const SizedBox(width: 2),
-            Icon(Icons.expand_more, size: 12, color: colors.chatButtonPrimary),
+            Icon(Icons.expand_more, size: 13, color: colors.inkSoft),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  final String label;
-  final Color color;
-  const _Badge({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(3),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 9,
-          color: color,
-          fontWeight: FontWeight.w600,
-          height: 1.4,
         ),
       ),
     );

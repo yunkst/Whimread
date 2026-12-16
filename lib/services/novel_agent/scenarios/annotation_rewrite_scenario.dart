@@ -31,7 +31,9 @@ import '../../../core/providers/reader_state_providers.dart';
 import '../../logger_service.dart';
 import '../../preferences_service.dart';
 import '../agent_scenario.dart';
+import '../outline_replacer.dart';
 import '../tool_executor/prompt_tag_executor.dart';
+import '../../../utils/content_sanitizer.dart';
 
 class AnnotationRewriteScenario
     with AgentScenarioCleanupMixin
@@ -180,29 +182,67 @@ $annotationList
   }
 
   /// 精确字符串替换并写库（source='ai_rewrite'）。成功后即时刷新前端内容状态。
+  ///
+  /// 入参防御与主聊 update_chapter_content 对齐（闸门细节见
+  /// chapter_write_executor.updateChapterContent 的同款注释）：
+  /// 1) [unescapeJsonEscapeSequences] 还原字面转义序列（反馈 #4 根因）
+  /// 2) [ContentSanitizer.detectJsonContamination] 只查 newString（反馈 #16
+  ///    根治防线；oldString 必须与原文逐字匹配，绝不过检测/净化）
+  /// 3) [ContentSanitizer.sanitize] 剥掉模型混入的 markdown 标记
+  /// 4) [replaceOutlineSnippet] 9 重容错匹配（替代裸 contains/replaceFirst）
+  /// 5) ai_rewrite 版本快照写库
   Future<String> _updateChapterContent(Map<String, dynamic> args) async {
-    final oldString = args['oldString'];
-    final newString = args['newString'];
+    final rawOldString = args['oldString'];
+    final rawNewString = args['newString'];
     final replaceAll = args['replaceAll'] == true;
 
-    if (oldString is! String || oldString.isEmpty) {
+    if (rawOldString is! String || rawOldString.isEmpty) {
       return jsonEncode({
         'error': 'invalid_args',
         'message': 'oldString 必须是非空字符串。',
       });
     }
-    if (newString is! String) {
+    if (rawNewString is! String) {
       return jsonEncode({
         'error': 'invalid_args',
         'message': 'newString 必须是字符串。',
       });
     }
+
+    // 入参清洗：LLM 复制 read 返回内容时常把字面 `\n` / `\"` 透传进参，
+    // 统一还原为真字符，保证匹配与落库的都是真字符。
+    final oldString = unescapeJsonEscapeSequences(rawOldString);
+    final newString = unescapeJsonEscapeSequences(rawNewString);
+
     if (oldString == newString) {
       return jsonEncode({
         'error': 'no_change',
         'message': 'newString 与 oldString 相同，跳过。',
       });
     }
+
+    // JSON 污染检测：入参 JSON 结构错乱时 newString 会吞进工具调用结构
+    // 尾巴，拒写并引导重写，垃圾不得入库（oldString 不查，避免把必须
+    // 逐字匹配的原文误拦）。
+    final contamination = ContentSanitizer.detectJsonContamination(newString);
+    if (contamination != null) {
+      LoggerService.instance.w(
+        '工具引导错误: annotation update_chapter_content json_contaminated '
+        'shape=$contamination newStringLength=${newString.length}',
+        category: LogCategory.ai,
+        tags: ['agent', 'rewrite', 'update', 'json_contaminated'],
+      );
+      return jsonEncode({
+        'error': 'json_contaminated_content',
+        'message': 'newString 中检测到 JSON 结构（$contamination）。正文必须是纯文本散文，'
+            '禁止用 JSON、代码块或键值对包装，不得包含 "oldString"、"position" '
+            '等任何工具参数结构。请把替换后的正文直接写成叙述性文字，'
+            '重新调用本工具。',
+      });
+    }
+
+    // 替换片段过净化器：剥掉模型可能混入的 markdown 标记后再替换入正文。
+    final sanitizedNewString = ContentSanitizer.sanitize(newString);
 
     final repo = _ref.read(chapterRepositoryProvider);
     final current = await repo.getCachedChapter(_target.chapterUrl);
@@ -213,31 +253,31 @@ $annotationList
       });
     }
 
+    // 9 重容错匹配：精确命中优先，依次退到行修剪/块锚点/空白归一化等
+    // 8 档归一化救匹配——反馈 #4 场景（模型复制的 oldString 带着字面
+    // 转义或多余空白）在此被救回。
     String updatedContent;
-    if (replaceAll) {
-      if (!current.contains(oldString)) {
-        return jsonEncode({
-          'error': 'not_found',
-          'message': 'oldString 在原文中未找到，无法替换。请先用 read_chapter_content 核对原文。',
-        });
-      }
-      updatedContent = current.replaceAll(oldString, newString);
-    } else {
-      final occurrences = oldString.allMatches(current).length;
-      if (occurrences == 0) {
-        return jsonEncode({
-          'error': 'not_found',
-          'message': 'oldString 在原文中未找到，无法替换。请先用 read_chapter_content 核对原文。',
-        });
-      }
-      if (occurrences > 1) {
-        return jsonEncode({
-          'error': 'ambiguous_match',
-          'message': 'oldString 在原文中出现 $occurrences 次，请补更多上下文行让匹配唯一，或设 replaceAll=true。',
-          'occurrences': occurrences,
-        });
-      }
-      updatedContent = current.replaceFirst(oldString, newString);
+    try {
+      updatedContent = replaceOutlineSnippet(
+        content: current,
+        oldString: oldString,
+        newString: sanitizedNewString,
+        replaceAll: replaceAll,
+      );
+    } on OutlineEditException catch (e) {
+      final errorCode = e.reason == 'ambiguous' ? 'ambiguous_match' : 'not_found';
+      LoggerService.instance.w(
+        '标注重写 update_chapter_content 失败: $errorCode '
+        'chapter=${_target.chapterTitle}',
+        category: LogCategory.ai,
+        tags: ['agent', 'rewrite', 'update', errorCode],
+      );
+      return jsonEncode({
+        'error': errorCode,
+        'message': errorCode == 'not_found'
+            ? 'oldString 在原文中未找到，无法替换。请先用 read_chapter_content 核对原文。'
+            : 'oldString 在原文中出现多处，请补更多上下文行让匹配唯一，或设 replaceAll=true。',
+      });
     }
 
     // 写库：source='ai_rewrite' → 版本历史打 ai_rewrite 标签，支持还原。

@@ -63,8 +63,7 @@ Future<String?> _socModelFromNative() async {
   } on MissingPluginException {
     return null; // 非 Android / 测试环境，不算异常
   } on PlatformException catch (e) {
-    // 通道异常属于异常态，用 warning 级——LogReporterService 默认只上传
-    // warning+，用户反馈时才带得回来。
+    // 通道异常属于异常态，用 warning 级便于排查。
     LoggerService.instance.w(
       'SoC 探测通道异常，按无 NPU 处理: $e',
       category: LogCategory.ai,

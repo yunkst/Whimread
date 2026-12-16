@@ -51,7 +51,7 @@ AgentEvent _tagEventWithRunId(AgentEvent event, String runId) {
       ReasoningDeltaEvent(event.text, runId: runId),
     AgentDoneEvent() => AgentDoneEvent(runId: runId),
     AgentErrorEvent() =>
-      AgentErrorEvent(event.error, quotaExhausted: event.quotaExhausted, runId: runId),
+      AgentErrorEvent(event.error, errorKind: event.errorKind, runId: runId),
     InjectedUserInputEvent() =>
       InjectedUserInputEvent(event.text, scenarioId: event.scenarioId, runId: runId),
     RetryEvent() => RetryEvent(
@@ -202,19 +202,29 @@ class NovelAgentService {
   /// 接收本 run 的事件，避免与其它并发运行的 session 互相污染。
   /// 通常由 startAnnotationRewrite 这类「运行实例 ≠ scenarioId」的入口使用，
   /// 传入 sessionId.toString()；普通 sendMessage 留空（保持原 untagged 行为）。
-  Future<void> sendMessage({
-    required String userInput,
-    required List<ChatMessage> history,
+  /// 运行主循环的统一壳（sendMessage / resumeFromMessages 双胞胎的收口）。
+  ///
+  /// 两入口此前是 ~100 行逐字复制：token 创建、注入队列身份守卫、
+  /// _buildAgentEnv → getMemories → buildSystemPrompt → loop.run →
+  /// finally 清理，修一处漏一处的风险真实存在（身份守卫就是 2026-09
+  /// 审查「修一处漏一处」的产物）。差异只剩三点，全部参数化：
+  /// - 运行中撞车：新消息排队补充 vs 直接忽略
+  /// - 初始消息构造：history+user(contextPrefix+输入) vs resume 载荷
+  /// - 完成日志的 tag 与文案
+  Future<void> _runLoop({
     required String scenarioId,
     required AgentScenarioContext scenarioContext,
-    String? runId,
+    required String? runId,
+    required Future<void> Function() onRunningConflict,
+    required List<ChatMessage> Function(
+            {required LlmProvider llm, required AgentScenario scenario})
+        buildInitialMessages,
+    required String completeMessage,
+    required String completeTag,
+    required String errorTag,
   }) async {
-    // A 方案：运行中不再拒绝，改为排队补充消息。消息由 AgentLoop.run 的
-    // pendingInjections 回调在下一轮 drain 到 messages，让本轮 LLM 看到
-    // （不打断当前 LLM stream / 当前 tool 调用）。UI 计数由 _enqueueInjection
-    // emit 的 InjectedUserInputEvent 完成。
     if (_runningByScenario[scenarioId] == true) {
-      _enqueueInjection(scenarioId, userInput);
+      await onRunningConflict();
       return;
     }
 
@@ -237,28 +247,12 @@ class NovelAgentService {
         // 加载场景经验记忆（在 buildSystemPrompt 前调用，让场景有缓存）
         await env.scenario.getMemories();
 
-        // 构造 system prompt（由场景生成；用户上下文/当前工作小说由下面 user message 注入）
+        // 构造 system prompt（由场景生成；用户上下文/当前工作小说由
+        // user message 注入——见各入口的 buildInitialMessages）
         final systemPrompt = env.scenario.buildSystemPrompt(scenarioContext);
 
-        // 构造本轮 user message：把"用户正在阅读 / 当前工作小说"作为临时上下文
-        // 注入到用户输入头部。history 保持原文（落库的也是原文）。
-        // 场景动态上下文（文字游戏设定块等易变数据）同样只在载荷尾部注入，
-        // 不落库不累积——见 [AgentScenario.buildDynamicContext]。
-        final contextPrefix = AgentSystemPrompt.buildUserContextPrefix(
-          readingContext: scenarioContext.readingContext,
-          currentNovelTitle: scenarioContext.currentNovelTitle,
-        );
-        final dynamicPrefix = env.scenario.buildDynamicContext(scenarioContext);
-        final combinedPrefix = '$contextPrefix$dynamicPrefix';
-        final userContent = combinedPrefix.isEmpty
-            ? userInput
-            : '$combinedPrefix$userInput';
-
-        // 构造初始消息
-        final initialMessages = [
-          ...history,
-          ChatMessage(role: 'user', content: userContent),
-        ];
+        final initialMessages = buildInitialMessages(
+            llm: env.llm, scenario: env.scenario);
 
         // runId 非空时包装 emit：每个事件在 _controller.add 前打标，
         // 让本 run 的事件只被 runId 匹配的 ScenarioSession 接收。
@@ -278,9 +272,9 @@ class NovelAgentService {
 
         final cancelledTag = token.isCancelled ? ' (cancelled)' : '';
         LoggerService.instance.i(
-          'Agent 请求处理完成$cancelledTag (scenario=$scenarioId)',
+          '$completeMessage$cancelledTag (scenario=$scenarioId)',
           category: LogCategory.ai,
-          tags: ['agent', 'service', 'complete', scenarioId],
+          tags: ['agent', 'service', completeTag, scenarioId],
         );
       } finally {
         // 场景资源清理（如释放 HeadlessWebViewPool 使用权）+
@@ -292,7 +286,7 @@ class NovelAgentService {
       LoggerService.instance.e('Agent 请求处理失败: $e',
           stackTrace: stack.toString(),
           category: LogCategory.ai,
-          tags: ['agent', 'service', 'error', scenarioId]);
+          tags: ['agent', 'service', errorTag, scenarioId]);
       _controller.add(AgentErrorEvent(llmErrorUserMessage(e)));
     } finally {
       // 只清理仍属于本次运行的条目：cancelFor 后新 run 可能已换上自己的
@@ -306,6 +300,56 @@ class NovelAgentService {
         _pendingInjectionsByScenario.remove(scenarioId);
       }
     }
+  }
+
+  /// 发送用户消息并运行 Agent 循环（运行中撞车时排队补充消息）。
+  ///
+  /// [runId] 非空时给本次运行 emit 的所有事件打上 runId 标签，
+  /// 让调用方持有的 ScenarioSession 用 [shouldMainSessionHandleEvent] 精确
+  /// 接收本 run 的事件，避免与其它并发运行的 session 互相污染。
+  /// 通常由 startAnnotationRewrite 这类「运行实例 ≠ scenarioId」的入口使用，
+  /// 传入 sessionId.toString()；普通 sendMessage 留空（保持原 untagged 行为）。
+  Future<void> sendMessage({
+    required String userInput,
+    required List<ChatMessage> history,
+    required String scenarioId,
+    required AgentScenarioContext scenarioContext,
+    String? runId,
+  }) async {
+    // A 方案：运行中不再拒绝，改为排队补充消息。消息由 AgentLoop.run 的
+    // pendingInjections 回调在下一轮 drain 到 messages，让本轮 LLM 看到
+    // （不打断当前 LLM stream / 当前 tool 调用）。UI 计数由 _enqueueInjection
+    // emit 的 InjectedUserInputEvent 完成。
+    await _runLoop(
+      scenarioId: scenarioId,
+      scenarioContext: scenarioContext,
+      runId: runId,
+      onRunningConflict: () async => _enqueueInjection(scenarioId, userInput),
+      buildInitialMessages: ({required llm, required scenario}) {
+        // 构造本轮 user message：把"用户正在阅读 / 当前工作小说"作为临时上下文
+        // 注入到用户输入头部。history 保持原文（落库的也是原文）。
+        // 场景动态上下文（文字游戏设定块等易变数据）同样只在载荷尾部注入，
+        // 不落库不累积——见 [AgentScenario.buildDynamicContext]。
+        final contextPrefix = AgentSystemPrompt.buildUserContextPrefix(
+          readingContext: scenarioContext.readingContext,
+          currentNovelTitle: scenarioContext.currentNovelTitle,
+        );
+        final dynamicPrefix = scenario.buildDynamicContext(scenarioContext);
+        final combinedPrefix = '$contextPrefix$dynamicPrefix';
+        final userContent = combinedPrefix.isEmpty
+            ? userInput
+            : '$combinedPrefix$userInput';
+
+        // 构造初始消息
+        return [
+          ...history,
+          ChatMessage(role: 'user', content: userContent),
+        ];
+      },
+      completeMessage: 'Agent 请求处理完成',
+      completeTag: 'complete',
+      errorTag: 'error',
+    );
   }
 
   /// 从给定的消息序列继续运行 Agent 循环，不 append user。
@@ -325,73 +369,24 @@ class NovelAgentService {
     // _isRunning=false（失败轮 finalize 后 _isRunning 被设回 false），
     // 正常不会撞；万一上层 race 撞上运行中的同场景 run，直接忽略本次
     // resume（此前此处曾传空串调 _enqueueInjection，实为 noop 装饰）。
-    if (_runningByScenario[scenarioId] == true) {
-      return;
-    }
-
-    _runningByScenario[scenarioId] = true;
-    final token = CancellationToken();
-    _tokensByScenario[scenarioId] = token;
-    // 身份守卫用途同 sendMessage（旧 run finally 不得清新 run 的条目）
-    final myInjections =
-        _pendingInjectionsByScenario.putIfAbsent(scenarioId, () => <String>[]);
-
-    try {
-      final env = await _buildAgentEnv(scenarioId, scenarioContext);
-      if (env == null) return; // _buildAgentEnv 已 emit unavailableMessage
-
-      try {
-        final loop = AgentLoop(llm: env.llm, scenario: env.scenario);
-        await env.scenario.getMemories();
-        final systemPrompt = env.scenario.buildSystemPrompt(scenarioContext);
-
+    await _runLoop(
+      scenarioId: scenarioId,
+      scenarioContext: scenarioContext,
+      runId: runId,
+      onRunningConflict: () async {},
+      buildInitialMessages: ({required llm, required scenario}) {
         // ★ 与 sendMessage 的关键差异：不 append user，不注入 contextPrefix。
         // 场景动态上下文（文字游戏设定块）仍需注入——重试轮 LLM 同样需要
         // 最新设定。拼在载荷最后一条 user 消息前缀（仅载荷，不影响调用方历史）。
-        final payload = _applyDynamicContextToResume(
+        return _applyDynamicContextToResume(
           initialMessages,
-          env.scenario.buildDynamicContext(scenarioContext),
+          scenario.buildDynamicContext(scenarioContext),
         );
-
-        final emit = runId == null
-            ? (AgentEvent event) => _controller.add(event)
-            : (AgentEvent event) =>
-                _controller.add(_tagEventWithRunId(event, runId));
-
-        await loop.run(
-          initialMessages: payload,
-          systemPrompt: systemPrompt,
-          emit: emit,
-          cancellationToken: token,
-          pendingInjections: () => _drainInjections(scenarioId),
-        );
-
-        final cancelledTag = token.isCancelled ? ' (cancelled)' : '';
-        LoggerService.instance.i(
-          'Agent 续跑完成$cancelledTag (scenario=$scenarioId, initialMessages=${initialMessages.length})',
-          category: LogCategory.ai,
-          tags: ['agent', 'service', 'resume_complete', scenarioId],
-        );
-      } finally {
-        await env.scenario.cleanup();
-        env.llm.dispose();
-      }
-    } catch (e, stack) {
-      LoggerService.instance.e('Agent 续跑失败: $e',
-          stackTrace: stack.toString(),
-          category: LogCategory.ai,
-          tags: ['agent', 'service', 'resume_error', scenarioId]);
-      _controller.add(AgentErrorEvent(llmErrorUserMessage(e)));
-    } finally {
-      // 身份守卫用途同 sendMessage（旧 run finally 不得清新 run 的条目）
-      if (identical(_tokensByScenario[scenarioId], token)) {
-        _runningByScenario.remove(scenarioId);
-        _tokensByScenario.remove(scenarioId);
-      }
-      if (identical(_pendingInjectionsByScenario[scenarioId], myInjections)) {
-        _pendingInjectionsByScenario.remove(scenarioId);
-      }
-    }
+      },
+      completeMessage: 'Agent 续跑完成',
+      completeTag: 'resume_complete',
+      errorTag: 'resume_error',
+    );
   }
 
   /// resume 载荷注入场景动态上下文：拼到最后一条 user 消息前缀（仅运行时
@@ -428,10 +423,13 @@ class NovelAgentService {
     AgentScenarioContext scenarioContext,
   ) async {
     final configService = ref.read(llmConfigServiceProvider);
-    final llm = await configService.buildActiveProvider(scenarioId);
+    final built = await configService.buildActiveProviderResult(scenarioId);
+    final llm = built.provider;
     if (llm == null) {
-      _controller.add(
-          const AgentErrorEvent(LlmConfigService.unavailableMessage));
+      _controller.add(AgentErrorEvent(
+        built.error ?? LlmConfigService.unavailableMessage,
+        errorKind: AgentErrorKind.notConfigured,
+      ));
       return null;
     }
     final scenario =

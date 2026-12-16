@@ -25,7 +25,7 @@
 1. **Fork 并克隆项目**
 ```bash
 git clone https://github.com/yunkst/Whimread.git
-cd novel_builder
+cd Whimread
 ```
 
 2. **设置上游仓库**

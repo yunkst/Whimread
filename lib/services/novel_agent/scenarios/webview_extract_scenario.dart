@@ -498,7 +498,9 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
         urlRequest: URLRequest(url: WebUri(_currentUrl)),
       );
 
-      final loaded = await _waitForUrl(_currentUrl, timeout: _pageLoadTimeout);
+      final loaded = await _waitForUrl(
+          _webviewController, _currentUrl,
+          timeout: _pageLoadTimeout);
       if (loaded) {
         _headlessPageSynced = true;
         return null;
@@ -555,11 +557,14 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
     return norm(ua) == norm(ub);
   }
 
-  /// 等待 WebView 加载完成（URL 匹配 targetUrl）
+  /// 等待 [controller] 加载完成（URL 页面级匹配 [targetUrl]）
   ///
   /// 返回 `true` 表示成功等到 URL 匹配；`false` 表示超时。
-  /// 超时后的处理（如 Headless 模式信任 loadUrl 调用）由调用方自行判断。
+  /// 比较用 [_samePageUrl] 归一化（scheme+host+path）——整串相等在站点
+  /// 常见重定向下永不成立，会让等待方必然白等满超时。超时后的处理
+  /// （如 Headless 模式信任 loadUrl 调用）由调用方自行判断。
   Future<bool> _waitForUrl(
+    InAppWebViewController controller,
     String targetUrl, {
     Duration timeout = _pageLoadTimeout,
   }) async {
@@ -567,7 +572,7 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
     while (DateTime.now().difference(start) < timeout) {
       await Future.delayed(_pollInterval);
       try {
-        final current = await _webviewController.getUrl();
+        final current = await controller.getUrl();
         if (current != null && _samePageUrl(current.toString(), targetUrl)) {
           await Future.delayed(_domStabilizeDelay);
           return true;
@@ -917,7 +922,7 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
         urlRequest: URLRequest(url: WebUri(url)),
       );
 
-      final loaded = await _waitForUrl(url);
+      final loaded = await _waitForUrl(_webviewController, url);
       if (!loaded && !_isHeadless) {
         return jsonEncode({
           'error': 'NAVIGATE_TIMEOUT',
@@ -1506,7 +1511,7 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
   /// 在场景 controller 上加载 test_url 并试运行脚本（阶段三）
   ///
   /// HeadlessWebViewPool 的 WebView 构造时**未注册 onLoadStop**，沿用
-  /// [_waitControllerForUrl] 的 URL 字符串轮询等待。
+  /// [_waitForUrl] 的 URL 字符串轮询等待。
   ///
   /// 返回 (error: null, jsResult: 已解码的脚本返回值)；执行失败时 error 为
   /// js_execute_failed 诊断 JSON。TimeoutException 由调用方统一映射。
@@ -1515,7 +1520,8 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
     String scriptJs,
     String testUrl,
   ) async {
-    // 加载 test_url（_webviewController 无 onLoadStop 注册，用 URL 轮询等待）
+    // 加载 test_url（pool WebView 无 onLoadStop 注册，用 URL 轮询等待——
+    // 统一走 [_waitForUrl] 的页面级归一化比较，重定向站点不再必然白等满超时）
     LoggerService.instance.i(
       'save_script: loadUrl(test_url=$testUrl)',
       category: LogCategory.ai,
@@ -1523,7 +1529,17 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
     );
     final tLoad = DateTime.now();
     await controller.loadUrl(urlRequest: URLRequest(url: WebUri(testUrl)));
-    await _waitControllerForUrl(controller, testUrl);
+    final matched =
+        await _waitForUrl(controller, testUrl, timeout: _pageLoadTimeout);
+    if (!matched) {
+      // 超时不抛：Headless WebView getUrl 在某些平台不更新，信任 loadUrl 调用
+      LoggerService.instance.w(
+        'save_script: test_url 轮询等待超时，信任 loadUrl 调用 url=$testUrl',
+        category: LogCategory.ai,
+        tags: ['agent', 'webview-extract', 'save_script', 'page-wait-timeout'],
+      );
+      await Future.delayed(_headlessTrustDelay);
+    }
     LoggerService.instance.i(
       'save_script: loadUrl 完成 耗时=${DateTime.now().difference(tLoad).inMilliseconds}ms',
       category: LogCategory.ai,
@@ -1561,38 +1577,6 @@ class WebViewExtractScenario with AgentScenarioCleanupMixin, AgentMemoryPatchMix
     }
     final jsonStr = WebViewJsExecutor.stringifyJsResult(result.value);
     return (error: null, jsResult: jsonDecode(jsonStr));
-  }
-
-  /// 在 pool controller 上轮询等待页面 URL 匹配 [targetUrl]。
-  ///
-  /// HeadlessWebViewPool 的 WebView 构造时**未注册 onLoadStop**（_ensureReady
-  /// 用 `HeadlessInAppWebView(onWebViewCreated: ...)` 无 onLoadStop 参数），
-  /// 因此 WebViewPageLoader 的事件驱动等待在此不可用，沿用 getUrl 字符串轮询。
-  /// 超时信任 loadUrl 调用本身（同 [_ensureHeadlessPageLoaded] 的超时信任策略）。
-  Future<void> _waitControllerForUrl(
-    InAppWebViewController controller,
-    String targetUrl,
-  ) async {
-    final start = DateTime.now();
-    while (DateTime.now().difference(start) < _pageLoadTimeout) {
-      await Future.delayed(_pollInterval);
-      try {
-        final current = await controller.getUrl();
-        if (current != null && current.toString() == targetUrl) {
-          await Future.delayed(_domStabilizeDelay);
-          return;
-        }
-      } catch (_) {
-        // 轮询getUrl 偶尔失败继续等
-      }
-    }
-    // 超时不抛：Headless WebView getUrl 在某些平台不更新，信任 loadUrl 调用
-    LoggerService.instance.w(
-      'save_script: test_url 轮询等待超时，信任 loadUrl 调用 url=$targetUrl',
-      category: LogCategory.ai,
-      tags: ['agent', 'webview-extract', 'save_script', 'page-wait-timeout'],
-    );
-    await Future.delayed(_headlessTrustDelay);
   }
 
   /// 通过 pool controller 跑 OCR-JS（渲染单个 PUA 码点 → base64 PNG）。

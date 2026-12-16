@@ -53,9 +53,6 @@ class _FakeChapterLoader implements ChapterLoader {
   }
 
   @override
-  Future<void> initApi() async {}
-
-  @override
   Future<List<Chapter>> refreshFromBackend(String novelUrl,
           {bool forceRefresh = false}) async =>
       chaptersToReturn;

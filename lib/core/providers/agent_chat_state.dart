@@ -4,6 +4,7 @@
 library;
 
 import '../../models/agent_chat_message.dart';
+import '../../services/novel_agent/agent_event.dart' show AgentErrorKind;
 import '../../services/novel_agent/agent_scenario.dart';
 import 'current_novel_provider.dart';
 
@@ -15,11 +16,9 @@ class AgentChatState {
   final List<AgentChatSegment> streamingSegments;
   final String? error;
 
-  /// 最近一次 error 是否由「免费额度耗尽（HTTP 402）」引发。
-  ///
-  /// UI 据此在错误条上显示「去 GitHub 点 Star 补额度」动作按钮
-  /// （对话由按钮回调触发，状态本身只做标记）。error 为 null 时无意义。
-  final bool quotaExhausted;
+  /// 最近一次 error 的分型（401 → 改供应商；404 → 换模型；402 → 余额；
+  /// 未配置 → 配置供应商；其他 → 重试）。error 为 null 时无意义。
+  final AgentErrorKind? errorKind;
 
   // ===== Agent 扩展字段 =====
   /// 当前场景 ID
@@ -42,7 +41,7 @@ class AgentChatState {
     this.isLoading = false,
     this.streamingSegments = const [],
     this.error,
-    this.quotaExhausted = false,
+    this.errorKind,
     this.scenarioId = ScenarioIds.writing,
     this.scenarioDisplayName = '小说写作助手',
     this.currentNovel,
@@ -54,7 +53,7 @@ class AgentChatState {
     bool? isLoading,
     List<AgentChatSegment>? streamingSegments,
     String? error,
-    bool quotaExhausted = false,
+    AgentErrorKind? errorKind,
     String? scenarioId,
     String? scenarioDisplayName,
     CurrentNovel? currentNovel,
@@ -66,7 +65,7 @@ class AgentChatState {
       isLoading: isLoading ?? this.isLoading,
       streamingSegments: streamingSegments ?? this.streamingSegments,
       error: error,
-      quotaExhausted: quotaExhausted,
+      errorKind: error == null ? null : errorKind,
       scenarioId: scenarioId ?? this.scenarioId,
       scenarioDisplayName: scenarioDisplayName ?? this.scenarioDisplayName,
       currentNovel:

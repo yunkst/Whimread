@@ -11,7 +11,6 @@ import 'dart:io' as io;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:novel_app/services/ai/llm_usage_notifier.dart';
 import 'package:novel_app/services/llm_logger/llm_logger.dart';
 import 'package:novel_app/services/dsl_engine/retry_signals.dart';
 import 'package:novel_app/services/logger_service.dart';
@@ -141,7 +140,6 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
       );
     }
     RetrySignals.instance.clear();
-    LlmUsageNotifier.instance.notify();
     return responseBody;
   }
 
@@ -247,9 +245,7 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
       );
       rethrow;
     } finally {
-      // 流到达终态（成功走完 / 中途出错）都算一次 AI 使用，
-      // 供额度等消费方刷新（成功与失败各触发一次，由消费方防抖合流）
-      LlmUsageNotifier.instance.notify();
+      // 流终态清理（直连模式下已无额度刷新消费方）
     }
   }
 
@@ -345,11 +341,15 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
 
   /// HTTP 错误状态码 → 异常的统一映射（传输层单一真理源）。
   ///
-  /// - 402（托管后端余额耗尽 insufficient_quota）→ [QuotaExhaustedException]：
-  ///   非瞬态错误，不进重试预算（8 次/60s 白白打 8 发），立刻抛给上层
-  ///   展示「免费额度已用完」。
-  /// - 其余 4xx/5xx → [RetryableHttpException]：保持 2026-07-17 起
-  ///   「所有 HTTP 错误一律重试」的瞬态自愈策略。
+  /// 直连供应商模式下按「重试是否有意义」分两类：
+  /// - 不可重试：[NonRetryableHttpException]
+  ///   - 401/403（Key 无效或无权限）
+  ///   - 404（模型不存在 / 端点地址错误）
+  ///   - 402（余额不足，[QuotaExhaustedException] 子类）
+  ///   - 400/422（请求格式或参数不被接受）
+  ///   不进重试预算（8 次/60s 白白打 8 发），立刻抛给上层，UI 按状态码
+  ///   给出对应修复动作（改 Key / 换模型 / 查余额）。
+  /// - 可重试：[RetryableHttpException]（429 限流 / 408 超时 / 5xx 服务端错误）。
   ///
   /// 暴露为 visibleForTesting：`_handleHttpFailure` 依赖真实
   /// HttpClientResponse 无法直接单测（dart:io 响应对象不可构造，
@@ -364,6 +364,13 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
   }) {
     if (statusCode == 402) {
       throw QuotaExhaustedException(responseBody, url);
+    }
+    if (statusCode == 401 ||
+        statusCode == 403 ||
+        statusCode == 404 ||
+        statusCode == 400 ||
+        statusCode == 422) {
+      throw NonRetryableHttpException(statusCode, responseBody, url);
     }
     throw RetryableHttpException(
       statusCode, responseBody, url, retryAfterMs: retryAfterMs,
@@ -383,29 +390,28 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     final statusCode = response.statusCode;
     final tag = isStreaming ? 'stream_establish' : 'post_json';
     final label = isStreaming ? ' (stream)' : '';
-    final retryAfterMs = statusCode == 402
-        ? null
-        : parseRetryAfterMs(response.headers.value('retry-after'));
+    final retryable = statusCode == 429 ||
+        statusCode == 408 ||
+        statusCode >= 500 ||
+        statusCode < 400;
+    final retryAfterMs = retryable
+        ? parseRetryAfterMs(response.headers.value('retry-after'))
+        : null;
 
-    if (statusCode == 402) {
-      LoggerService.instance.w(
-        'LLM HTTP 402$label (quota exhausted): url=$url',
-        category: LogCategory.ai,
-        tags: ['dsl', 'llm', 'http', tag, 'quota_exhausted'],
-      );
-      // 402 已是终态：额度一定已用完（即便后端没扣减，也置 0）。
-      // 提前通知让徽标立刻翻成「额度已用完」，不等上层 catch。
-      LlmUsageNotifier.instance.notify();
-    } else {
-      LoggerService.instance.w(
-        'LLM HTTP $statusCode$label (retryable): '
-        '${retryAfterMs != null ? 'retryAfter=${retryAfterMs}ms, ' : ''}'
-        'url=$url',
-        category: LogCategory.ai,
-        stackTrace: _buildHttpErrorContext(url, headers, body, responseBody),
-        tags: ['dsl', 'llm', 'http', tag, 'retryable'],
-      );
-    }
+    LoggerService.instance.w(
+      'LLM HTTP $statusCode$label (${retryable ? 'retryable' : 'non-retryable'}): '
+      '${retryAfterMs != null ? 'retryAfter=${retryAfterMs}ms, ' : ''}'
+      'url=$url',
+      category: LogCategory.ai,
+      stackTrace: _buildHttpErrorContext(url, headers, body, responseBody),
+      tags: [
+        'dsl',
+        'llm',
+        'http',
+        tag,
+        retryable ? 'retryable' : 'non_retryable',
+      ],
+    );
     throwForHttpFailure(
       statusCode: statusCode,
       responseBody: responseBody,

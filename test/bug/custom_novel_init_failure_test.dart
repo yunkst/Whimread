@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/annotations.dart';
 import 'package:mockito/mockito.dart';
 import 'package:novel_app/models/chapter.dart';
-import 'package:novel_app/services/api_service_wrapper.dart';
 import 'package:novel_app/core/interfaces/repositories/i_chapter_repository.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
 import 'package:novel_app/controllers/chapter_list/chapter_loader.dart';
@@ -11,7 +10,6 @@ import 'package:novel_app/services/headless_webview_chapter_list_service.dart';
 
 // 生成Mock类
 @GenerateMocks([
-  ApiServiceWrapper,
   IChapterRepository,
   INovelRepository,
   HeadlessWebViewChapterListService,
@@ -25,20 +23,17 @@ final _testRefProvider = Provider<Ref>((ref) => ref);
 
 void main() {
   group('自定义小说初始化失败Bug测试', () {
-    late MockApiServiceWrapper mockApi;
     late MockIChapterRepository mockChapterRepo;
     late MockINovelRepository mockNovelRepo;
     late ChapterLoader chapterLoader;
     late ProviderContainer container;
 
     setUp(() {
-      mockApi = MockApiServiceWrapper();
       mockChapterRepo = MockIChapterRepository();
       mockNovelRepo = MockINovelRepository();
       container = ProviderContainer();
       chapterLoader = ChapterLoader(
         ref: container.read(_testRefProvider),
-        api: mockApi,
         chapterRepository: mockChapterRepo,
         novelRepository: mockNovelRepo,
         chapterListHeadlessService: MockHeadlessWebViewChapterListService(),
@@ -75,8 +70,6 @@ void main() {
       expect(result.first.title, equals('第一章'));
       expect(result.first.isUserInserted, isTrue);
 
-      // Verify: 对于自定义小说，不应该调用API
-      verifyNever(mockApi.init());
       verify(mockChapterRepo.getCachedNovelChapters(customNovelUrl)).called(1);
     });
 
@@ -173,7 +166,6 @@ void main() {
 
       // Assert
       expect(result, isEmpty);
-      verifyNever(mockApi.init());
     });
 
     test('场景5: 刷新空章节的自定义小说返回空列表', () async {

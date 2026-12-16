@@ -11,10 +11,10 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/novel_agent/agent_scenario.dart';
 import '../../services/novel_agent/agent_scenario_factory.dart';
+import '../../screens/llm_provider_management_screen.dart';
 import 'agent_icons.dart';
 import 'agent_novel_picker_dialog.dart';
 import 'active_model_chip.dart';
-import 'quota_badge.dart';
 
 class AgentChatHeader extends ConsumerWidget {
   final VoidCallback? onHistory;
@@ -100,14 +100,14 @@ class AgentChatHeader extends ConsumerWidget {
             ],
           ),
 const SizedBox(height: 6),
-          _ContextLine(isWebview: isWebview, chatState: chatState),
-          const SizedBox(height: 4),
-          // 左边 chip 切模型,右边 QuotaBadge 显示余额
+          // 上下文行（左）+ 供应商·模型 chip（右）合并为一行
           Row(
-            children: const [
-              ActiveModelChip(),
-              SizedBox(width: 12),
-              QuotaBadge(),
+            children: [
+              Expanded(
+                child: _ContextLine(isWebview: isWebview, chatState: chatState),
+              ),
+              const SizedBox(width: 8),
+              const ActiveModelChip(),
             ],
           ),
         ],
@@ -138,6 +138,14 @@ class _ScenarioMenu extends ConsumerWidget {
           onHistory?.call();
           return;
         }
+        if (value == 'manage_providers') {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const LlmProviderManagementScreen(),
+            ),
+          );
+          return;
+        }
         // scenarioId -> 切场景（沿用现有 agent_chat_dialog 切换逻辑）
         ref.read(currentAgentScenarioProvider.notifier).state = value;
         // 会话 id 按场景隔离：只重置目标场景的"当前会话"，
@@ -161,6 +169,7 @@ class _ScenarioMenu extends ConsumerWidget {
           ),
         const PopupMenuDivider(),
         const PopupMenuItem(value: 'model', child: Text('选择模型')),
+        const PopupMenuItem(value: 'manage_providers', child: Text('管理供应商')),
         const PopupMenuItem(value: 'history', child: Text('会话历史')),
       ],
     );

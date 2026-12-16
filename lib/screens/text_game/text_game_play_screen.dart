@@ -17,14 +17,11 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/database_providers.dart'
-    show textGameRepositoryProvider;
-import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/providers/text_game_providers.dart';
 import '../../models/text_game.dart';
-import '../../services/novel_agent/agent_scenario.dart';
 import '../../widgets/agent_chat/model_picker_sheet.dart';
 import '../../widgets/text_game/game_intro_view.dart';
+import '../../widgets/text_game/game_delete_confirm.dart';
 import '../../widgets/text_game/game_segment_views.dart';
 import '../../widgets/text_game/game_settings_sheet.dart';
 import 'game_transcript_projector.dart';
@@ -59,6 +56,16 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
   /// 首次见到非空定稿链时的长度：此前的内容都是历史（含页面重入回放），
   /// 之后新增的玩家输入才播入场动画。-1 = 未播种
   int _seededTranscriptLen = -1;
+
+  /// 剧情流条目总数：定稿链 + 可选 GM 幕后视图 + 末尾留白
+  int _entryCount(TextGamePlayState state, bool showGmThinking) =>
+      state.transcript.length +
+      (_showGmView(state, showGmThinking) ? 1 : 0) +
+      1;
+
+  bool _showGmView(TextGamePlayState state, bool showGmThinking) =>
+      showGmThinking &&
+      (state.gmThinking.isNotEmpty || state.gmAction != null);
 
   /// 历史播种：页面进入时定稿链里已有的内容一律视为已播过，
   /// 保证动画只为"本次到访期间新出现的内容"播放，历史永不重播
@@ -122,9 +129,19 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(textGamePlayControllerProvider(widget.gameId));
-    final controller =
-        ref.read(textGamePlayControllerProvider(widget.gameId).notifier);
+    final provider = textGamePlayControllerProvider(widget.gameId);
+    final state = ref.watch(provider);
+    final controller = ref.read(provider.notifier);
+
+    // 状态副作用统一走 listen（不在 build 里改字段/触发滚动——那依赖
+    // "build 必被调用"的时序假设，build 重排后行为脆弱）：定稿链变化
+    // → 动画记账 + 跟随滚动。provider 是 autoDispose，进页必经
+    // initializing→loaded 转换，listen 必然收到非空链首帧。
+    ref.listen(provider, (prev, next) {
+      _seedAnimationBookkeeping(next.transcript);
+      _maybeScrollToBottom(
+          _entryCount(next, ref.read(gmThinkingVisibleProvider)));
+    });
 
     if (state.initializing) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -139,21 +156,11 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
 
     // 剧情条目：仅定稿投影。回合内容在收尾（AgentDone）时一次性进入
     // transcript——运行期间这里没有半成品内容，进度感由 GM 幕后 +
-    // 底部「剧情推进中」状态条承担（Listenable builder 由整体重建驱动）
+    // 底部「剧情推进中」状态条承担。条目在 itemBuilder 内按索引懒构建
+    // （此前预构建全量 Widget 列表再喂 ListView.builder，长局重放时
+    // 每次 rebuild 都 O(n) 构造，懒加载被彻底打破）。
     final showGmThinking = ref.watch(gmThinkingVisibleProvider);
-    _seedAnimationBookkeeping(state.transcript);
-    final items = <Widget>[
-      for (var i = 0; i < state.transcript.length; i++)
-        _buildSegment(context, state.transcript[i], i),
-      if (showGmThinking &&
-          (state.gmThinking.isNotEmpty || state.gmAction != null))
-        _GmBehindTheScenesView(
-          thinking: state.gmThinking,
-          action: state.gmAction,
-        ),
-      const SizedBox(height: 8),
-    ];
-    _maybeScrollToBottom(items.length);
+    final entryCount = _entryCount(state, showGmThinking);
 
     // 键盘弹出：Scaffold 收缩可视区，剧情流末条会被顶出屏幕。
     // 跟随状态下继续贴底（与内容增长同一路径），回看历史时不打断
@@ -190,7 +197,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
               } else if (value == 'restart') {
                 _confirmRestart(context, game);
               } else if (value == 'delete') {
-                _confirmDelete(context, game);
+                confirmDeleteGame(context, ref, game, popAfter: true);
               }
             },
             // 从未开始的新游戏没有可重开的剧情，不显示该项
@@ -216,8 +223,21 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
                       controller: _scrollController,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) => items[i],
+                      itemCount: entryCount,
+                      itemBuilder: (_, i) {
+                        final n = state.transcript.length;
+                        if (i < n) {
+                          return _buildSegment(
+                              context, state.transcript[i], i);
+                        }
+                        if (_showGmView(state, showGmThinking) && i == n) {
+                          return _GmBehindTheScenesView(
+                            thinking: state.gmThinking,
+                            action: state.gmAction,
+                          );
+                        }
+                        return const SizedBox(height: 8);
+                      },
                     ),
             ),
             // 回合级错误横幅：此前只在 game == null 时展示错误，回合失败
@@ -456,38 +476,6 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
     }
   }
 
-  Future<void> _confirmDelete(BuildContext context, TextGame game) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除游戏'),
-        content: Text('删除「${game.title}」？\n剧情记录将一并删除，不可恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-
-    // 若被删游戏正在推进剧情，先中断该回合（避免向已删除会话继续写消息）
-    await _cancelIfPlaying(game);
-    if (!context.mounted) return;
-    await ref.read(textGameRepositoryProvider).delete(game.id!);
-    if (!context.mounted) return;
-    ref.invalidate(textGamesProvider);
-    Navigator.of(context).pop(); // 返回管理页
-  }
-
   /// 重新开始：确认后清空本局剧情回到扉页，设定保留。
   /// 动画记账一并复位——新一局的内容按"新到访"重新播入场/揭晓动画。
   Future<void> _confirmRestart(BuildContext context, TextGame game) async {
@@ -527,16 +515,6 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
     await ref
         .read(textGamePlayControllerProvider(widget.gameId).notifier)
         .restartGame();
-  }
-
-  /// 被删游戏的剧情会话若正驻内存且在运行，取消其当前回合
-  Future<void> _cancelIfPlaying(TextGame game) async {
-    final session = ref
-        .read(scenarioSessionsProvider.notifier)
-        .getIfExists(ScenarioIds.textGame);
-    if (session != null && session.sessionId == game.chatSessionId) {
-      await session.cancel();
-    }
   }
 }
 

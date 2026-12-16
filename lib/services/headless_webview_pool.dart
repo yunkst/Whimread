@@ -24,7 +24,6 @@
 library;
 
 import 'dart:async' show Completer, TimeoutException;
-import 'dart:ui' show Size;
 import 'dart:io' show Platform;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -33,12 +32,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'browser_settings_service.dart';
 import 'logger_service.dart';
 import 'novel_agent/scenarios/network_request_recorder.dart';
+import 'headless_webview_runtime.dart' show spawnHeadlessWebView;
 
 /// Headless WebView 池：单例懒初始化，复用同一 WebView 实例
 class HeadlessWebViewPool {
   HeadlessInAppWebView? _headlessWebView;
   InAppWebViewController? _controller;
   bool _isInitializing = false;
+
+  /// 并发初始化等待信号：初始化方创建并 complete，等待方事件驱动等待
+  /// （与 HeadlessWebViewRuntime 同款范式，替代旧「60 次 × 500ms」轮询）。
+  Completer<void>? _initCompleter;
   int _refCount = 0;
 
   /// 创建当前 WebView 实例时的桌面模式快照；与最新设置不一致时销毁重建。
@@ -187,34 +191,36 @@ class HeadlessWebViewPool {
     _desktopModeAtCreation = desktopNow;
 
     if (_isInitializing) {
-      // 等待初始化完成（每 500ms 轮询，最多 30s）
-      for (var i = 0; i < 60; i++) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (_controller != null) return;
+      // 事件驱动等待（Completer），与 HeadlessWebViewRuntime 同款范式；
+      // 排他锁保证不会并发进入初始化，本分支为兜底。
+      final signal = _initCompleter;
+      if (signal != null) {
+        try {
+          await signal.future.timeout(const Duration(seconds: 30));
+        } on TimeoutException {
+          LoggerService.instance.w(
+            'HeadlessWebViewPool: 初始化等待超时（30s）',
+            category: LogCategory.crawler,
+            tags: ['headless-webview-pool', 'init', 'timeout'],
+          );
+          throw Exception('HeadlessWebViewPool 初始化超时');
+        }
+        // 初始化失败时 signal 以同一异常完成向上传播；成功时控制器已就位。
+        return;
       }
-      LoggerService.instance.w(
-        'HeadlessWebViewPool: 初始化超时（30s 轮询）',
-        category: LogCategory.crawler,
-        tags: ['headless-webview-pool', 'init', 'timeout'],
-      );
-      throw Exception('HeadlessWebViewPool 初始化超时');
     }
 
     _isInitializing = true;
+    final signal = Completer<void>();
+    // 预登记 no-op 错误监听：初始化失败且无等待者时避免 unhandled error。
+    signal.future.ignore();
+    _initCompleter = signal;
     try {
-      final completer = Completer<InAppWebViewController>();
-
-      _headlessWebView = HeadlessInAppWebView(
-        initialSize: BrowserSettingsService.desktopModeSync
-            ? BrowserSettingsService.headlessDesktopSize
-            // 手机模式：-1 走平台默认（全屏）尺寸
-            : const Size(-1, -1),
-        onWebViewCreated: (controller) {
-          if (!completer.isCompleted) {
-            completer.complete(controller);
-          }
-        },
-        initialSettings: InAppWebViewSettings(
+      // 创建走共用底座 [spawnHeadlessWebView]；pool 特有：网络请求观察
+      // （shouldInterceptRequest + onLoadStart 清 recorder，Android 生效）。
+      final created = await spawnHeadlessWebView(
+        desktop: _desktopModeAtCreation,
+        settings: InAppWebViewSettings(
           javaScriptEnabled: true,
           // UA 跟随用户内置浏览器的桌面模式：番茄等站点按 UA 分流电脑版/手机版
           userAgent: BrowserSettingsService.headlessUserAgent,
@@ -235,12 +241,12 @@ class HeadlessWebViewPool {
           return null;
         },
       );
+      _headlessWebView = created.$2;
+      _controller = created.$1;
 
-      await _headlessWebView!.run();
-      _controller = await completer.future.timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => throw Exception('WebView 创建超时'),
-      );
+      _isInitializing = false;
+      _initCompleter = null;
+      if (!signal.isCompleted) signal.complete();
 
       LoggerService.instance.i(
         'HeadlessWebViewPool: 初始化完成',
@@ -249,10 +255,11 @@ class HeadlessWebViewPool {
       );
     } catch (e) {
       _isInitializing = false;
-      // 初始化失败时清理
-      _headlessWebView?.dispose();
+      _initCompleter = null;
+      // 实例清理由创建底座完成；这里清理状态并通知等待者
       _headlessWebView = null;
       _controller = null;
+      if (!signal.isCompleted) signal.completeError(e);
       LoggerService.instance.e(
         'HeadlessWebViewPool: 初始化失败 $e',
         category: LogCategory.crawler,
@@ -260,7 +267,6 @@ class HeadlessWebViewPool {
       );
       rethrow;
     }
-    _isInitializing = false;
   }
 
   /// 把一条 WebResourceRequest 记入 networkRecorder（观察模式，return null 放行）。

@@ -115,7 +115,7 @@ class ChapterList extends _$ChapterList {
     try {
       // 并行执行所有独立的初始化操作
       await Future.wait([
-        _initApiAndLoadChapters(),
+        _loadChapters(),
         _checkBookshelfStatus(),
         _loadLastReadChapter(),
       ]);
@@ -137,31 +137,6 @@ class ChapterList extends _$ChapterList {
         errorMessage: _exceptionUserMessage(e),
       );
     }
-  }
-
-  /// 初始化API并加载章节
-  Future<void> _initApiAndLoadChapters() async {
-    final chapterLoader = ref.read(chapterLoaderProvider);
-
-    // 对于本地创建的小说，不需要初始化API
-    if (novel.url.startsWith('custom://')) {
-      await _loadChapters();
-      return;
-    }
-
-    // initApi 失败不阻断章节加载：章节列表提取已完全走 HeadlessWebView +
-    // 本地 DB 缓存，不依赖后端 API。后端未配置时只记日志，继续加载。
-    try {
-      await chapterLoader.initApi();
-    } catch (e, stackTrace) {
-      ref.read(loggerServiceProvider).w(
-        'API 初始化失败（非致命，章节列表走本地缓存 + HeadlessWebView）: $e',
-        stackTrace: stackTrace.toString(),
-        category: LogCategory.network,
-        tags: ['api', 'init', 'non-fatal'],
-      );
-    }
-    await _loadChapters();
   }
 
   /// 加载章节列表：优先本地缓存；forceRefresh 或缓存为空时从书源刷新。

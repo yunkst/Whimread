@@ -398,26 +398,6 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
       ) as bool);
 
   @override
-  _i5.Future<void> retryLastRound() => (super.noSuchMethod(
-        Invocation.method(
-          #retryLastRound,
-          [],
-        ),
-        returnValue: _i5.Future<void>.value(),
-        returnValueForMissingStub: _i5.Future<void>.value(),
-      ) as _i5.Future<void>);
-
-  @override
-  _i5.Future<void> retryToolCall(String? toolCallId) => (super.noSuchMethod(
-        Invocation.method(
-          #retryToolCall,
-          [toolCallId],
-        ),
-        returnValue: _i5.Future<void>.value(),
-        returnValueForMissingStub: _i5.Future<void>.value(),
-      ) as _i5.Future<void>);
-
-  @override
   _i5.Future<void> cancel() => (super.noSuchMethod(
         Invocation.method(
           #cancel,
@@ -528,4 +508,24 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
         ),
         returnValueForMissingStub: null,
       );
+
+  @override
+  _i5.Future<void> retryLastRound() => (super.noSuchMethod(
+        Invocation.method(
+          #retryLastRound,
+          [],
+        ),
+        returnValue: _i5.Future<void>.value(),
+        returnValueForMissingStub: _i5.Future<void>.value(),
+      ) as _i5.Future<void>);
+
+  @override
+  _i5.Future<void> retryToolCall(String? toolCallId) => (super.noSuchMethod(
+        Invocation.method(
+          #retryToolCall,
+          [toolCallId],
+        ),
+        returnValue: _i5.Future<void>.value(),
+        returnValueForMissingStub: _i5.Future<void>.value(),
+      ) as _i5.Future<void>);
 }

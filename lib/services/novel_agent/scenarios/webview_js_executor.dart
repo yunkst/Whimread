@@ -27,7 +27,10 @@
 /// ```
 library;
 
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 class WebViewJsExecutor {
   const WebViewJsExecutor._();
@@ -327,4 +330,66 @@ class WebViewJsExecutor {
     if (result is String) return result;
     return jsonEncode(result);
   }
+
+  /// 一次式提取脚本执行管线：`{{URL}}` 占位符替换 → IIFE 函数体拆解 →
+  /// [InAppWebViewController.callAsyncJavaScript] 执行（默认 120s 超时，
+  /// 与 agent execute_js/save_script 对齐）→ 返回值 JSON 字符串化。
+  ///
+  /// 此前三份手写副本（FAB 添加小说 / FAB 导入书架 / 脚本面板试运行）
+  /// 各自维护超时与错误分支，改一处漏两处；收敛到本 API。
+  /// [validateScript] 不含在内——三处对校验失败的处置各不相同（降级
+  /// 修复 / 返回 null / SnackBar），留在调用方。
+  ///
+  /// 返回 `resultStr`：脚本返回值的 JSON 字符串。**返回值为 null 不视为
+  /// 失败**（走 stringify 兜底），但以 [RunExtractScriptResult.nullResult]
+  /// 标记供调用方区分（FAB 添加小说据此走 emptyResult 降级）。
+  /// `error`：JS Promise reject / 超时 / 其它异常的诊断，成功为 null。
+  static Future<RunExtractScriptResult> runExtractScript(
+    InAppWebViewController controller,
+    String scriptTemplate,
+    String pageUrl, {
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    final resolved = replaceUrlPlaceholder(scriptTemplate, pageUrl);
+    final functionBody = extractAsyncFunctionBody(resolved);
+    try {
+      final result = await controller
+          .callAsyncJavaScript(functionBody: functionBody)
+          .timeout(timeout);
+      if (result == null) {
+        return RunExtractScriptResult(
+          resultStr: stringifyJsResult(null),
+          error: null,
+          nullResult: true,
+        );
+      }
+      if (result.error != null) {
+        return RunExtractScriptResult(
+            resultStr: null, error: result.error.toString());
+      }
+      return RunExtractScriptResult(
+          resultStr: stringifyJsResult(result.value), error: null);
+    } on TimeoutException {
+      return RunExtractScriptResult(
+          resultStr: null, error: '脚本执行超时（>${timeout.inSeconds}秒）');
+    } catch (e) {
+      return RunExtractScriptResult(resultStr: null, error: e.toString());
+    }
+  }
+}
+
+/// [WebViewJsExecutor.runExtractScript] 的结果
+class RunExtractScriptResult {
+  final String? resultStr;
+  final String? error;
+
+  /// callAsyncJavaScript 本身返回 null（平台层无结果）。
+  /// 此时 [resultStr] 是 stringify(null) 兜底值、[error] 为 null。
+  final bool nullResult;
+
+  const RunExtractScriptResult({
+    required this.resultStr,
+    required this.error,
+    this.nullResult = false,
+  });
 }

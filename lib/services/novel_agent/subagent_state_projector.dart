@@ -54,8 +54,8 @@ class EventTagger {
       ReasoningDeltaEvent(:final text) =>
         ReasoningDeltaEvent(text, runId: runId),
       AgentDoneEvent() => AgentDoneEvent(runId: runId),
-      AgentErrorEvent(:final error, :final quotaExhausted) =>
-        AgentErrorEvent(error, runId: runId, quotaExhausted: quotaExhausted),
+      AgentErrorEvent(:final error, :final errorKind) =>
+        AgentErrorEvent(error, runId: runId, errorKind: errorKind),
       InjectedUserInputEvent(:final text, :final scenarioId) =>
         InjectedUserInputEvent(text, scenarioId: scenarioId, runId: runId),
       CompactionEvent(

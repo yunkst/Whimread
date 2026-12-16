@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:novel_app/services/api_service_wrapper.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -80,29 +79,6 @@ Future<void> useIsolatedDatabaseDir(String testFileName) async {
       : p.join(current, testFileName);
   await Directory(dir).create(recursive: true);
   await databaseFactory.setDatabasesPath(dir);
-}
-
-/// 初始化API服务（用于测试）
-///
-/// 对于需要使用API服务的测试，使用此函数
-/// 它会初始化ApiServiceWrapper单例
-///
-/// 注意：这会创建一个真实的实例，如果需要完全隔离，
-/// 应该在测试中使用Mock替代
-void initApiServiceTests() {
-  // 先执行通用初始化
-  initTests();
-
-  // 尝试初始化ApiServiceWrapper
-  try {
-    ApiServiceWrapper();
-    // ignore: avoid_print
-    print('✅ API服务初始化完成');
-  } catch (e) {
-    // 忽略初始化错误，测试可能使用Mock
-    // ignore: avoid_print
-    print('⚠️  API服务初始化跳过: $e');
-  }
 }
 
 /// 检查是否在测试环境中运行

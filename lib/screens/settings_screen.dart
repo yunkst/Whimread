@@ -4,27 +4,23 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'prompt_tag_management_screen.dart';
 import 'agent_memory_management_screen.dart';
 import 'image_model_management_screen.dart';
-import 'feedback_submit_screen.dart';
 import 'log_viewer_screen.dart';
-import 'managed_model_picker_screen.dart';
+import 'llm_provider_management_screen.dart';
 import '../widgets/common/beta_tag.dart';
 import '../widgets/common/library_app_bar.dart';
 import 'preload_queue_debug_screen.dart';
 import '../services/app_update_service.dart';
-import '../services/device/device_auth_service.dart';
 import '../services/logger_service.dart';
 import '../widgets/app_update_dialog.dart';
-import '../widgets/star_quota_redeem_dialog.dart';
 import '../utils/toast_utils.dart';
 import '../core/providers/theme_provider.dart';
-import '../core/providers/device_quota_provider.dart';
-import '../core/providers/managed_model_provider.dart';
+import '../core/providers/llm_providers_provider.dart';
 import '../core/database/database_connection.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../screens/onboarding/onboarding_screen.dart';
 import 'media_cache_screen.dart';
-import '../widgets/diagnostics/attestation_chain_sheet.dart';
+import '../widgets/theme_mode_dialog.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -39,78 +35,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isPreviewChannel = false;
   bool _isRepairing = false;
 
-  // 7-tap 关于应用 触发 attestation 证书链诊断面板(供用户遇到安全相关问题时
-  // 把诊断文本发给开发者;不显眼以免打扰普通用户)。
-  // 窗口 3s 内连续点击才累计,超时重置。
-  int _versionTapCount = 0;
-  DateTime? _firstTapTime;
-
-  void _handleVersionTap() {
-    final now = DateTime.now();
-    if (_firstTapTime == null ||
-        now.difference(_firstTapTime!) > const Duration(seconds: 3)) {
-      _firstTapTime = now;
-      _versionTapCount = 1;
-      return;
-    }
-    _versionTapCount++;
-    if (_versionTapCount >= 7) {
-      _versionTapCount = 0;
-      _firstTapTime = null;
-      AttestationChainSheet.show(context);
-    }
-  }
-
   @override
   void initState() {
     super.initState();
     _loadPackageInfo();
     _loadPreviewChannel();
-    // 「点 Star 补充 AI 额度」副标题的余额查询统一走 deviceQuotaProvider
-    // （与 Agent Chat 顶部 QuotaBadge 同一数据源 + 60s 缓存）
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(deviceQuotaProvider.notifier).refresh();
+      if (!mounted) return;
+      final notifier = ref.read(llmProvidersProvider.notifier);
+      if (!ref.read(llmProvidersProvider).loaded) {
+        notifier.load();
+      }
     });
   }
 
-  /// 打开 Star 兑换对话框；成功后强制刷新共享额度状态 + toast 反馈。
-  Future<void> _openStarRedeemDialog() async {
-    final result = await showDialog<StarRedeemResult>(
-      context: context,
-      builder: (_) => const StarQuotaRedeemDialog(),
-    );
-    if (result == null || !mounted) return;
-    ToastUtils.showSuccess(
-      '${result.message}，当前余额 ${result.quotaBalance} 点',
-      context: context,
-    );
-    // 兑换改变了服务端余额，绕过 60s 缓存强制拉新
-    ref.read(deviceQuotaProvider.notifier).refresh(force: true);
-  }
-
-  /// 「点 Star 补充 AI 额度」副标题：余额已知时展示具体数字；
-  /// 已完成过 Star 兑换（一次性权益）后不再说「可补充」；未配置托管后端 /
-  /// 未注册 / 查询失败时回退通用文案。
-  String _quotaSubtitle(DeviceQuotaState state) {
-    final info = state.info;
-    if (info == null) return 'Star 项目可免费补充一次 AI 托管额度';
-    if (state.hasRedeemedStar) return '当前余额 ${info.quotaBalance} 点';
-    return '当前余额 ${info.quotaBalance} 点 · Star 可补充一次';
-  }
-
-  /// 「AI 模型选择」副标题：当前选中模型名 + 倍率文案。
-  /// 目录未拉取时回退通用提示,引导用户打开选择页手动触发。
-  String _managedModelSubtitle(ManagedModelState state) {
-    final catalog = state.catalog;
-    final selected = state.selectedModelId;
-    if (catalog == null) {
-      return state.loading ? '加载目录中…' : '点击选择 AI 模型';
+  /// 「AI 供应商」副标题：当前生效供应商 + 模型。
+  String _providerSubtitle(LlmProvidersState state) {
+    if (!state.loaded) {
+      return state.loading ? '加载中…' : '点击配置 AI 供应商';
     }
-    final id = selected ?? catalog.defaultModel?.id;
-    if (id == null) return '点击选择 AI 模型';
-    final model = catalog.byId(id);
-    if (model == null) return '点击选择 AI 模型';
-    return '${model.displayName} · ${catalog.rateLabel(model)}';
+    final active = state.active;
+    if (active == null) return '点击配置 AI 供应商';
+    final model = active.model.isEmpty ? '未选模型' : active.model;
+    return '${active.name} · $model';
   }
 
   Future<void> _loadPreviewChannel() async {
@@ -153,14 +100,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
 
       if (latestVersion != null) {
-        // 比较当前版本和最新版本
         final currentInfo = await PackageInfo.fromPlatform();
         final isNewVersion = updateService.hasNewVersion(
           currentInfo.version,
           latestVersion.version,
         );
 
-        // 显示更新对话框
         if (mounted) {
           await showAppUpdateDialog(
             context,
@@ -170,7 +115,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           );
         }
       } else {
-        // 显示已是最新版本
         if (mounted) {
           ToastUtils.show('当前已是最新版本');
         }
@@ -186,16 +130,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         setState(() {
           _isCheckingUpdate = false;
         });
-        if (mounted) {
-          ToastUtils.showError('检查更新失败: $e');
-        }
+        ToastUtils.showError('检查更新失败: $e');
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // 监听主题提供者
     final themeAsync = ref.watch(themeNotifierProvider);
 
     return Scaffold(
@@ -222,20 +163,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // 分组构建
   // ═══════════════════════════════════════════════════════════════
 
-  /// 「AI」分组：写作技巧 / 生图 / 本地引擎 / 记忆 / 模型选择 / 额度 / 主题
+  /// 「AI」分组：供应商 / 写作技巧 / 生图 / 记忆 / 主题
   Widget _buildAiSection(AsyncValue<ThemeState> themeAsync) {
     final appColors = context.appColors;
     return _SettingsSection(
       icon: Icons.auto_awesome_outlined,
       title: 'AI',
       accentColor: appColors.agentAccent,
-      subtitle: '智能助手 · 主题偏好',
+      subtitle: '供应商 · 智能助手 · 主题偏好',
       children: [
+        _buildProviderTile(appColors),
         _buildPromptTagTile(appColors),
         _buildImageModelTile(appColors),
         _buildAgentMemoryTile(appColors),
-        _buildManagedModelTile(appColors),
-        _buildStarQuotaTile(appColors),
         _buildThemeModeTile(appColors, themeAsync),
       ],
     );
@@ -285,7 +225,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 「关于」分组：版本信息 / 检查更新 / 预览版通道 / 问题反馈
+  /// 「关于」分组：版本信息 / 检查更新 / 预览版通道
   Widget _buildAboutSection() {
     final appColors = context.appColors;
     return _SettingsSection(
@@ -297,7 +237,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _buildAboutAppTile(appColors),
         _buildCheckUpdateTile(appColors),
         _buildPreviewChannelTile(appColors),
-        _buildFeedbackTile(appColors),
       ],
     );
   }
@@ -305,6 +244,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // ═══════════════════════════════════════════════════════════════
   // 设置项构建
   // ═══════════════════════════════════════════════════════════════
+
+  /// 「AI 供应商」设置项：当前生效供应商 + 模型；点击进入管理页。
+  Widget _buildProviderTile(AppColors appColors) {
+    return ListTile(
+      leading: Icon(Icons.power_outlined, color: appColors.agentAccent),
+      title: const Text('AI 供应商'),
+      subtitle: Text(_providerSubtitle(ref.watch(llmProvidersProvider))),
+      trailing: const Icon(Icons.arrow_forward_ios),
+      onTap: () {
+        _pushScreen(const LlmProviderManagementScreen());
+      },
+    );
+  }
 
   /// 「写作技巧管理」设置项
   Widget _buildPromptTagTile(AppColors appColors) {
@@ -346,34 +298,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 「AI 模型选择」设置项：返回后刷新模型目录（拾取页可能改过选择）。
-  Widget _buildManagedModelTile(AppColors appColors) {
-    return ListTile(
-      leading: Icon(Icons.tune, color: appColors.agentAccent),
-      title: const Text('AI 模型选择'),
-      subtitle: Text(_managedModelSubtitle(ref.watch(managedModelProvider))),
-      trailing: const Icon(Icons.arrow_forward_ios),
-      onTap: () {
-        _pushScreen(const ManagedModelPickerScreen()).then((_) {
-          if (mounted) {
-            ref.read(managedModelProvider.notifier).refresh();
-          }
-        });
-      },
-    );
-  }
-
-  /// 「点 Star 补充 AI 额度」设置项
-  Widget _buildStarQuotaTile(AppColors appColors) {
-    return ListTile(
-      leading: Icon(Icons.star_outline, color: appColors.agentAccent),
-      title: const Text('点 Star 补充 AI 额度'),
-      subtitle: Text(_quotaSubtitle(ref.watch(deviceQuotaProvider))),
-      trailing: const Icon(Icons.arrow_forward_ios),
-      onTap: _openStarRedeemDialog,
-    );
-  }
-
   /// 「主题模式」设置项：加载中 / 失败时仅展示对应副标题且不可点。
   Widget _buildThemeModeTile(
     AppColors appColors,
@@ -387,7 +311,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           title: const Text('主题模式'),
           subtitle: Text(_getThemeModeText(themeState.themeMode)),
           trailing: const Icon(Icons.arrow_forward_ios),
-          onTap: () => _showThemeModeDialog(themeState),
+          onTap: () => ThemeModeDialog.show(context, ref),
         );
       },
       loading: () => ListTile(
@@ -464,8 +388,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 「关于应用」设置项：展示版本号；7-tap 打开 attestation 诊断面板,
-  /// 供用户遇到安全相关问题时把诊断文本发给开发者用(不显眼入口)。
+  /// 「关于应用」设置项：展示版本号。
   Widget _buildAboutAppTile(AppColors appColors) {
     return ListTile(
       leading: Icon(Icons.info_outline, color: appColors.neutral),
@@ -475,7 +398,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ? '版本 ${_packageInfo!.version} (${_packageInfo!.buildNumber})'
             : '加载中...',
       ),
-      onTap: _handleVersionTap,
     );
   }
 
@@ -504,24 +426,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 「问题反馈」设置项
-  Widget _buildFeedbackTile(AppColors appColors) {
-    return ListTile(
-      leading: Icon(Icons.feedback_outlined, color: appColors.neutral),
-      title: const Text('问题反馈'),
-      subtitle: const Text('报告 Bug 或提出功能建议'),
-      trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-      onTap: _openFeedback,
-    );
-  }
-
   // ═══════════════════════════════════════════════════════════════
   // 通用辅助
   // ═══════════════════════════════════════════════════════════════
 
   /// 统一处理「设置项 → 子页面」的页面跳转。
-  ///
-  /// 返回 push 的 Future，调用方（如「AI 模型选择」）可在返回后刷新数据。
   Future<void> _pushScreen(Widget screen, {bool fullscreenDialog = false}) {
     return Navigator.push(
       context,
@@ -545,16 +454,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Icon(icon, color: color);
   }
 
-  /// 打开问题反馈表单页,提交到后端(不再跳 GitHub issues)。
-  void _openFeedback() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const FeedbackSubmitScreen(),
-      ),
-    );
-  }
-
   /// 获取主题模式显示文本
   String _getThemeModeText(AppThemeMode mode) {
     switch (mode) {
@@ -573,7 +472,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// 预览版通道开关：关闭直接生效；开启前弹确认对话框。
   Future<void> _handlePreviewChannelChanged(bool value) async {
-    // 关闭预览版通道不需要确认，直接关闭
     if (!value) {
       await AppUpdateService.setPreviewChannelEnabled(false);
       if (!mounted) return;
@@ -583,9 +481,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return;
     }
 
-    // 开启预览版通道需要确认
     final confirmed = await _showPreviewChannelConfirmDialog();
-
     if (confirmed != true) return;
 
     await AppUpdateService.setPreviewChannelEnabled(true);
@@ -620,66 +516,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 显示主题模式选择对话框
-  void _showThemeModeDialog(ThemeState themeState) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) => _buildThemeModeDialog(themeState),
-    );
-  }
-
-  /// 主题模式选择对话框：选中即生效并关闭。
-  Widget _buildThemeModeDialog(ThemeState themeState) {
-    return AlertDialog(
-      title: const Text('选择主题模式'),
-      content: StatefulBuilder(
-        builder: (BuildContext context, StateSetter setState) {
-          return RadioGroup<AppThemeMode>(
-            groupValue: themeState.themeMode,
-            onChanged: (AppThemeMode? value) {
-              if (value != null) {
-                ref
-                    .read(themeNotifierProvider.notifier)
-                    .setThemeMode(value);
-                Navigator.pop(context);
-              }
-            },
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                RadioListTile<AppThemeMode>(
-                  title: const Text('亮色模式'),
-                  subtitle: const Text('使用浅色主题'),
-                  value: AppThemeMode.light,
-                ),
-                RadioListTile<AppThemeMode>(
-                  title: const Text('暗色模式'),
-                  subtitle: const Text('使用深色主题'),
-                  value: AppThemeMode.dark,
-                ),
-                RadioListTile<AppThemeMode>(
-                  title: const Text('跟随系统'),
-                  subtitle: const Text('跟随系统设置自动切换'),
-                  value: AppThemeMode.system,
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-      ],
-    );
-  }
-
   /// 处理数据库修复
   Future<void> _handleRepairDatabase() async {
     final confirmed = await _showRepairDatabaseConfirmDialog();
-
     if (confirmed != true) return;
 
     setState(() {
@@ -694,14 +533,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         setState(() {
           _isRepairing = false;
         });
-        ToastUtils.show('数据库修复完成');
+        ToastUtils.showSuccess('数据库修复完成');
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _isRepairing = false;
         });
-        ToastUtils.showError('数据库修复失败: $e');
+        ToastUtils.showError('修复失败: $e');
       }
     }
   }

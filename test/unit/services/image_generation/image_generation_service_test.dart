@@ -16,10 +16,8 @@ import 'package:sqflite/sqflite.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/image_model_providers.dart';
-import 'package:novel_app/core/providers/services/network_service_providers.dart';
 import 'package:novel_app/models/image_model.dart';
 import 'package:novel_app/repositories/image_model_repository.dart';
-import 'package:novel_app/services/api_service_wrapper.dart';
 import 'package:novel_app/services/image_generation/image_generation_backend.dart';
 import 'package:novel_app/services/image_generation/image_generation_providers.dart';
 import 'package:novel_app/services/image_generation/image_generation_service.dart';
@@ -70,8 +68,6 @@ void main() {
     container = ProviderContainer(overrides: [
       databaseConnectionProvider
           .overrideWithValue(DatabaseConnection.forTesting(db)),
-      apiServiceWrapperProvider
-          .overrideWithValue(_UnusedApiServiceWrapper()),
       imageGenerationBackendByTypeProvider(
               ImageModelBackendType.localDreamEmbedded)
           .overrideWithValue(backend),
@@ -210,4 +206,3 @@ void main() {
   });
 }
 
-class _UnusedApiServiceWrapper extends ApiServiceWrapper {}

@@ -77,7 +77,7 @@ void main() {
   group('toString 文案契约', () {
     test('为友好中文（AgentErrorEvent 直接渲染 e.toString()）', () {
       const e = QuotaExhaustedException('raw', 'https://x/v1');
-      expect(e.toString(), contains('免费额度已用完'));
+      expect(e.toString(), contains('余额不足'));
       expect(e.toString(), isNot(contains('QuotaExhausted')),
           reason: '用户可见文案不应暴露类名');
     });

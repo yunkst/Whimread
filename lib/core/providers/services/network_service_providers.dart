@@ -16,10 +16,6 @@ library;
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:riverpod/riverpod.dart';
-import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
-import 'dart:io';
-import '../../../services/api_service_wrapper.dart';
 import '../../../services/preload_service.dart';
 import '../../../services/crawler/crawl_request_resolver.dart';
 import '../../../services/headless_webview_bookshelf_service.dart';
@@ -27,130 +23,8 @@ import '../../../services/headless_webview_content_service.dart';
 import '../../../services/headless_webview_chapter_list_service.dart';
 import '../../../repositories/chapter_repository.dart';
 import '../database_providers.dart';
-import '../../../services/logger_service.dart';
 
 part 'network_service_providers.g.dart';
-
-/// Dio Provider
-///
-/// 提供全局统一的 HTTP 客户端实例。
-///
-/// **功能**:
-/// - 统一配置超时时间、连接池
-/// - 添加日志拦截器
-/// - 优化HTTP连接管理
-///
-/// **配置**:
-/// - 连接超时: 10秒
-/// - 接收超时: 90秒
-/// - 发送超时: 30秒
-/// - 最大并发连接: 20/主机
-/// - 空闲超时: 60秒
-///
-/// **使用示例**:
-/// ```dart
-/// final dio = ref.watch(dioProvider);
-/// final response = await dio.get('/api/endpoint');
-/// ```
-///
-/// **注意事项**:
-/// - 使用 `keepAlive: true` 确保实例不会被销毁（单例模式）
-/// - 自动添加日志拦截器（调试模式）
-/// - 已优化的连接池配置，避免资源耗尽
-@Riverpod(keepAlive: true)
-Dio dio(Ref ref) {
-  final dio = Dio(BaseOptions(
-    connectTimeout: const Duration(seconds: 10),
-    receiveTimeout: const Duration(seconds: 90),
-    sendTimeout: const Duration(seconds: 30),
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      // CORS headers for web requests
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers':
-          'Content-Type, Authorization, X-API-TOKEN',
-    },
-  ));
-
-  // 配置优化的HttpClientAdapter
-  dio.httpClientAdapter = IOHttpClientAdapter(
-    createHttpClient: () {
-      final client = HttpClient();
-      // 优化连接池配置：减少连接数避免资源耗尽
-      client.maxConnectionsPerHost = 20;
-      // 设置连接空闲超时，避免长时间占用连接
-      client.idleTimeout = const Duration(seconds: 60);
-      // 设置连接超时
-      client.connectionTimeout = const Duration(seconds: 15);
-      return client;
-    },
-  );
-
-  // 拦截器（日志 / 401 续签）统一由 ApiServiceWrapper.init() 添加，
-  // 此处不再自加 LogInterceptor，避免与 init() 里的拦截器重复。
-
-  return dio;
-}
-
-/// ApiServiceWrapper Provider
-///
-/// 提供全局 API 服务实例，负责与后端服务器通信。
-///
-/// **功能**:
-/// - 封装后端 API 调用
-/// - 自动初始化和配置
-/// - 错误处理和重试机制
-/// - 支持 OpenAPI 生成的类型安全接口
-///
-/// **依赖**:
-/// - [dioProvider] - HTTP 客户端
-///
-/// **使用示例**:
-/// ```dart
-/// // 直接使用（已自动初始化）
-/// final apiService = ref.watch(apiServiceWrapperProvider);
-/// ```
-///
-/// **注意事项**:
-/// - 使用 `keepAlive: true` 确保实例不会被销毁
-/// - Provider 会自动调用 `init()`，无需手动初始化
-/// - 通过依赖注入创建实例，便于测试
-@Riverpod(keepAlive: true)
-ApiServiceWrapper apiServiceWrapper(Ref ref) {
-  // 通过依赖注入创建 ApiServiceWrapper 实例
-  // 注入 Dio 实例，统一管理 HTTP 客户端
-  final dio = ref.watch(dioProvider);
-  final apiService = ApiServiceWrapper(dio);
-
-  // 异步初始化，不阻塞 Provider 返回（Dio 连接池随进程生命周期存续，无需释放）
-  _initializeApiService(apiService);
-
-  return apiService;
-}
-
-/// 异步初始化 ApiServiceWrapper
-///
-/// 这个函数会在后台异步执行初始化，不阻塞 Provider 返回。
-Future<void> _initializeApiService(ApiServiceWrapper apiService) async {
-  try {
-    await apiService.init();
-    LoggerService.instance.i(
-      'ApiServiceWrapper 自动初始化成功',
-      category: LogCategory.network,
-      tags: ['provider', 'init'],
-    );
-  } catch (e) {
-    LoggerService.instance.e(
-      'ApiServiceWrapper 自动初始化失败: $e',
-      category: LogCategory.network,
-      tags: ['provider', 'init', 'error'],
-    );
-    // 不抛出异常，允许应用继续运行
-    // 实际使用时，apiService 会通过 _ensureInitialized() 检查并重新初始化
-  }
-}
 
 /// PreloadService Provider
 ///

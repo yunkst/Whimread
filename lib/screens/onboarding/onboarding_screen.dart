@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/onboarding_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../services/llm_config/provider_presets.dart';
+import '../llm_provider_edit_screen.dart';
 
 /// 新手引导首次启动向导
 ///
 /// 全屏分步向导，引导新用户认识核心能力并完成 AI 配置：
 /// 1. 欢迎页（APP 定位）
-/// 2. 🌟 AI 已内置就绪（托管模式无需配置，开箱即用）
+/// 2. 🔌 连接你的 AI 供应商（可当场配置，也可稍后再配）
 /// 3. 找书方式介绍（浏览器浏览 → 添加小说）
 /// 4. 阅读增强亮点（AI 特写 / 插图 / 改写），含一行进阶功能提示
 /// 5. 完成
@@ -101,14 +103,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     description: '聚合多个小说站点资源，离线缓存随时阅读，'
                         '更有 AI 阅读增强让阅读体验更沉浸。',
                   ),
-                  // 1 - AI 已内置（AI 托管模式：无需用户配置）
-                  _buildInfoPage(
-                    icon: Icons.auto_awesome,
-                    iconColor: context.appColors.agentAccent,
-                    title: 'AI 已内置就绪',
-                    description: '无需配置任何 AI 供应商，安装即可使用'
-                        ' AI 阅读增强：特写、改写、角色提取、创作助手。',
-                  ),
+                  // 1 - 连接你的 AI 供应商（可配置也可跳过）
+                  _buildAiProviderPage(context),
                   // 2 - 找书
                   _buildInfoPage(
                     icon: Icons.travel_explore,
@@ -129,8 +125,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     icon: Icons.rocket_launch,
                     iconColor: colorScheme.primary,
                     title: '一切就绪',
-                    description: 'AI 能力已内置，开箱即用。'
-                        '模型与额度可在「设置」中管理，'
+                    description: '阅读与抓书已就绪。'
+                        '随时可在「设置 → AI 供应商」接入你的 AI 模型，'
                         '或重新查看本引导。',
                   ),
                 ],
@@ -216,6 +212,103 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         ],
       ),
     );
+  }
+
+  /// 构建「连接你的 AI 供应商」步骤页：预设快捷入口 + 配置 / 稍后再配
+  Widget _buildAiProviderPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final colors = context.appColors;
+    final accent = colors.agentAccent;
+
+    // 四个入口：三个常见预设 + 自定义
+    final presetNames = ['DeepSeek', 'OpenAI', '硅基流动'];
+    final presets = [
+      for (final name in presetNames)
+        ...kProviderPresets.where((p) => p.name == name),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 32),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 120,
+            height: 120,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.power, size: 60, color: accent),
+          ),
+          const SizedBox(height: 32),
+          Text(
+            '连接你的 AI 供应商',
+            style: AppTypography.onboardingTitle.copyWith(
+              color: colorScheme.onSurface,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            '随心阅读不内置 AI 账号——用你自己的 OpenAI 兼容供应商，'
+            'API Key 只保存在本机。',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              height: 1.6,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final preset in presets)
+                ActionChip(
+                  label: Text('${preset.emoji} ${preset.name}'),
+                  onPressed: () => _openProviderEditor(preset: preset),
+                ),
+              ActionChip(
+                label: const Text('✎ 自定义'),
+                onPressed: () => _openProviderEditor(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: FilledButton(
+              onPressed: () => _openProviderEditor(),
+              child: const Text('配置供应商'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _goToNextPage,
+            child: Text(
+              '稍后再配，先体验阅读与抓书 →',
+              style: TextStyle(fontSize: 13, color: colors.inkSoft),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 打开供应商添加页；保存成功（返回 true）后自动前进到下一步
+  Future<void> _openProviderEditor({ProviderPreset? preset}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => LlmProviderEditScreen(initialPreset: preset),
+      ),
+    );
+    if (saved == true && mounted) {
+      _goToNextPage();
+    }
   }
 
   /// 构建「阅读增强亮点」整页：顶部信息页 + 底部 _AdvancedHintBanner

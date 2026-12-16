@@ -29,38 +29,32 @@ part 'database_service_providers.g.dart';
 
 /// ChapterLoader Provider
 ///
-/// 提供章节加载器实例，负责从 API 和数据库加载章节数据。
+/// 提供章节加载器实例，负责从 Headless WebView 和数据库加载章节数据。
 ///
 /// **功能**:
-/// - 从 API 获取章节列表
 /// - 从数据库加载缓存章节
-/// - 刷新章节列表
+/// - 经 Headless WebView 刷新章节列表
 /// - 最后阅读位置管理
 ///
 /// **依赖**:
-/// - [apiServiceWrapperProvider] - API 服务
 /// - [databaseServiceProvider] - 数据库服务
 ///
 /// **使用示例**:
 /// ```dart
 /// final chapterLoader = ref.watch(chapterLoaderProvider);
-/// await chapterLoader.initApi();
 /// final chapters = await chapterLoader.loadChapters(novelUrl);
 /// ```
 ///
 /// **注意事项**:
 /// - 不使用 `keepAlive`，每次使用时创建新实例
-/// - 需要先调用 `initApi()` 初始化
 /// - 自动处理缓存和刷新逻辑
 @riverpod
 ChapterLoader chapterLoader(Ref ref) {
-  final apiService = ref.watch(apiServiceWrapperProvider);
   final chapterRepository = ref.watch(chapterRepositoryProvider);
   final novelRepository = ref.watch(novelRepositoryProvider);
   final chapterListHeadlessService = ref.watch(headlessWebViewChapterListServiceProvider);
   return ChapterLoader(
     ref: ref,
-    api: apiService,
     chapterRepository: chapterRepository,
     novelRepository: novelRepository,
     chapterListHeadlessService: chapterListHeadlessService,

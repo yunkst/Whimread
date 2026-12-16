@@ -22,10 +22,8 @@ import 'package:sqflite/sqflite.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/image_model_providers.dart';
-import 'package:novel_app/core/providers/services/network_service_providers.dart';
 import 'package:novel_app/models/image_model.dart';
 import 'package:novel_app/repositories/image_model_repository.dart';
-import 'package:novel_app/services/api_service_wrapper.dart';
 import 'package:novel_app/services/local_dream_embedded/model_pack.dart';
 import 'package:novel_app/services/novel_agent/tool_executor.dart';
 import '../../../helpers/test_database_setup.dart' as test_db;
@@ -47,8 +45,6 @@ void main() {
     db = await test_db.TestDatabaseSetup.createInMemoryDatabase();
     final dbConnection = DatabaseConnection.forTesting(db);
     container = ProviderContainer(overrides: [
-      // ApiServiceWrapper 仍需注入（ListTile 设置页等处间接依赖），但生图链路不再用它
-      apiServiceWrapperProvider.overrideWithValue(_UnusedApiServiceWrapper()),
       databaseConnectionProvider.overrideWithValue(dbConnection),
     ]);
     executor = container.read(_toolExecutorProvider);
@@ -298,6 +294,3 @@ void main() {
   });
 }
 
-/// 占位 wrapper：生图链路已不走 ApiServiceWrapper，但 ToolExecutor 依赖图里
-/// 部分 provider 仍会构造它，注入空实现避免触发真实网络初始化。
-class _UnusedApiServiceWrapper extends ApiServiceWrapper {}

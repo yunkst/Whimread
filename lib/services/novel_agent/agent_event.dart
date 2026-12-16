@@ -117,21 +117,35 @@ class AgentDoneEvent extends AgentEvent {
   const AgentDoneEvent({super.runId});
 }
 
+/// Agent 错误分型（决定 UI 错误条上的修复动作）
+enum AgentErrorKind {
+  /// 401/403：API Key 无效或无权限 → 引导修改供应商
+  authFailed,
+
+  /// 404：模型或接口地址不存在 → 引导切换模型
+  modelNotFound,
+
+  /// 402：供应商余额不足 → 引导充值或更换供应商
+  quotaExhausted,
+
+  /// 尚未配置供应商 / 缺 API Key → 引导配置供应商
+  notConfigured,
+
+  /// 其他错误（网络/限流/服务端 5xx 等）→ 仅提供重试
+  other,
+}
+
 /// Agent 错误
 class AgentErrorEvent extends AgentEvent {
   final String error;
 
-  /// 当错误由「免费额度耗尽（HTTP 402 insufficient_quota）」引发时为 true。
-  ///
-  /// 与通用错误的差别：不可重试（不是瞬态网络错误），需要给用户一个
-  /// 明确的可执行入口——「去 GitHub 点 Star 补一次额度」。UI 据此在
-  /// 错误条上挂一个动作按钮（参见 `agent_status_strip.dart` 的
-  /// `AgentStatus.onAction`），而不是仅显示「重试」。
-  final bool quotaExhausted;
+  /// 错误分型：UI 据此在错误条上给出对应修复动作（改 Key / 换模型 /
+  /// 换供应商 / 重试）。
+  final AgentErrorKind errorKind;
 
   const AgentErrorEvent(
     this.error, {
-    this.quotaExhausted = false,
+    this.errorKind = AgentErrorKind.other,
     super.runId,
   });
 }

@@ -358,39 +358,6 @@ class LoggerService {
 
     // 触发持久化（使用锁机制防止并发）
     _schedulePersist();
-
-    // 通知上报服务（静默调用，由 LogReporterService 自行做级别过滤）
-    _notifyReporter(entry);
-  }
-
-  /// 通知日志上报服务
-  ///
-  /// 通过动态 import 避免循环依赖：
-  /// logger_service → log_reporter_service（单向）
-  void _notifyReporter(LogEntry entry) {
-    try {
-      // 延迟加载避免循环引用
-      // ignore: invalid_use_of_visible_for_testing_member
-      _reporterCallback?.call(entry);
-    } catch (_) {
-      // 静默忽略上报服务异常
-    }
-  }
-
-  /// 静态回调钩子：上报服务注册到 LoggerService
-  ///
-  /// 调用 LogReporterService.instance.onLogAdded。
-  /// 设为静态字段以避免 logger_service.dart 顶部 import log_reporter_service.dart 形成循环依赖。
-  static void Function(LogEntry entry)? _reporterCallback;
-
-  /// 注册上报回调（仅供 LogReporterService 内部调用）
-  static void registerReporter(void Function(LogEntry entry) callback) {
-    _reporterCallback = callback;
-  }
-
-  /// 注销上报回调（仅供 LogReporterService 内部 dispose 调用）
-  static void unregisterReporter() {
-    _reporterCallback = null;
   }
 
   /// 调度持久化任务

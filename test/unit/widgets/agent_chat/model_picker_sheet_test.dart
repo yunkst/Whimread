@@ -1,114 +1,172 @@
-/// Agent 模型选择抽屉测试
+/// Agent 模型选择抽屉测试（直连供应商 / BYOK 模式）
 ///
-/// 回归用户反馈「AI 模型配置点开就是个弹窗，什么也选不了」：文字游戏
-/// 入口已改为直开本抽屉（LLM 由服务端托管、Key 不落客户端，客户端唯一
-/// 能做的就是选模型）。本测试锁定抽屉本身的三条行为：目录渲染（名称 +
-/// 倍率 + 当前选中）、选中落库（写 `managed_model_selection` 契约）、
-/// 目录不可达时的空态与重试入口。
+/// 锁定抽屉行为：
+/// - 按供应商分组渲染模型列表（含当前选中打勾）
+/// - 点选模型 = 切换当前供应商 + 设置模型（一步到位）
+/// - 无供应商时显示配置引导空态
 ///
-/// 直接 pump 抽屉本体（不经 [showAgentModelPickerSheet] 的路由包装）。
+/// 注意：widget 测试的 fake async 区里 sqflite ffi 的真实 isolate 回调不会完成，
+/// 所以这里注入内存版 [ILlmConfigRepository]（同步 Future），不走真库。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:novel_app/core/providers/managed_model_provider.dart';
-import 'package:novel_app/services/managed_models/managed_model_service.dart';
+import 'package:novel_app/core/interfaces/repositories/i_llm_config_repository.dart';
+import 'package:novel_app/core/providers/database_providers.dart';
+import 'package:novel_app/core/providers/llm_providers_provider.dart';
+import 'package:novel_app/models/llm_provider_config.dart';
+import 'package:novel_app/services/llm_config/provider_model_discovery.dart';
 import 'package:novel_app/widgets/agent_chat/model_picker_sheet.dart';
 
-/// 假 notifier：预置目录、记录 select 调用（不打网络、不写 SP）
-class _FakeManagedModelNotifier extends ManagedModelNotifier {
-  _FakeManagedModelNotifier(this.initial) : super() {
-    state = initial;
-  }
-
-  final ManagedModelState initial;
-  final List<String> selected = [];
-  int refreshCalls = 0;
+/// 内存仓库：不触达 SQLite / 安全存储
+class _MemoryRepo implements ILlmConfigRepository {
+  final List<LlmProviderConfig> rows = [];
+  int _nextId = 1;
 
   @override
-  Future<void> refresh({bool force = false}) async {
-    refreshCalls++;
-    // 真实实现会拉目录，测试里保持预置态（不引入网络/ SP 依赖）
+  Future<List<LlmProviderConfig>> getAll() async =>
+      List.of(rows)..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+  @override
+  Future<LlmProviderConfig?> getById(int id) async {
+    for (final r in rows) {
+      if (r.id == id) return r;
+    }
+    return null;
   }
 
   @override
-  Future<void> select(String modelId) async {
-    selected.add(modelId);
-    state = state.copyWith(selectedModelId: modelId);
+  Future<LlmProviderConfig?> getDefault() async {
+    for (final r in rows) {
+      if (r.isDefault) return r;
+    }
+    return null;
   }
+
+  @override
+  Future<int> save(LlmProviderConfig config) async {
+    final id = config.id ?? _nextId++;
+    final idx = rows.indexWhere((r) => r.id == id);
+    if (idx >= 0) {
+      rows[idx] = config.copyWith(id: id);
+      return id;
+    }
+    rows.add(config.copyWith(id: id));
+    return id;
+  }
+
+  @override
+  Future<void> delete(int id) async {
+    rows.removeWhere((r) => r.id == id);
+  }
+
+  @override
+  Future<void> setDefault(int id) async {
+    for (var i = 0; i < rows.length; i++) {
+      rows[i] = rows[i].copyWith(isDefault: rows[i].id == id);
+    }
+  }
+
+  @override
+  Future<int> getNextSortOrder() async => rows.length;
 }
 
-ManagedModelCatalog _catalog() => ManagedModelCatalog(
-      models: const [
-        ManagedModel(
-            id: 'glm-4.7', displayName: 'GLM 4.7', shortName: 'GLM',
-            consumptionRate: 1, isBaseline: true),
-        ManagedModel(
-            id: 'deepseek-v3', displayName: 'DeepSeek V3', shortName: 'DS',
-            consumptionRate: 0.5, isBaseline: false),
-      ],
-      baselineModelId: 'glm-4.7',
-    );
+/// 假模型发现：返回预置模型列表，不触网
+class _FakeDiscovery extends ProviderModelDiscovery {
+  _FakeDiscovery(this.models);
 
-Future<_FakeManagedModelNotifier> _pumpSheet(
-  WidgetTester tester,
-  ManagedModelState state,
-) async {
-  final fake = _FakeManagedModelNotifier(state);
+  final List<String> models;
+
+  @override
+  Future<ModelDiscoveryResult> fetchModels({
+    required String baseUrl,
+    required String apiKey,
+  }) async =>
+      ModelDiscoveryResult(models: models);
+}
+
+Future<({ProviderContainer container, _MemoryRepo repo})> _pumpSheet(
+  WidgetTester tester, {
+  List<String> models = const [],
+  List<LlmProviderConfig> seed = const [],
+}) async {
+  final repo = _MemoryRepo();
+  for (final s in seed) {
+    await repo.save(s);
+  }
+  final container = ProviderContainer(overrides: [
+    llmConfigRepositoryProvider.overrideWithValue(repo),
+    providerModelDiscoveryProvider.overrideWithValue(_FakeDiscovery(models)),
+  ]);
+  addTearDown(container.dispose);
+
   await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        managedModelProvider.overrideWith((ref) => fake),
-      ],
-      child: const MaterialApp(home: Scaffold(body: AgentModelPickerSheet())),
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: Scaffold(body: AgentModelPickerSheet()),
+      ),
     ),
   );
-  await tester.pump();
-  return fake;
+  await tester.pumpAndSettle();
+  return (container: container, repo: repo);
+}
+
+LlmProviderConfig _seedConfig({
+  String name = 'DeepSeek',
+  String model = 'deepseek-chat',
+  bool isDefault = true,
+  int sortOrder = 0,
+}) {
+  final now = DateTime.now();
+  return LlmProviderConfig(
+    name: name,
+    apiUrl: 'https://api.deepseek.com/v1',
+    apiKey: 'sk-test',
+    model: model,
+    isDefault: isDefault,
+    sortOrder: sortOrder,
+    createdAt: now,
+    updatedAt: now,
+  );
 }
 
 void main() {
-  testWidgets('渲染目录：模型名 + 消耗说明 + 当前选中项打勾', (tester) async {
-    final fake = await _pumpSheet(
-      tester,
-      ManagedModelState(catalog: _catalog(), selectedModelId: 'deepseek-v3'),
-    );
+  testWidgets('无供应商 → 配置引导空态', (tester) async {
+    await _pumpSheet(tester);
 
-    expect(find.text('切换 AI 模型'), findsOneWidget);
-    expect(find.text('GLM 4.7'), findsOneWidget, reason: '展示模型名');
-    expect(find.text('基准'), findsOneWidget, reason: '基准模型带徽标');
-    expect(find.text('基准速度 · 消耗最慢'), findsOneWidget);
-    expect(find.text('消耗速度约是GLM 的 0.5 倍'), findsOneWidget,
-        reason: '非基准模型展示相对基准的消耗倍数');
-    expect(fake.refreshCalls, 1, reason: '打开抽屉强制刷一次目录');
-
-    // 当前选中项是 check_circle 圆圈（未选中为 radio_button_off）
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
-    expect(find.byIcon(Icons.radio_button_off), findsOneWidget);
+    expect(find.text('还没有配置 AI 供应商'), findsOneWidget);
+    expect(find.text('配置 AI 供应商'), findsOneWidget);
   });
 
-  testWidgets('点选模型：写入选择并关闭抽屉', (tester) async {
-    final fake = await _pumpSheet(
+  testWidgets('渲染供应商分组 + 当前模型打勾', (tester) async {
+    await _pumpSheet(
       tester,
-      ManagedModelState(catalog: _catalog(), selectedModelId: 'glm-4.7'),
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+      seed: [_seedConfig()],
     );
 
-    await tester.tap(find.text('DeepSeek V3'));
-    await tester.pumpAndSettle();
-
-    expect(fake.selected, ['deepseek-v3'],
-        reason: '选择落到 provider（真实实现写 managed_model_selection）');
-    expect(find.text('切换 AI 模型'), findsNothing,
-        reason: '选中后抽屉关闭');
+    expect(find.text('选择模型'), findsOneWidget);
+    expect(find.text('DeepSeek'), findsOneWidget);
+    expect(find.text('deepseek-chat'), findsOneWidget);
+    expect(find.text('deepseek-reasoner'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsOneWidget,
+        reason: '当前模型应被打勾');
   });
 
-  testWidgets('目录不可达：空态 + 重试入口', (tester) async {
-    final fake = await _pumpSheet(tester, const ManagedModelState());
+  testWidgets('点选模型 → 切换为当前供应商并关闭抽屉', (tester) async {
+    final ctx = await _pumpSheet(
+      tester,
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+      seed: [_seedConfig()],
+    );
 
-    expect(find.text('暂无可用模型'), findsOneWidget);
-    await tester.tap(find.text('重试'));
+    await tester.tap(find.text('deepseek-reasoner'));
     await tester.pumpAndSettle();
-    expect(fake.refreshCalls, greaterThan(1), reason: '重试按钮再次拉目录');
+
+    // 抽屉被 pop（若是根路由则保留自身，这里断言 provider 状态已切换）
+    final active = ctx.container.read(llmProvidersProvider).active;
+    expect(active?.model, 'deepseek-reasoner');
   });
 }

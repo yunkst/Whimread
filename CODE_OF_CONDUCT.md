@@ -34,7 +34,7 @@
 
 ## 执行
 
-可以通过 [GitHub Issues](https://github.com/yunkst/novel_builder/issues/new/choose) 联系项目团队来报告辱骂、骚扰或其他不可接受的行为。所有投诉都将被审查和调查，并将产生被认为必要和适合情况的回应。项目团队有义务对事件报告者保密。具体执行政策的更多细节可能会单独发布。
+可以通过 [GitHub Issues](https://github.com/yunkst/Whimread/issues/new/choose) 联系项目团队来报告辱骂、骚扰或其他不可接受的行为。所有投诉都将被审查和调查，并将产生被认为必要和适合情况的回应。项目团队有义务对事件报告者保密。具体执行政策的更多细节可能会单独发布。
 
 不善意遵守或执行行为准则的项目维护者可能面临项目领导层其他成员确定的临时或永久后果。
 
@@ -113,7 +113,7 @@
 ## 报告流程
 
 ### 如何报告问题
-1. **邮件报告**：通过 [GitHub Issues](https://github.com/yunkst/novel_builder/issues/new/choose) 报告
+1. **邮件报告**：通过 [GitHub Issues](https://github.com/yunkst/Whimread/issues/new/choose) 报告
 2. **包含信息**：详细描述事件，包括时间、地点、涉及人员
 3. **提供证据**：如果有截图、链接或其他证据
 4. **期望结果**：说明您希望如何处理
@@ -137,9 +137,9 @@
 
 如有任何关于行为准则的问题或需要报告问题，请联系：
 
-* **项目维护者**：[GitHub Issues](https://github.com/yunkst/novel_builder/issues/new/choose)
-* **GitHub Issues**：https://github.com/yunkst/novel_builder/issues
-* **GitHub Discussions**：https://github.com/yunkst/novel_builder/discussions
+* **项目维护者**：[GitHub Issues](https://github.com/yunkst/Whimread/issues/new/choose)
+* **GitHub Issues**：https://github.com/yunkst/Whimread/issues
+* **GitHub Discussions**：https://github.com/yunkst/Whimread/discussions
 
 ## 致谢
 

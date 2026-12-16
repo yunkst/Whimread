@@ -4,13 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/agent_chat_state.dart';
-import '../../core/providers/device_quota_provider.dart';
 import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/theme/app_colors.dart';
-import '../../services/device/device_auth_service.dart';
+import '../../screens/llm_provider_management_screen.dart';
 import '../../services/dsl_engine/retry_signals.dart';
-import '../../widgets/star_quota_redeem_dialog.dart';
+import '../../services/novel_agent/agent_event.dart' show AgentErrorKind;
 import 'agent_icons.dart';
+import 'model_picker_sheet.dart';
 
 /// 状态条种类
 enum AgentStatusKind { error, retry, supplement, running }
@@ -25,6 +25,10 @@ class AgentStatus {
   final VoidCallback? onAction;
   final String? actionLabel;
 
+  /// 次要动作（如错误条上的「重试」）
+  final VoidCallback? onSecondaryAction;
+  final String? secondaryLabel;
+
   const AgentStatus(
     this.kind,
     this.message, {
@@ -32,37 +36,77 @@ class AgentStatus {
     this.countdownSeconds,
     this.onAction,
     this.actionLabel,
+    this.onSecondaryAction,
+    this.secondaryLabel,
   });
 
-  /// 是否挂了「Star 补额度」类动作（测试/断言辅助：以动作标签是否存在为准）
+  /// 是否挂了主动作按钮（测试/断言辅助：以动作标签是否存在为准）
   bool get hasAction => actionLabel != null && onAction != null;
 }
 
 /// 优先级：error > retry > supplement。isLoading 普通态返回 null（靠消息流流式光标）。
 ///
-/// [onQuotaAction]：额度耗尽错误（`chatState.quotaExhausted`）时挂到
-/// [AgentStatus.onAction] 的回调——UI 层弹「点 Star 补充免费额度」对话框。
-/// 纯函数本身不依赖 BuildContext，便于单测。
+/// 错误按 [AgentChatState.errorKind] 分型给出修复动作：
+/// - authFailed（401/403）→「修改供应商」+「重试」
+/// - modelNotFound（404）→「切换模型」+「重试」
+/// - quotaExhausted（402）→「更换供应商」+「重试」
+/// - notConfigured →「配置 AI 供应商」
+/// - other → 仅「重试」（若提供回调）
 ///
-/// [hasRedeemedStar]：本机是否已完成过 Star 兑换（一次性权益）。已兑换过
-/// 的用户额度再耗尽时不再挂 Star 动作（后端必回 ALREADY_REDEEMED，引导是
-/// 死胡同），错误文案保持原样引导去设置页查看；未兑换过则改写文案明确
-/// 指向 Star 补充。
+/// 纯函数不依赖 BuildContext，便于单测；回调由组件注入。
 AgentStatus? selectStatus(
   AgentChatState chatState,
   RetryState? retry, {
-  VoidCallback? onQuotaAction,
-  bool hasRedeemedStar = false,
+  VoidCallback? onOpenProviders,
+  VoidCallback? onPickModel,
+  VoidCallback? onRetry,
 }) {
   if (chatState.error != null && !chatState.isLoading) {
-    final isQuota = chatState.quotaExhausted;
-    final canGuideStar = isQuota && !hasRedeemedStar;
-    return AgentStatus(
-      AgentStatusKind.error,
-      canGuideStar ? '免费额度已用完 · 去 GitHub 点 ⭐ 可免费补充一次' : chatState.error!,
-      actionLabel: canGuideStar ? '去 Star 补额度' : null,
-      onAction: canGuideStar ? onQuotaAction : null,
-    );
+    final kind = chatState.errorKind;
+    final retryAction = onRetry != null
+        ? AgentStatus(
+            AgentStatusKind.error,
+            chatState.error!,
+            secondaryLabel: '重试',
+            onSecondaryAction: onRetry,
+          )
+        : null;
+    switch (kind) {
+      case AgentErrorKind.authFailed:
+        return _withErrorActions(
+          chatState.error!,
+          primaryLabel: '修改供应商',
+          onPrimary: onOpenProviders,
+          secondaryLabel: '重试',
+          onSecondary: onRetry,
+        );
+      case AgentErrorKind.quotaExhausted:
+        return _withErrorActions(
+          chatState.error!,
+          primaryLabel: '更换供应商',
+          onPrimary: onOpenProviders,
+          secondaryLabel: '重试',
+          onSecondary: onRetry,
+        );
+      case AgentErrorKind.modelNotFound:
+        return _withErrorActions(
+          chatState.error!,
+          primaryLabel: '切换模型',
+          onPrimary: onPickModel,
+          secondaryLabel: '重试',
+          onSecondary: onRetry,
+        );
+      case AgentErrorKind.notConfigured:
+        return _withErrorActions(
+          chatState.error!,
+          primaryLabel: '配置 AI 供应商',
+          onPrimary: onOpenProviders,
+        );
+      case AgentErrorKind.other:
+      case null:
+        return retryAction ??
+            AgentStatus(AgentStatusKind.error, chatState.error!);
+    }
   }
   if (retry != null) {
     final levelLabel = retry.level == RetryLevel.transport ? '传输层' : '回合层';
@@ -91,17 +135,41 @@ AgentStatus? selectStatus(
   return null;
 }
 
+AgentStatus _withErrorActions(
+  String message, {
+  String primaryLabel = '',
+  VoidCallback? onPrimary,
+  String? secondaryLabel,
+  VoidCallback? onSecondary,
+}) {
+  final hasPrimary = primaryLabel.isNotEmpty && onPrimary != null;
+  return AgentStatus(
+    AgentStatusKind.error,
+    message,
+    actionLabel: hasPrimary ? primaryLabel : null,
+    onAction: hasPrimary ? onPrimary : null,
+    secondaryLabel: secondaryLabel != null && onSecondary != null
+        ? secondaryLabel
+        : null,
+    onSecondaryAction: secondaryLabel != null && onSecondary != null
+        ? onSecondary
+        : null,
+  );
+}
+
 /// 统一状态条：error/retry/supplement/running 4 选 1，消息流顶部。
 /// 自包含 retry 倒计时（订阅 RetrySignals + Timer.periodic）。
 /// running/supplement/retry 三种运行态右侧带「停止」按钮（[onStop] 注入），
-/// error（非运行态）不带。
-/// 取代原 RetryBanner + _buildErrorBar + _buildStopBar + _buildSupplementBar。
+/// error（非运行态）按错误分型挂修复动作按钮 + 重试。
 class AgentStatusStrip extends ConsumerStatefulWidget {
   /// 停止当前生成。运行态（retry/supplement/running）时渲染停止按钮；
   /// null 时不渲染（向后兼容，如纯函数单测）。
   final VoidCallback? onStop;
 
-  const AgentStatusStrip({super.key, this.onStop});
+  /// 重试上次失败的回合（error 态「重试」按钮）。
+  final VoidCallback? onRetry;
+
+  const AgentStatusStrip({super.key, this.onStop, this.onRetry});
   @override
   ConsumerState<AgentStatusStrip> createState() => _AgentStatusStripState();
 }
@@ -135,19 +203,16 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
     });
   }
 
-  /// 额度耗尽时弹出 Star 兑换对话框。闭包里拿 context（widget 已 mounted），
-  /// 用 mount 守卫防止 widget 在异步对话框生命周期内被卸载。
-  ///
-  /// 兑换成功（result 非 null）→ 强刷共享额度状态（绕过 60s 缓存，与设置页
-  /// 入口行为一致）；余额与已兑换标记一并更新，错误条上的 Star 动作随即消失。
-  Future<void> _openStarRedeemDialog() async {
-    if (!mounted) return;
-    final result = await showDialog<StarRedeemResult>(
-      context: context,
-      builder: (_) => const StarQuotaRedeemDialog(),
+  void _openProviders() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LlmProviderManagementScreen(),
+      ),
     );
-    if (result == null || !mounted) return;
-    await ref.read(deviceQuotaProvider.notifier).refresh(force: true);
+  }
+
+  void _pickModel() {
+    showAgentModelPickerSheet(context);
   }
 
   @override
@@ -157,10 +222,9 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
     final status = selectStatus(
       chatState,
       retry,
-      onQuotaAction: _openStarRedeemDialog,
-      // 已兑换标记与余额同源（quota 刷新时一并加载）；未拉到前按
-      // false 处理——宁可多引导一次，也不漏引导
-      hasRedeemedStar: ref.watch(deviceQuotaProvider).hasRedeemedStar,
+      onOpenProviders: _openProviders,
+      onPickModel: _pickModel,
+      onRetry: widget.onRetry,
     );
 
     if (status?.kind == AgentStatusKind.retry) {
@@ -226,33 +290,27 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
               ],
             ),
           ),
-          // 额度耗尽专属动作按钮（与「停止」互斥：error 态不该有停止按钮）
+          // 错误态修复动作（与「停止」互斥：error 态不该有停止按钮）
           if (isError &&
               status.actionLabel != null &&
               status.onAction != null) ...[
             const SizedBox(width: 8),
-            GestureDetector(
-              onTap: status.onAction,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: colors.chatButtonPrimary,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.star, size: 11, color: Colors.white),
-                    const SizedBox(width: 3),
-                    Text(status.actionLabel!,
-                        style: const TextStyle(
-                            fontSize: 10.5,
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
+            _StripButton(
+              label: status.actionLabel!,
+              color: colors.chatButtonPrimary,
+              filled: true,
+              onTap: status.onAction!,
+            ),
+          ],
+          if (isError &&
+              status.secondaryLabel != null &&
+              status.onSecondaryAction != null) ...[
+            const SizedBox(width: 6),
+            _StripButton(
+              label: status.secondaryLabel!,
+              color: colors.inkSoft,
+              filled: false,
+              onTap: status.onSecondaryAction!,
             ),
           ],
           if (status.kind == AgentStatusKind.retry && _countdown > 0)
@@ -293,6 +351,43 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _StripButton extends StatelessWidget {
+  final String label;
+  final Color color;
+  final bool filled;
+  final VoidCallback onTap;
+
+  const _StripButton({
+    required this.label,
+    required this.color,
+    required this.filled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: filled ? color : Colors.transparent,
+          border: filled ? null : Border.all(color: color.withValues(alpha: 0.6)),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            color: filled ? Colors.white : color,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }
