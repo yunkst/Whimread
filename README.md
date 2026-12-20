@@ -137,26 +137,15 @@
 
 </details>
 
-## 🔑 AI 已内置，开箱即用
+## 🔑 AI 直连你自己的供应商（BYOK）
 
-装上就能用——**不需要申请 API Key、不需要配置任何 AI 供应商**。
+改写 / 创作 / 文字游戏 / 提问等 AI 能力由**你自己配置的 OpenAI 兼容供应商**驱动：
 
-- 🔓 **零配置**：首次使用自动完成匿名设备注册（Android 硬件级密钥认证），即可使用改写、创作、文字游戏等全部 AI 能力
-- 🪙 **额度透明**：约 `1000 token = 1 点`，聊天头顶实时显示「AI 剩余 N 点」；模型目录标注每个模型的消耗速率，基准模型最省
-- ⭐ **点 Star 免费补额度**：额度用完，给项目点一个 Star 并填 GitHub 用户名即可免费补充一次——托管额度由独立开发者自费承担，Star 是最实在的支持
-- 🔑 **Key 不落客户端**：所有 LLM 请求走服务端代理，客户端不持有任何第三方 Key
-- 🖼️ **生图不耗额度**：扩散模型跑在你手机 NPU 上（Local Dream 引擎 + QNN 加速），离线也能出图
-
-<details>
-<summary>🔧 技术细节</summary>
-
-- 编译期注入：`--dart-define=BACKEND_BASE_URL=...`；未注入的非托管包**直接隐藏**模型选择 / 额度入口（`build_config.dart`）
-- 注册链路：`POST /api/v1/devices/challenge` → Android Key Attestation（TEE 内不可导出密钥）→ `POST /api/v1/devices/register` → 下发 30 天设备 JWT（存 Keystore）；`android_id` 服务端去重，401 由拦截器自愈重注册
-- 额度：`GET /api/v1/devices/me`；1 点 = 1000 token（`device_quota_provider.dart`）；Star 补额度 `POST /api/v1/devices/star/redeem`（服务端核验真实 stargazers）
-- 自配供应商模式已整体移除，新手引导页为「AI 已内置就绪」
-- 托管服务同时提供：云备份（`/api/backup/*`）、应用更新通道、远程站点脚本库、反馈与日志上报
-
-</details>
+- 🔌 **多供应商自由切换**：在「设置 → AI 供应商」添加任意 OpenAI 兼容供应商（内置 DeepSeek / OpenAI / 硅基流动 / OpenRouter / 通义千问 / Kimi / 智谱 GLM 预设），配置多个后随时一键切换
+- 🔑 **Key 只存本机**：API Key 保存在本机安全存储，请求直连供应商，没有任何中转服务器
+- 🧠 **模型抽屉一步切换**：自动拉取供应商的模型列表（`GET /models`），按供应商分组展示、支持搜索；点选任一模型即切换到该供应商，也可手动输入模型 ID
+- 🛠️ **错误直达修复**：Key 无效 → 修改供应商、模型不存在 → 切换模型、余额不足 → 更换供应商，报错条直接给出对应入口
+- 🖼️ **生图不联网**：扩散模型跑在你手机 NPU 上（Local Dream 引擎 + QNN 加速），离线也能出图
 
 ## 🧩 还能做这些
 
@@ -228,7 +217,7 @@
 - 客户端：Flutter 3.35.x（CI 锁定 3.35.5）/ Dart 3 / Riverpod（代码生成）/ SQLite (schema v55) / Material 3
 - AI 层：OpenAI 兼容 LLM + Agent 多场景 + Subagent 协作 + 端侧 PP-OCRv6 (onnxruntime) + 端侧生图（Local Dream 引擎，QNN NPU）
 - 章节：Headless WebView + 本地 JS 提取脚本（`site_scripts` 表，AI 可现场生成并落库）
-- 托管服务（可选，编译期注入）：设备注册 + LLM 代理 + 额度 + 云备份 + 更新通道 + 远程脚本库
+- AI 接入：BYOK 直连用户自配的 OpenAI 兼容供应商（多供应商管理 + 模型列表拉取，API Key 存本机安全存储）
 - 平台：Android 为发布主平台；iOS / Windows / macOS / Linux / Web 源码齐备可自行编译
 
 **源码运行**
@@ -241,16 +230,13 @@ flutter pub get
 dart run build_runner build --delete-conflicting-outputs   # Riverpod/mock 代码生成
 flutter run
 
-# 可选：接入自建托管后端（不注入则隐藏模型选择/额度入口）
-flutter build apk --release --split-per-abi \
-  --dart-define=BACKEND_BASE_URL=https://your-backend.example.com
 ```
 
 > 本仓即 Flutter 客户端仓库本身（`lib/`、`pubspec.yaml` 在根目录）。App 默认本地优先：书架、阅读、角色卡、文字游戏存档全部离线可用；AI 能力按需联网。
 
 **深入文档**
 
-- [开发者指南](docs/developer-guide.md) · [部署指南](docs/deployment.md) · [本地开发](docs/local-dev.md) · [文字游戏设计](docs/text_game.md) · [项目模块说明](CLAUDE.md)
+- [文字游戏设计](docs/text_game.md) · [项目模块说明](CLAUDE.md) · [开发者文档](docs/README.md)
 
 **贡献**
 

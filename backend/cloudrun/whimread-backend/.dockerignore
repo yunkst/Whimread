@@ -1,6 +1,0 @@
-node_modules
-__tests__
-*.test.js
-.env*
-npm-debug.log*
-.DS_Store

@@ -32,6 +32,30 @@ void main() {
       expect(config.defaultModel, 'deepseek-chat');
       expect(config.temperature, 0.5);
     });
+
+    test('defaultHeaders 合并 extraHeaders（OpenCode Go 会话头）', () {
+      final config = LlmConfig(
+        baseUrl: 'https://opencode.ai/zen/go/v1',
+        apiKey: 'sk-test',
+        defaultModel: 'glm-5.3',
+        extraHeaders: {'x-opencode-session': 'session-42'},
+      );
+      final provider = LlmProvider(config, httpClient: _FakeHttpClient());
+      final headers = provider.defaultHeaders;
+      expect(headers['Content-Type'], 'application/json');
+      expect(headers['Authorization'], 'Bearer sk-test');
+      expect(headers['x-opencode-session'], 'session-42',
+          reason: 'OpenCode Go 网关强制要求会话头（缺失 → HTTP 400）');
+      expect(headers['User-Agent'], 'Whimread',
+          reason: 'Go 网关要求自标识 UA，不用通用 SDK 名');
+    });
+
+    test('无 extraHeaders 时不发会话头', () {
+      final config = LlmConfig(baseUrl: 'https://x/v1', apiKey: 'sk');
+      final headers =
+          LlmProvider(config, httpClient: _FakeHttpClient()).defaultHeaders;
+      expect(headers.containsKey('x-opencode-session'), isFalse);
+    });
   });
 
   group('SSE Parser', () {

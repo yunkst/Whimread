@@ -172,10 +172,13 @@ class LlmProvider {
     }).toList();
   }
 
-  /// 默认请求头
+  /// 默认请求头（含 UA 自标识 + LlmConfig.extraHeaders 合并，后者可覆盖默认）
   Map<String, String> get defaultHeaders => {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ${config.apiKey}',
+        // 自标识 UA（OpenCode Go 等网关拒绝通用 SDK UA 的流量画像）
+        'User-Agent': 'Whimread',
+        ...?config.extraHeaders,
       };
 
   /// 解析阻塞响应为 LlmResponse（Phase 1: 支持 tool_calls）

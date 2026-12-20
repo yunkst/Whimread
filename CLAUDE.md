@@ -1218,27 +1218,6 @@ flutter build web                              # Web应用
    git push origin feature/your-feature-name
    ```
 
-### API集成更新
-
-1. **确认后端接口契约**（后端在本仓 `backend/` 目录，契约定义见 `backend/contracts/`）
-
-2. **更新API包装器**（如需要）
-   - 修改 `lib/services/api_service_wrapper.dart`（手写 Dio 调用，无生成客户端）
-
-3. **添加转换方法**（如需要）
-   - 在对应 model 的 `fromJson` 中适配新字段
-   - 方便API模型转换
-
-5. **测试集成功能**
-   - 单元测试：Mock API响应
-   - 集成测试：连接真实API
-   - E2E测试：Playwright自动化
-
-6. **验证错误处理**
-   - 网络错误
-   - API错误响应
-   - 数据解析错误
-
 ### 数据库变更
 
 1. **更新Repository**
@@ -1401,7 +1380,6 @@ flutter build web                              # Web应用
 
 ### 内部文档
 - 根目录CLAUDE.md - 项目总览
-- backend/CLAUDE.md - 后端服务文档
 
 ### 测试报告
 - `test/reports/chapter_list_auto_scroll_test_report.md` - 自动滚动测试报告

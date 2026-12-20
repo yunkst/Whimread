@@ -17,6 +17,12 @@ class LlmConfig {
   final String defaultModel;
   final double temperature;
 
+  /// 附加请求头（逐请求合并进默认头，同 key 覆盖默认）。
+  ///
+  /// 典型用途：OpenCode Go 网关要求的会话头 `x-opencode-session`
+  /// （2026-12-20，缺失时网关以 HTTP 400 MissingSessionID 拒绝）。
+  final Map<String, String>? extraHeaders;
+
   // max_tokens 已移除：输出长度交给模型/provider 原生上限
   // （原默认 4096 会截断长章节生成，且无任何用户配置入口，2026-09-04）。
 
@@ -25,6 +31,7 @@ class LlmConfig {
     this.apiKey = '',
     this.defaultModel = '',
     this.temperature = 0.7,
+    this.extraHeaders,
   });
 
   LlmConfig copyWith({
@@ -32,12 +39,14 @@ class LlmConfig {
     String? apiKey,
     String? defaultModel,
     double? temperature,
+    Map<String, String>? extraHeaders,
   }) {
     return LlmConfig(
       baseUrl: baseUrl ?? this.baseUrl,
       apiKey: apiKey ?? this.apiKey,
       defaultModel: defaultModel ?? this.defaultModel,
       temperature: temperature ?? this.temperature,
+      extraHeaders: extraHeaders ?? this.extraHeaders,
     );
   }
 }

@@ -10,10 +10,8 @@
 - Riverpod（代码生成）状态管理
 - SQLite（drift 前身 sqflite 体系）本地书架/章节/角色/大纲
 - Headless WebView + 本地 JS 提取脚本（章节获取，支持字体反爬 OCR 还原）
-- AI 托管模式：LLM 请求走打包注入的托管后端（`--dart-define=BACKEND_BASE_URL`），
-  设备注册领免费额度；不注入则回退用户自配 AI 供应商模式
-
-> 2026-12-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已合入本仓 `backend/` 目录（源为本地私有仓 `D:\myspace\whimread-admin`，真机凭据仍只留该仓本机未跟踪文件）；AI 托管模式的部署与迁移见 `backend/README-cloudbase.md`。
+- AI 接入：BYOK 直连用户自配的 OpenAI 兼容供应商（`llm_configs` 表 + 安全存储 Key，
+  多供应商管理与模型列表拉取）；客户端零后端依赖
 
 ## 常用命令
 
@@ -22,7 +20,7 @@ flutter pub get
 flutter analyze
 flutter test test/unit/ test/bug/
 dart run build_runner build --delete-conflicting-outputs   # Riverpod/mock 代码生成
-flutter build apk --release --split-per-abi   --dart-define=BACKEND_BASE_URL=https://your-backend.example.com
+flutter build apk --release --split-per-abi
 ```
 
 ## 目录速览
@@ -37,10 +35,7 @@ android/ ios/ web/ windows/ linux/ macos/
 assets/               # 字体 / 模型 / 图片
 docs/                 # 开发者文档（架构图 / 日志规范 / 计划）
 tool/                 # 测试脚本 / 字体子集化
-backend/              # 后端服务（cloudrun/cloudbase/admin-console/contracts + 部署工具链，真机凭据不入库）
 ```
-
-> 2026-12-09 起后端服务（device-auth/llm-proxy/app-release/feedback + 部署工具链）已合入本仓 `backend/` 目录（源为本地私有仓 `D:\myspace\whimread-admin`，真机凭据仍只留该仓本机未跟踪文件）；AI 托管模式的部署与迁移见 `backend/README-cloudbase.md`。
 
 ## 规则
 
@@ -48,3 +43,31 @@ backend/              # 后端服务（cloudrun/cloudbase/admin-console/contract
 - Riverpod provider 新增后跑 build_runner，勿手改 .g.dart
 - SQLite 升版必须写 database_migrations.dart 迁移 + 补测试
 - UI 文案使用中文；对外品牌名 Whimread /「随心阅读」
+
+## Bug 修复闭环（USB adb 自动化）
+
+用户手机开 USB 调试连电脑。adb 在 `D:\software\androidSDK\platform-tools\adb.exe`（已在 PATH），
+包名 `com.example.novel_app`。手机连不上时用**本地模拟器**迭代：
+
+- 模拟器：AVD `Medium_Phone_API_35`（API 35, x86_64），emulator 在
+  `D:\software\androidSDK\emulator\emulator.exe`
+- ⚠️ **启动必须剥离代理环境变量**（shell 里 http_proxy=127.0.0.1:7897 会被
+  模拟器注入 guest 导致 adbd 握手卡 `offline`）：
+  `env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy emulator -avd Medium_Phone_API_35`
+- 等 `adb -s emulator-5554 shell getprop sys.boot_completed` = 1 再操作
+
+流程：
+
+1. **取证（自动）**：`adb devices` 确认设备 → 截图 `adb exec-out screencap -p`、
+   `adb logcat -d`（release 包无 Flutter 日志，仅原生崩溃/ANR）；
+   **主力取证是 App 内**「设置 → 日志查看 → 🐞 导出问题报告」：一键打包
+   通用日志 + 最近 LLM 调用 + 版本/平台，落到
+   `/storage/emulated/0/Android/data/com.example.novel_app/files/`，
+   `adb pull` 直接拉到电脑分析
+2. **复现**：逻辑层先固化成失败单测（新 bug 放 `test/bug/`）；UI 层可
+   `adb shell am start` + `input tap` 驱动，或 `flutter run -d <设备>` 真机调试
+   （热重载 + 全量日志）
+3. **修复**：失败用例转绿 + analyze 零问题
+4. **真机验证（免发布）**：`flutter build apk --release` → `adb install -r` →
+   `adb shell am start -n com.example.novel_app/.MainActivity`，用户当场验收
+5. 回归通过后再走 novel-app-release 技能发预览版

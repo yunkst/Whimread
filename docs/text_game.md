@@ -244,16 +244,14 @@ GM 在回合中发现写错（角色名写错/与既定事实矛盾/剧情走偏
 `showAgentModelPickerSheet` 模型切换抽屉（`AgentModelPickerSheet`，与 Agent
 Chat 内切换同款）。
 
-- 语义：LLM 走打包注入的托管后端，API Key 由服务端持有，客户端**只能选
-  不能配**——入口文案是「AI 模型选择」而非「AI 模型配置」。历史上这里挂的是
-  场景级自配 LLM 覆盖弹窗，托管模式下该机制不生效，弹窗只能显示一段托管
-  说明（点开啥也选不了），用户反馈「好奇怪，点开就一个弹窗」即源于此。
-- 目录来源 `GET {BACKEND_BASE_URL}/v1/models`（`managedModelProvider`，60s
-  缓存，抽屉打开时强刷）；每行展示模型名、基准徽标、相对基准的消耗倍数。
-  选中写 `managed_model_selection`（**全局单值，所有 Agent 场景生效**，
-  作用于后续请求），抽屉内即时生效。
-- 模型目录不可达时抽屉内展示空态与重试入口；`model_picker_sheet_test`
-  直接 pump 抽屉本体覆盖三条行为。
+- 语义（2026-12-16 BYOK 化后）：LLM 直连用户自配的 OpenAI 兼容供应商，
+  在抽屉里选模型 = 切到该供应商并把模型写进 `llm_configs`（一步生效）。
+  点「管理供应商 ›」跳转供应商管理页；未配置供应商时抽屉展示配置引导空态。
+- 目录来源：各供应商 `GET {baseUrl}/models`（`providerModelsProvider`，
+  5 分钟缓存，抽屉打开时刷新）；拉取失败（不支持 /models、Key 无效等）
+  该分组展示原因与「手动输入模型 ID」入口。
+- `model_picker_sheet_test` 直接 pump 抽屉本体覆盖三条行为（空态引导 /
+  分组渲染与选中打勾 / 点选切换供应商+模型）。
 
 ## 重新开始（保留设定，重开一局）
 

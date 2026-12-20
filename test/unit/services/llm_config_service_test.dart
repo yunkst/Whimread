@@ -129,6 +129,37 @@ void main() {
       expect(result.error, isNull);
     });
 
+    test('OpenCode Go 供应商 → LlmConfig 注入 x-opencode-session 会话头', () async {
+      await insertProvider(
+        name: 'OpenCode Go',
+        apiUrl: 'https://opencode.ai/zen/go/v1',
+        model: 'glm-5.3',
+        apiKey: 'sk-oc',
+        isDefault: true,
+      );
+      final service = container.read(llmConfigServiceProvider);
+      final result = await service.buildActiveProviderResult('session-77');
+      expect(result.provider, isNotNull);
+      expect(result.provider!.config.extraHeaders?['x-opencode-session'],
+          'session-77');
+    });
+
+    test('普通供应商 → 不注入会话头', () async {
+      await insertProvider(
+        name: 'DeepSeek',
+        apiUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-1',
+        isDefault: true,
+      );
+      final service = container.read(llmConfigServiceProvider);
+      final result = await service.buildActiveProviderResult('session-77');
+      expect(result.provider, isNotNull);
+      expect(
+        result.provider!.config.extraHeaders?['x-opencode-session'],
+        isNull,
+      );
+    });
+
     test('API 地址为空 → 提示地址无效', () async {
       final repo = container.read(llmConfigRepositoryProvider);
       final id = await repo.save(LlmProviderConfig(

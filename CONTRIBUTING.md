@@ -15,9 +15,7 @@
 ## 🛠️ 开发环境设置
 
 ### 环境要求
-- Flutter SDK 3.0+
-- Python 3.11+
-- Docker & Docker Compose
+- Flutter SDK 3.35.x（CI 锁定）
 - Git
 
 ### 本地开发设置
@@ -33,56 +31,16 @@ cd Whimread
 git remote add upstream https://github.com/yunkst/Whimread.git
 ```
 
-3. **安装依赖**
+3. **安装依赖并运行**
 ```bash
-# 后端依赖
-cd backend
-pip install -e .
-
-# 前端依赖
-cd ../novel_app
 flutter pub get
-```
-
-4. **配置环境变量**
-```bash
-cp .env.example .env
-# 编辑 .env 文件，设置必要的环境变量
-```
-
-5. **启动开发服务**
-```bash
-# 启动数据库和后端
-docker-compose up -d postgres backend
-
-# 启动 Flutter 应用
-cd novel_app
+dart run build_runner build --delete-conflicting-outputs   # Riverpod/mock 代码生成
 flutter run
 ```
 
 ## 📝 代码规范
 
-### Python 代码（后端）
-我们使用以下工具来保持代码质量：
-
-```bash
-# 代码质量检查
-ruff check .          # 快速检查
-pylint app/           # 深度检查
-mypy app/             # 类型检查
-
-# 代码格式化
-ruff format .         # 自动格式化
-isort .               # 导入排序
-```
-
-**代码风格要求：**
-- 遵循 PEP 8 规范
-- 使用 Type Hints
-- 函数和类必须有文档字符串
-- 最大行长度：88 字符
-
-### Dart 代码（前端）
+### Dart 代码
 ```bash
 # 代码分析
 flutter analyze
@@ -102,11 +60,10 @@ flutter test
 - 使用 Riverpod 进行状态管理（ConsumerWidget / ConsumerStatefulWidget）
 - 遵循 Repository 模式进行数据访问
 - 使用 dartdoc 格式注释
-- 最大行长度：80 字符
 - 有意义的变量和函数命名
 
 ### 通用规范
-- 使用英文编写注释和提交信息
+- UI 文案与提交描述使用中文（Conventional Commits 中文描述）
 - 删除无用的代码和注释
 - 避免硬编码，使用配置文件
 - 保持代码简洁和可读性
@@ -218,9 +175,8 @@ git push origin feature/your-feature-name
 
 ### 文档类型
 - **API 文档**：接口说明和示例
-- **用户指南**：功能使用教程见根 [README.md](README.md) 与 [在线介绍页](https://yunkst.github.io/novel_builder/)
-- **开发文档**：架构和实现说明（docs/developer-guide.md）
-- **部署文档**：安装和配置指南（docs/deployment.md）
+- **用户指南**：功能使用教程见根 [README.md](README.md) 与 [在线介绍页](https://yunkst.github.io/Whimread/)
+- **开发文档**：项目模块说明见 [CLAUDE.md](CLAUDE.md)，开发者文档见 [docs/README.md](docs/README.md)
 
 ### 文档规范
 - 使用 Markdown 格式

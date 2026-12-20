@@ -2410,9 +2410,8 @@ LoggerService.instance.e('生成失败', stackTrace: stackTrace, category: LogCa
 - [日志导出工具](../novel_app/lib/services/logger_service.dart)
 
 #### 相关服务
-- [DatabaseService](../novel_app/lib/services/database_service.dart)
-- [ApiService](../novel_app/lib/services/backend_api_service.dart)
-- `LlmService` / DSL Engine (替代旧 DifyService)
+- [DatabaseService](../lib/services/database_service.dart)
+- `LlmService` / DSL Engine
 
 ---
 

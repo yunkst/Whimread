@@ -16,6 +16,7 @@ import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/llm_providers_provider.dart';
 import 'package:novel_app/models/llm_provider_config.dart';
 import 'package:novel_app/services/llm_config/provider_key_store.dart';
+import 'package:novel_app/services/llm_config/provider_models_cache_store.dart';
 
 import '../../helpers/test_database_setup.dart' as test_db;
 
@@ -30,6 +31,26 @@ class _MemoryKeyStore implements ProviderKeyStore {
 
   @override
   Future<void> delete(int id) async => store.remove(id);
+}
+
+/// 内存模型缓存 store（隔离 SharedPreferences）
+class _MemoryModelsCacheStore implements ProviderModelsCacheStore {
+  final Map<int, ProviderModelsCacheEntry> entries = {};
+
+  @override
+  Future<Map<int, ProviderModelsCacheEntry>> readAll() async =>
+      Map.of(entries);
+
+  @override
+  Future<void> write(int providerId, ProviderModelsCacheEntry entry) async {
+    entries[providerId] = entry;
+  }
+
+  @override
+  Future<void> remove(int providerId) async => entries.remove(providerId);
+
+  @override
+  Future<void> clear() async => entries.clear();
 }
 
 LlmProviderConfig _config({
@@ -64,6 +85,7 @@ void main() {
       databaseConnectionProvider
           .overrideWithValue(DatabaseConnection.forTesting(db)),
       llmProviderKeyStoreProvider.overrideWithValue(keyStore),
+      providerModelsCacheStoreProvider.overrideWithValue(_MemoryModelsCacheStore()),
     ]);
     addTearDown(container.dispose);
   });

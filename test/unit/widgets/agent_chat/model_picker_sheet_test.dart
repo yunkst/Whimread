@@ -17,6 +17,7 @@ import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/llm_providers_provider.dart';
 import 'package:novel_app/models/llm_provider_config.dart';
 import 'package:novel_app/services/llm_config/provider_model_discovery.dart';
+import 'package:novel_app/services/llm_config/provider_models_cache_store.dart';
 import 'package:novel_app/widgets/agent_chat/model_picker_sheet.dart';
 
 /// 内存仓库：不触达 SQLite / 安全存储
@@ -72,6 +73,26 @@ class _MemoryRepo implements ILlmConfigRepository {
   Future<int> getNextSortOrder() async => rows.length;
 }
 
+/// 内存模型缓存 store（隔离 SharedPreferences）
+class _MemoryModelsCacheStore implements ProviderModelsCacheStore {
+  final Map<int, ProviderModelsCacheEntry> entries = {};
+
+  @override
+  Future<Map<int, ProviderModelsCacheEntry>> readAll() async =>
+      Map.of(entries);
+
+  @override
+  Future<void> write(int providerId, ProviderModelsCacheEntry entry) async {
+    entries[providerId] = entry;
+  }
+
+  @override
+  Future<void> remove(int providerId) async => entries.remove(providerId);
+
+  @override
+  Future<void> clear() async => entries.clear();
+}
+
 /// 假模型发现：返回预置模型列表，不触网
 class _FakeDiscovery extends ProviderModelDiscovery {
   _FakeDiscovery(this.models);
@@ -98,6 +119,7 @@ Future<({ProviderContainer container, _MemoryRepo repo})> _pumpSheet(
   final container = ProviderContainer(overrides: [
     llmConfigRepositoryProvider.overrideWithValue(repo),
     providerModelDiscoveryProvider.overrideWithValue(_FakeDiscovery(models)),
+    providerModelsCacheStoreProvider.overrideWithValue(_MemoryModelsCacheStore()),
   ]);
   addTearDown(container.dispose);
 

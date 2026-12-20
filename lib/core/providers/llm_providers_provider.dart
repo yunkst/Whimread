@@ -2,14 +2,17 @@
 ///
 /// - [llmProvidersProvider]：供应商 CRUD + 当前生效切换（持久化到 llm_configs
 ///   表 + 安全存储）；UI 监听它渲染管理页 / 模型抽屉 / 模型 chip。
-/// - [providerModelsProvider]：各供应商的模型列表缓存（GET /models），
-///   供模型抽屉分组展示；5 分钟 TTL，失败只记录错误不阻塞。
+/// - [providerModelsProvider]：各供应商的模型列表长期缓存（GET /models），
+///   供模型抽屉分组展示。长期缓存 + 持久化：只在用户显式刷新（抽屉 ↻ /
+///   管理页「测试连接」）时更新；无缓存的供应商（新增）首次打开抽屉自动
+///   拉取一次；失败结果同样入缓存，显式刷新前不自动重试。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/llm_provider_config.dart';
 import '../../services/llm_config/provider_model_discovery.dart';
+import '../../services/llm_config/provider_models_cache_store.dart';
 import '../../services/logger_service.dart';
 import 'database_providers.dart';
 
@@ -141,6 +144,8 @@ class LlmProvidersNotifier extends StateNotifier<LlmProvidersState> {
   }
 
   /// 删除供应商；若删掉的是当前生效的，自动把当前让给剩余第一条。
+  ///
+  /// 同时清掉该供应商的模型列表缓存（内存 + 持久层），避免残留孤儿条目。
   Future<bool> delete(int id) async {
     try {
       final repo = _ref.read(llmConfigRepositoryProvider);
@@ -150,6 +155,8 @@ class LlmProvidersNotifier extends StateNotifier<LlmProvidersState> {
         await repo.setDefault(remain.first.id!);
       }
       await load(silent: true);
+      // best-effort：模型缓存清理失败不影响删除结果
+      await _ref.read(providerModelsProvider.notifier).removeProvider(id);
       return true;
     } catch (e, st) {
       LoggerService.instance.w(
@@ -218,71 +225,99 @@ final llmProvidersProvider =
 );
 
 // ---------------------------------------------------------------------------
-// 各供应商模型列表缓存（GET {baseUrl}/models）
+// 各供应商模型列表缓存（GET {baseUrl}/models）——长期缓存，显式刷新
 // ---------------------------------------------------------------------------
 
-/// 模型发现缓存有效期
-const Duration providerModelsCacheTtl = Duration(minutes: 5);
-
+/// 单个供应商的模型列表状态（内存态，镜像 [ProviderModelsCacheStore] 持久层）。
 class ProviderModelsState {
   final Map<int, List<String>> modelsByProvider;
   final Set<int> loadingProviders;
   final Map<int, String> errorsByProvider;
-  final DateTime? fetchedAt;
+
+  /// 各供应商最近一次拉取时间（含失败），仅供诊断/未来展示「更新于 x 前」。
+  final Map<int, DateTime> fetchedAtByProvider;
 
   const ProviderModelsState({
     this.modelsByProvider = const {},
     this.loadingProviders = const {},
     this.errorsByProvider = const {},
-    this.fetchedAt,
+    this.fetchedAtByProvider = const {},
   });
-
-  bool get isFresh =>
-      fetchedAt != null &&
-      DateTime.now().difference(fetchedAt!) < providerModelsCacheTtl;
 
   bool isLoading(int providerId) => loadingProviders.contains(providerId);
   List<String> modelsFor(int providerId) =>
       modelsByProvider[providerId] ?? const [];
   String? errorFor(int providerId) => errorsByProvider[providerId];
 
+  /// 该供应商是否已有缓存条目（成功列表或失败记录都算）。
+  bool hasCacheEntry(int providerId) =>
+      modelsByProvider.containsKey(providerId) ||
+      errorsByProvider.containsKey(providerId);
+
   ProviderModelsState copyWith({
     Map<int, List<String>>? modelsByProvider,
     Set<int>? loadingProviders,
     Map<int, String>? errorsByProvider,
-    DateTime? fetchedAt,
+    Map<int, DateTime>? fetchedAtByProvider,
   }) {
     return ProviderModelsState(
       modelsByProvider: modelsByProvider ?? this.modelsByProvider,
       loadingProviders: loadingProviders ?? this.loadingProviders,
       errorsByProvider: errorsByProvider ?? this.errorsByProvider,
-      fetchedAt: fetchedAt ?? this.fetchedAt,
+      fetchedAtByProvider: fetchedAtByProvider ?? this.fetchedAtByProvider,
+    );
+  }
+
+  /// 移除单个供应商的全部状态（供应商被删除时调用）。
+  ProviderModelsState withoutProvider(int providerId) {
+    return ProviderModelsState(
+      modelsByProvider: Map.of(modelsByProvider)..remove(providerId),
+      loadingProviders: Set.of(loadingProviders)..remove(providerId),
+      errorsByProvider: Map.of(errorsByProvider)..remove(providerId),
+      fetchedAtByProvider: Map.of(fetchedAtByProvider)..remove(providerId),
     );
   }
 }
 
 class ProviderModelsNotifier extends StateNotifier<ProviderModelsState> {
-  ProviderModelsNotifier(this._discovery) : super(const ProviderModelsState());
+  ProviderModelsNotifier(this._discovery, this._store)
+      : super(const ProviderModelsState());
 
   final ProviderModelDiscovery _discovery;
+  final ProviderModelsCacheStore _store;
 
-  /// 并发拉取全部供应商的模型列表（有缓存且未 force 时跳过）。
-  ///
-  /// 单个供应商失败只影响它自己的分组（errorsByProvider），其余照常展示。
-  Future<void> refreshAll(
-    List<LlmProviderConfig> providers, {
-    bool force = false,
-  }) async {
-    if (state.loadingProviders.isNotEmpty) return;
-    if (!force && state.isFresh) return;
-    final targets = providers.where((p) => p.id != null).toList();
-    if (targets.isEmpty) return;
+  bool _persistedLoaded = false;
 
+  /// 首次访问时从持久层载入历史缓存（幂等，仅一次）。
+  Future<void> _ensurePersistedLoaded() async {
+    if (_persistedLoaded) return;
+    _persistedLoaded = true;
+    final persisted = await _store.readAll();
+    if (!mounted || persisted.isEmpty) return;
+    state = ProviderModelsState(
+      modelsByProvider: {
+        for (final e in persisted.entries)
+          if (e.value.isOk) e.key: e.value.models,
+      },
+      errorsByProvider: {
+        for (final e in persisted.entries)
+          if (!e.value.isOk) e.key: e.value.error ?? '获取模型列表失败',
+      },
+      fetchedAtByProvider: {
+        for (final e in persisted.entries) e.key: e.value.fetchedAt,
+      },
+    );
+  }
+
+  /// 拉取供应商的模型列表并写入状态 + 持久缓存。
+  Future<void> _fetchAndStore(List<LlmProviderConfig> targets) async {
     final ids = targets.map((p) => p.id!).toSet();
-    state = state.copyWith(loadingProviders: ids);
+    state = state.copyWith(
+        loadingProviders: Set<int>.from(state.loadingProviders)..addAll(ids));
 
     final models = Map<int, List<String>>.from(state.modelsByProvider);
     final errors = Map<int, String>.from(state.errorsByProvider);
+    final fetchedAt = Map<int, DateTime>.from(state.fetchedAtByProvider);
 
     await Future.wait(targets.map((p) async {
       final id = p.id!;
@@ -290,12 +325,23 @@ class ProviderModelsNotifier extends StateNotifier<ProviderModelsState> {
         baseUrl: p.apiUrl,
         apiKey: p.apiKey,
       );
+      final now = DateTime.now();
       if (result.ok) {
         models[id] = result.models;
         errors.remove(id);
       } else {
         errors[id] = result.errorMessage ?? '获取模型列表失败';
       }
+      fetchedAt[id] = now;
+      // 每个供应商独立落盘（best-effort，失败只影响下次启动的缓存）
+      await _store.write(
+        id,
+        ProviderModelsCacheEntry(
+          models: result.ok ? result.models : const [],
+          error: result.ok ? null : errors[id],
+          fetchedAt: now,
+        ),
+      );
     }));
 
     if (!mounted) return;
@@ -304,41 +350,77 @@ class ProviderModelsNotifier extends StateNotifier<ProviderModelsState> {
       modelsByProvider: models,
       loadingProviders: nextLoading,
       errorsByProvider: errors,
-      fetchedAt: DateTime.now(),
+      fetchedAtByProvider: fetchedAt,
     );
   }
 
-  /// 单个供应商刷新（模型抽屉 ↻ / 管理页行内测试用）。
+  /// 并发拉取供应商模型列表。
+  ///
+  /// 长期缓存策略：`force`（抽屉 ↻ 显式刷新）拉全部；否则只拉**没有任何
+  /// 缓存条目**的供应商（新增供应商首次打开抽屉自动拉一次）——已有缓存
+  /// （成功列表或失败记录）的供应商一律跳过，绝不自动更新。
+  Future<void> refreshAll(
+    List<LlmProviderConfig> providers, {
+    bool force = false,
+  }) async {
+    if (state.loadingProviders.isNotEmpty) return;
+    await _ensurePersistedLoaded();
+    if (state.loadingProviders.isNotEmpty) return;
+    final targets = providers
+        .where((p) => p.id != null && (force || !state.hasCacheEntry(p.id!)))
+        .toList();
+    if (targets.isEmpty) return;
+    await _fetchAndStore(targets);
+  }
+
+  /// 单个供应商刷新（抽屉 ↻ 定向 / 管理页「测试连接」）——显式动作，
+  /// 无视缓存强制拉取并回写缓存。
   Future<ModelDiscoveryResult?> refreshOne(LlmProviderConfig provider) async {
     final id = provider.id;
     if (id == null) return null;
+    await _ensurePersistedLoaded();
     final result = await _discovery.fetchModels(
       baseUrl: provider.apiUrl,
       apiKey: provider.apiKey,
     );
     if (!mounted) return result;
-    final loading = Set<int>.from(state.loadingProviders)..add(id);
-    state = state.copyWith(loadingProviders: loading);
     final models = Map<int, List<String>>.from(state.modelsByProvider);
     final errors = Map<int, String>.from(state.errorsByProvider);
+    final fetchedAt = Map<int, DateTime>.from(state.fetchedAtByProvider);
+    final now = DateTime.now();
     if (result.ok) {
       models[id] = result.models;
       errors.remove(id);
     } else {
       errors[id] = result.errorMessage ?? '获取模型列表失败';
     }
-    final nextLoading = Set<int>.from(state.loadingProviders)..remove(id);
-    state = ProviderModelsState(
+    fetchedAt[id] = now;
+    state = state.copyWith(
       modelsByProvider: models,
-      loadingProviders: nextLoading,
       errorsByProvider: errors,
-      fetchedAt: DateTime.now(),
+      fetchedAtByProvider: fetchedAt,
+      loadingProviders: Set<int>.from(state.loadingProviders)..remove(id),
+    );
+    await _store.write(
+      id,
+      ProviderModelsCacheEntry(
+        models: result.ok ? result.models : const [],
+        error: result.ok ? null : errors[id],
+        fetchedAt: now,
+      ),
     );
     return result;
   }
 
+  /// 供应商被删除时移除其缓存（内存 + 持久层）。
+  Future<void> removeProvider(int providerId) async {
+    state = state.withoutProvider(providerId);
+    await _store.remove(providerId);
+  }
+
   void clear() {
     state = const ProviderModelsState();
+    _store.clear();
   }
 }
 
@@ -346,7 +428,15 @@ final providerModelDiscoveryProvider = Provider<ProviderModelDiscovery>(
   (ref) => ProviderModelDiscovery(),
 );
 
+/// 模型列表缓存持久层 Provider（测试 override 为内存实现）
+final providerModelsCacheStoreProvider = Provider<ProviderModelsCacheStore>(
+  (ref) => PreferencesProviderModelsCacheStore(),
+);
+
 final providerModelsProvider =
     StateNotifierProvider<ProviderModelsNotifier, ProviderModelsState>(
-  (ref) => ProviderModelsNotifier(ref.watch(providerModelDiscoveryProvider)),
+  (ref) => ProviderModelsNotifier(
+    ref.watch(providerModelDiscoveryProvider),
+    ref.watch(providerModelsCacheStoreProvider),
+  ),
 );

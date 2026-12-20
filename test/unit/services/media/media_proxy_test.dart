@@ -43,7 +43,15 @@ void main() {
 
   tearDown(() async {
     await db.close();
-    if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    // Windows 下删除常被杀软实时扫描短暂持锁（errno 32）；残留的
+    // %TEMP% 目录无害，尽力删除即可，不因清理失败标记测试失败。
+    try {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    } on FileSystemException catch (e) {
+      // ignore: 尽力清理
+      // ignore: avoid_print
+      print('tearDown 清理临时目录失败（忽略）: ${e.path}');
+    }
   });
 
   test('upload 写入 modelName + genParams，getItem 原样读回', () async {

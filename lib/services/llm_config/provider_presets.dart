@@ -60,4 +60,19 @@ const List<ProviderPreset> kProviderPresets = [
     suggestedModel: 'glm-4-flash',
     emoji: '🧠',
   ),
+  ProviderPreset(
+    name: 'OpenCode',
+    baseUrl: 'https://opencode.ai/zen/v1',
+    suggestedModel: 'claude-haiku-4-5',
+    emoji: '🌀',
+  ),
+  // OpenCode Go 订阅套餐端点（要求 x-opencode-session 头，App 自动携带；
+  // 仅 Go 套餐包含的模型可用：glm-5.3 / deepseek-v4.1-flash / qwen3.8-flash
+  // 已实测，claude/gpt 系不在套餐内，2026-12-20 实测）
+  ProviderPreset(
+    name: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/zen/go/v1',
+    suggestedModel: 'glm-5.3',
+    emoji: '🏁',
+  ),
 ];

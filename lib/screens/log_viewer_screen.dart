@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/service_providers.dart';
+import '../services/bug_report_service.dart';
 import '../services/logger_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -143,6 +144,48 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
     }
   }
 
+  /// 导出「问题报告」：通用日志 + 最近 LLM 调用 + 版本/平台 合一文件。
+  ///
+  /// 落在 App 外部存储专属目录（USB 调试下电脑 adb 可直接 pull），
+  /// 是「手机一键导出 → 电脑自动拉取」修复闭环的取证入口。
+  Future<void> _exportProblemReport() async {
+    try {
+      final file = await BugReportService.exportProblemReport();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('问题报告已导出'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('把下面的文件发给开发者即可定位问题：'),
+              const SizedBox(height: 8),
+              SelectableText(file.path,
+                  style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: file.path));
+                ToastUtils.showSuccess('路径已复制');
+              },
+              child: const Text('复制路径'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      ToastUtils.showError('导出问题报告失败: $e');
+    }
+  }
+
   /// 导出日志到文件
   ///
   /// 调用 LoggerService.exportToFile 将所有日志导出为文本文件。
@@ -237,6 +280,12 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
         icon: const Icon(Icons.search),
         onPressed: _showSearchDialog,
         tooltip: '搜索日志',
+      ),
+      // 问题报告按钮（bug 闭环取证：通用日志 + LLM 调用 + 版本合一）
+      IconButton(
+        icon: const Icon(Icons.bug_report_outlined),
+        onPressed: _exportProblemReport,
+        tooltip: '导出问题报告',
       ),
       // 分类过滤按钮
       _buildCategoryFilterButton(),

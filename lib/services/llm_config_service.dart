@@ -12,6 +12,7 @@ import '../core/providers/database_providers.dart';
 import '../models/llm_provider_config.dart';
 import '../services/dsl_engine/llm_provider.dart' as llm;
 import 'ai/ai_service_factory.dart';
+import 'llm_config/provider_request_profiles.dart';
 import 'logger_service.dart';
 
 class LlmConfigService {
@@ -65,11 +66,18 @@ class LlmConfigService {
       category: LogCategory.ai,
       tags: ['llm_provider', 'build', scenarioId],
     );
+    // 供应商请求画像：OpenCode Go 等网关的特例头在此归口注入
+    // （OpenCode Go 强制 x-opencode-session，缺失 → HTTP 400；
+    // 无画像的供应商不加任何额外头）。[scenarioId] 即会话 id，
+    // 同一会话内稳定，满足「每会话一个 id」的要求。
+    final profile = profileFor(config);
     final provider = AiServiceFactory.buildLlmProvider(
       llm.LlmConfig(
         baseUrl: baseUrl,
         apiKey: apiKey,
         defaultModel: config.model.trim(),
+        extraHeaders:
+            profile?.extraHeaders(scenarioId),
       ),
     );
     return (provider: provider, error: null);
