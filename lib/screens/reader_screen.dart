@@ -70,6 +70,10 @@ import '../widgets/reader/version_history_sheet.dart';
 import '../widgets/reader/paragraph_annotation_sheet.dart'; // 段落标注编辑弹层
 import '../models/chapter_version.dart';
 import '../models/paragraph_annotation.dart';
+import '../models/reader_mark.dart'; // 划词标注（划线/想法/AI 批注）
+import '../utils/sentence_selector.dart'; // 长按选句边界
+import '../widgets/reader/selection_menu.dart'; // 划词胶囊菜单
+import '../widgets/reader/mark_bubble.dart'; // 批注气泡（写想法）
 import '../core/providers/scenario_sessions_provider.dart'; // 标注重写场景会话
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -136,6 +140,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 当前章节的段落标注（key = 章内段落序号）
   Map<int, ParagraphAnnotation> get _annotations =>
       _annotationsByChapter[_currentChapter.url] ?? const {};
+
+  // ========== P2 划词：选区状态与划词标注 ==========
+
+  /// 各章节的划词标注列表（key = 章节 URL；正文划线标记/按批注重写数据源）
+  final Map<String, List<ReaderMark>> _marksByChapter = {};
+
+  /// 当前活跃选区（trim 后段落文本坐标；null = 无）
+  ({
+    String chapterUrl,
+    int paragraphIndex,
+    int start,
+    int end,
+    String text,
+  })? _activeSelection;
+
+  /// 划词胶囊菜单句柄（清选区/切章/退出时关闭）
+  SelectionMenuHandle? _selectionMenuHandle;
 
   /// 各章节挂载的番外数量（本章番外角标数据源）。
   /// build 中由 sideStoryCountsProvider 刷新（valueOrNull 为空时保持旧值）。
@@ -355,6 +376,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _scrollController.removeListener(_concat.handleScrollChanged);
     _scrollController.dispose();
     _bannerTimer?.cancel();
+    // 划词胶囊菜单挂在 root overlay，页面销毁前必须摘除（防泄露）
+    _selectionMenuHandle?.dismiss();
     // 恢复系统状态栏/导航栏（沉浸模式可能隐藏了它们）
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -393,6 +416,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     // 加载当前章节的段落标注
     await _loadAnnotationsFor(_currentChapter);
+    unawaited(_loadMarksFor(_currentChapter));
 
     // 处理滚动位置（保留在 reader_screen 中，因为这涉及到 ScrollController）
     _handleScrollPosition(resetScrollPosition);
@@ -772,7 +796,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  /// 长按段落：弹出标注编辑弹层（已有标注则回显编辑）
+  /// 长按段落：弹出标注编辑弹层（已有标注则回显编辑）。
+  /// P2 划词上线后长按入口改为选句菜单，本方法保留给批注回看气泡的
+  /// 「编辑想法」路径（C4 接线）。
+  // ignore: unused_element
   void _showAnnotationEditor(String chapterUrl, int index, String paragraph) {
     ParagraphAnnotationSheet.show(
       context,
@@ -780,6 +807,173 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       existing: _annotationsByChapter[chapterUrl]?[index],
       onSave: (content) => _saveAnnotation(chapterUrl, index, paragraph, content),
       onDelete: () => _deleteAnnotation(chapterUrl, index),
+    );
+  }
+
+  // ========== P2 划词：长按选句 → 胶囊菜单 → 落库 ==========
+
+  /// 加载章节的划词标注（key = 章节 URL）
+  Future<void> _loadMarksFor(Chapter chapter) async {
+    if (_marksByChapter.containsKey(chapter.url)) return;
+    try {
+      final repo = ref.read(readerMarkRepositoryProvider);
+      final list = await repo.getForChapter(chapter.url);
+      if (!mounted) return;
+      setState(() => _marksByChapter[chapter.url] = list);
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '加载划词标注失败',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['reader_mark', 'load', 'failed'],
+      );
+    }
+  }
+
+  /// 滚动/分页共用的长按选句入口（[charOffset] 为 trim 后段落文本坐标）
+  void _handleSentenceLongPress(String chapterUrl, int paragraphIndex,
+      String paragraph, int charOffset, Offset globalPos) {
+    // 已有选区 → 直接换选新句
+    _clearSelection();
+    final String text = paragraph.trim();
+    final range = sentenceRangeAt(text, charOffset);
+    if (range == null) return;
+    final String selected = text.substring(range.start, range.end);
+    setState(() {
+      _activeSelection = (
+        chapterUrl: chapterUrl,
+        paragraphIndex: paragraphIndex,
+        start: range.start,
+        end: range.end,
+        text: selected,
+      );
+    });
+    _selectionMenuHandle = showSelectionMenu(
+      context: context,
+      anchor: globalPos,
+      onOutsideTap: _clearSelection,
+      onCopy: () {
+        Clipboard.setData(ClipboardData(text: selected));
+        ToastUtils.showInfo('已复制到剪贴板', context: context);
+        _clearSelection();
+      },
+      onHighlight: () {
+        _saveSelectionMark(ReaderMarkKind.highlight, '');
+        ToastUtils.showInfo('已划线', context: context);
+      },
+      onNote: () {
+        // 保留选区（气泡期间高亮不消失），仅收起菜单
+        _closeSelectionMenu();
+        showNoteBubble(
+          context: context,
+          anchor: globalPos,
+          onSave: (note) {
+            _saveSelectionMark(ReaderMarkKind.note, note);
+            ToastUtils.showInfo('想法已保存', context: context);
+          },
+        );
+      },
+      onAskAI: () {
+        final String quote = selected;
+        _clearSelection();
+        _refreshReadingContext(quote: quote);
+        AgentChatLauncherEntry.open(
+          context,
+          scenarioId: ScenarioIds.writing,
+          initialDraft: '关于「$quote」：',
+        );
+      },
+      onRewrite: () {
+        _saveSelectionMark(
+            ReaderMarkKind.ai, '已标记：交给 AI 按批注重写这一段。');
+        ToastUtils.showInfo('已加入本章批注 · 点「伴读」查看', context: context);
+      },
+    );
+  }
+
+  /// 把当前选区落库（划线/想法/AI 批注），成功后清选区并更新内存缓存
+  Future<void> _saveSelectionMark(ReaderMarkKind kind, String note) async {
+    final sel = _activeSelection;
+    if (sel == null) return;
+    final repo = ref.read(readerMarkRepositoryProvider);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final mark = ReaderMark(
+      novelUrl: widget.novel.url,
+      chapterUrl: sel.chapterUrl,
+      chapterIndex: _currentChapterIndex < 0 ? 0 : _currentChapterIndex,
+      paragraphIndex: sel.paragraphIndex,
+      selStart: sel.start,
+      selEnd: sel.end,
+      selectedText: sel.text,
+      kind: kind,
+      note: note,
+      createdAt: now,
+      updatedAt: now,
+    );
+    try {
+      await repo.upsert(mark);
+      if (!mounted) return;
+      final List<ReaderMark> list = [
+        ...(_marksByChapter[sel.chapterUrl] ?? const <ReaderMark>[]),
+        mark,
+      ]..sort((a, b) => a.paragraphIndex != b.paragraphIndex
+          ? a.paragraphIndex - b.paragraphIndex
+          : a.updatedAt - b.updatedAt);
+      setState(() {
+        _marksByChapter[sel.chapterUrl] = list;
+        _activeSelection = null;
+      });
+      _selectionMenuHandle?.dismiss();
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '保存划词标注失败',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['reader_mark', 'save', 'failed'],
+      );
+      if (mounted) {
+        ToastUtils.showError('保存失败，请重试', context: context);
+      }
+    }
+  }
+
+  /// 清除划词选区（关闭菜单 + 取消高亮）
+  void _clearSelection() {
+    _selectionMenuHandle?.dismiss();
+    if (_activeSelection == null) return;
+    setState(() => _activeSelection = null);
+  }
+
+  /// 仅收起胶囊菜单（保留选区高亮；想法气泡打开前用）
+  void _closeSelectionMenu() {
+    _selectionMenuHandle?.dismiss();
+  }
+
+  /// 正文点击（滚动模式）：有选区先清选区，否则切换沉浸态
+  void _handleBodyTap() {
+    if (_activeSelection != null) {
+      _clearSelection();
+      return;
+    }
+    _toggleChrome();
+  }
+
+  /// 分页三区点击/翻页入口共用：有选区先清选区
+  bool _consumeSelectionBeforeAction() {
+    if (_activeSelection == null) return false;
+    _clearSelection();
+    return true;
+  }
+
+  /// 刷新阅读上下文（保留书/章，重置划词引用；quote 非空时写入引用）
+  void _refreshReadingContext({String? quote}) {
+    final cur = ref.read(readingContextProvider);
+    ref.read(readingContextProvider.notifier).state = ReadingContext(
+      novelTitle: cur.novelTitle,
+      chapterTitle: cur.chapterTitle,
+      novelUrl: cur.novelUrl,
+      chapterUrl: cur.chapterUrl,
+      quote: quote,
     );
   }
 
@@ -1346,7 +1540,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       // 主要内容区域（点击正文切换沉浸模式；段落级延迟揭示见 ReaderContentView）
       content = GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: _toggleChrome,
+        onTap: _handleBodyTap,
         child: ReaderContentView(
           segments: segments,
           blockStartKeys: _concat.blockStartKeys,
@@ -1354,7 +1548,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           textBrightness: _textBrightness,
           isEditMode: isEditMode,
           isAutoScrolling: isAutoScrolling,
-          onParagraphLongPress: _showAnnotationEditor,
+          onSentenceLongPress: (chapterUrl, paragraphIndex, paragraph,
+                  charOffset, globalPos) =>
+              _handleSentenceLongPress(chapterUrl, paragraphIndex, paragraph,
+                  charOffset, globalPos),
+          selectionProvider: (chapterUrl, paragraphIndex) {
+            final sel = _activeSelection;
+            if (sel == null ||
+                sel.chapterUrl != chapterUrl ||
+                sel.paragraphIndex != paragraphIndex) {
+              return null;
+            }
+            return (start: sel.start, end: sel.end);
+          },
+          selectionColor: const Color(0x4DB8843A), // 纸色背景的 r-sel 琥珀
           onParagraphRevealComplete: _onParagraphRevealComplete,
           onContentChanged: (index, newContent) {
             // 仅支持全文编辑模式（index=-1）
@@ -1584,9 +1791,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           }
         },
         onPageSettled: _onPagedPageSettled,
-        onCenterTap: _toggleChrome,
-        onRequestNextChapter: _goToNextChapter,
+        onCenterTap: () {
+          // 有划词选区时第一次点击 = 清选区（设计稿：不触发呼出菜单）
+          if (_consumeSelectionBeforeAction()) return;
+          _toggleChrome();
+        },
+        onRequestNextChapter: () {
+          if (_consumeSelectionBeforeAction()) return;
+          _goToNextChapter();
+        },
         onRequestPreviousChapter: () {
+          if (_consumeSelectionBeforeAction()) return;
           final int index = _currentChapterIndex;
           if (index > 0) {
             _pagedJumpLastOnReady = true;
@@ -1595,17 +1810,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             ToastUtils.showInfo('已经是第一章了', context: context);
           }
         },
-        onParagraphLongPress: (int paragraphIndex) {
-          final List<String> paragraphs =
-              _pagedParagraphs(contentState);
-          if (paragraphIndex >= 0 && paragraphIndex < paragraphs.length) {
-            _showAnnotationEditor(
-              _currentChapter.url,
-              paragraphIndex,
-              paragraphs[paragraphIndex],
-            );
+        onSentenceLongPress: (int paragraphIndex, int charOffset,
+            Offset globalPos) {
+          final List<String> paragraphs = _pagedParagraphs(contentState);
+          if (paragraphIndex < 0 || paragraphIndex >= paragraphs.length) {
+            return;
           }
+          _handleSentenceLongPress(_currentChapter.url, paragraphIndex,
+              paragraphs[paragraphIndex], charOffset, globalPos);
         },
+        activeSelection: _activeSelection == null ||
+                _activeSelection!.chapterUrl != _currentChapter.url
+            ? null
+            : (
+                paragraphIndex: _activeSelection!.paragraphIndex,
+                start: _activeSelection!.start,
+                end: _activeSelection!.end,
+              ),
+        selectionColor: palette.selectionColor,
         annotations: _annotations,
         chapterIndex: currentIndex,
         totalChapters: widget.chapters.length,
@@ -1707,6 +1929,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 页面落定：入场恢复提示 + 锚点/章节进度落库
   void _onPagedPageSettled(int page) {
+    // 翻页落定 → 清划词选区（设计稿：翻页/切章先 clearSel）
+    if (_activeSelection != null) _clearSelection();
     if (_pagedAnchorToastPending) {
       _pagedAnchorToastPending = false;
       ToastUtils.showInfo('已回到上次阅读位置', context: context);
@@ -1759,6 +1983,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 伴读入口（P4 换伴读面板；P1 沿用现有写作场景对话窗口）
   void _openCompanionChat() {
+    // 无划词入口：清掉可能残留的引用（划词「问 AI」走 _refreshReadingContext）
+    _refreshReadingContext();
     AgentChatLauncherEntry.open(context, scenarioId: ScenarioIds.writing);
   }
 
@@ -1941,6 +2167,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         .read(chapterMutationProvider.notifier)
         .markChapterAsRead(widget.novel.url, chapter.url));
     unawaited(_loadAnnotationsFor(chapter));
+    unawaited(_loadMarksFor(chapter));
     // 以新当前章为锚点重排预加载队列
     unawaited(_startPreloadingChapters());
 

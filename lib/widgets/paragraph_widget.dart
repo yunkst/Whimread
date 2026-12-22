@@ -54,6 +54,21 @@ class ParagraphWidget extends StatefulWidget {
   /// 正文颜色覆盖（阅读背景墨色；null = 跟随主题 + textBrightness）
   final Color? textColorOverride;
 
+  // ─── UI 2.0 P2 划词扩展（滚动/分页共用同一坐标口径）────────────
+
+  /// 划词选区：trim 后段落文本内的 [start, end) 偏移（null = 无选区）。
+  /// trim 坐标是存储口径（reader_marks.selStart/selEnd），本组件内部
+  /// 负责与 slice/trimText 渲染坐标互转。
+  final ({int start, int end})? selection;
+
+  /// 选区高亮背景色（随阅读背景取色；selection 非空时必须提供）
+  final Color? selectionColor;
+
+  /// 长按选句回调：[charOffset] 为 trim 后段落文本内的字符偏移
+  /// （TextPainter 换算收口在本组件），[globalPosition] 供菜单定位。
+  /// 非空时替代 [onLongPress]；揭示动画期间不触发。
+  final void Function(int charOffset, Offset globalPosition)? onLongPressAt;
+
   const ParagraphWidget({
     super.key,
     required this.paragraph,
@@ -72,6 +87,9 @@ class ParagraphWidget extends StatefulWidget {
     this.textAlign,
     this.trimText = true,
     this.textColorOverride,
+    this.selection,
+    this.selectionColor,
+    this.onLongPressAt,
   });
 
   /// 实际渲染的文本：trim 语义 + 切片截取（与分页引擎坐标同源）
@@ -85,6 +103,11 @@ class ParagraphWidget extends StatefulWidget {
     if (start <= 0 && end >= base.length) return base;
     return base.substring(start, end);
   }
+
+  /// 原文（trimText=false 时含分页补足的段首缩进）相对 trim 后文本的
+  /// 前导偏移：原文坐标 ↔ trim 坐标互转用
+  int get _leadingOffset =>
+      trimText ? 0 : paragraph.length - paragraph.trimLeft().length;
 
   /// 实际生效的正文样式（分页样式优先，滚动回落 bodyStyle）
   TextStyle get _effectiveStyle =>
@@ -122,6 +145,58 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
   void initState() {
     super.initState();
     _maybeStartReveal();
+  }
+
+  // ─── P2 划词：选区渲染坐标 + 长按落点换算 ─────────────────────
+
+  /// 划词选区（trim 坐标）→ 渲染文本坐标；与渲染区间无交集返回 null
+  ({int start, int end})? get _renderSelection {
+    final sel = widget.selection;
+    if (sel == null || widget.selectionColor == null) return null;
+    final String render = widget._renderText;
+    final int s = (sel.start + widget._leadingOffset - (widget.sliceStart ?? 0))
+        .clamp(0, render.length);
+    final int e = (sel.end + widget._leadingOffset - (widget.sliceStart ?? 0))
+        .clamp(0, render.length);
+    if (e <= s) return null;
+    return (start: s, end: e);
+  }
+
+  /// 长按落点（相对段落容器的局部坐标）→ trim 坐标字符偏移。
+  /// TextPainter 与渲染 Text 同 style/textScaler/宽度，所见即所测。
+  int _charOffsetAt(Offset localPosition, double boxWidth) {
+    final String render = widget._renderText;
+    final tp = TextPainter(
+      text: TextSpan(text: render, style: widget._effectiveStyle),
+      textDirection: TextDirection.ltr,
+      textAlign: widget.textAlign ?? TextAlign.start,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(
+        maxWidth: (boxWidth - ParagraphMetrics.containerPaddingH * 2)
+            .clamp(1.0, double.infinity),
+      );
+    final int raw = tp
+        .getPositionForOffset(localPosition -
+            const Offset(ParagraphMetrics.containerPaddingH,
+                ParagraphMetrics.containerPaddingV))
+        .offset;
+    tp.dispose();
+    final int inRender = raw.clamp(0, render.length);
+    return (inRender + (widget.sliceStart ?? 0) - widget._leadingOffset)
+        .clamp(0, widget.paragraph.trim().length);
+  }
+
+  void _handleLongPressStart(LongPressStartDetails details) {
+    if (widget.isEditMode) return;
+    // 揭示动画中的文本与 paragraph 不同步，不支持选句
+    final reveal = widget.revealNewText;
+    if (reveal != null && _hasStartedReveal) return;
+    final rb = context.findRenderObject();
+    if (rb is! RenderBox || !rb.hasSize) return;
+    widget.onLongPressAt?.call(
+      _charOffsetAt(details.localPosition, rb.size.width),
+      details.globalPosition,
+    );
   }
 
   @override
@@ -266,13 +341,19 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
     final reveal = widget.revealNewText;
     final isRevealing = reveal != null && _hasStartedReveal;
 
-    // 快路径：无揭示动画且无标注 → 单 Text 直出。Text.rich + WidgetSpan
-    // 嵌套只为承载揭示动画子文本与标注图标，却让每个段落多排一整遍
-    // 文本，是滚动/拼接帧的主要排版开销。结构与测高器
+    // 快路径：无揭示动画且无标注且无划词选区 → 单 Text 直出。Text.rich +
+    // WidgetSpan 嵌套只为承载揭示动画子文本与标注图标，却让每个段落多排
+    // 一整遍文本，是滚动/拼接帧的主要排版开销。结构与测高器
     // （ChapterBlockMeasurer）严格同构：body 样式 + 容器 padding。
-    if (!isRevealing && !hasAnnotation) {
+    if (!isRevealing && !hasAnnotation && _renderSelection == null) {
       return GestureDetector(
-        onLongPress: widget.onLongPress,
+        // opaque：长按段落右侧空白区也要能触发选句（句边界取不到有效句
+        // 时回调方自行忽略）
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: widget.onLongPressAt != null
+            ? _handleLongPressStart
+            : null,
+        onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
         child: Container(
           padding: const EdgeInsets.symmetric(
             vertical: ParagraphMetrics.containerPaddingV,
@@ -320,12 +401,34 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
             .copyWith(color: effectiveColor),
       );
     } else {
-      textChild = Text(
-        widget._renderText,
-        style: widget._effectiveStyle
-            .copyWith(color: effectiveColor),
-        textAlign: widget.textAlign,
-      );
+      final sel = _renderSelection;
+      if (sel != null) {
+        // 划词选区：三段 span，选中段加高亮背景（Text.rich 无圆角，近似设计）
+        final String render = widget._renderText;
+        textChild = Text.rich(
+          TextSpan(
+            style: widget._effectiveStyle.copyWith(color: effectiveColor),
+            children: [
+              if (sel.start > 0)
+                TextSpan(text: render.substring(0, sel.start)),
+              TextSpan(
+                text: render.substring(sel.start, sel.end),
+                style: TextStyle(backgroundColor: widget.selectionColor),
+              ),
+              if (sel.end < render.length)
+                TextSpan(text: render.substring(sel.end)),
+            ],
+          ),
+          textAlign: widget.textAlign,
+        );
+      } else {
+        textChild = Text(
+          widget._renderText,
+          style: widget._effectiveStyle
+              .copyWith(color: effectiveColor),
+          textAlign: widget.textAlign,
+        );
+      }
     }
 
     final paragraphWidget = Text.rich(
@@ -356,7 +459,11 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
-          onLongPress: widget.onLongPress,
+          behavior: HitTestBehavior.opaque,
+          onLongPressStart: widget.onLongPressAt != null
+              ? _handleLongPressStart
+              : null,
+          onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
           child: Container(
             padding: const EdgeInsets.symmetric(
               vertical: ParagraphMetrics.containerPaddingV,

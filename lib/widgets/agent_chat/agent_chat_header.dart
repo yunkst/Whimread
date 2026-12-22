@@ -217,7 +217,7 @@ class _ContextLine extends ConsumerWidget {
     } else {
       label.write('尚未选择小说 · 点击选择');
     }
-    return InkWell(
+    final Widget chip = InkWell(
       // 未选小说时显示"点击选择"提示；已选小说时仍可点开换书（picker 既可选也可切换）。
       onTap: () => _showNovelPicker(context, ref),
       child: Padding(
@@ -237,6 +237,53 @@ class _ContextLine extends ConsumerWidget {
           ),
         ]),
       ),
+    );
+
+    // 划词引用条（UI 2.0 P2）：选句「问 AI」带入的选中文字
+    final String? quote = readingCtx.quote;
+    if (quote == null || quote.isEmpty) return chip;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        chip,
+        const SizedBox(height: 4),
+        Container(
+          decoration: BoxDecoration(
+            color: colors.surface2,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 3, color: colors.accent2),
+              Expanded(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('选中',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: colors.accent2)),
+                      const SizedBox(height: 2),
+                      Text(
+                        '"$quote"',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5, height: 1.4, color: colors.inkSoft),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

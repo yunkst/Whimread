@@ -14,11 +14,16 @@ class ReadingContext {
   /// 语义，保持 null——create_side_story 依赖它判断真正的阅读态）
   final String? chapterUrl;
 
+  /// 划词引用（UI 2.0 P2）：选句菜单「问 AI」带入的选中文字。
+  /// 伴读对话头显示引用条；未划词时为 null。
+  final String? quote;
+
   const ReadingContext({
     this.novelTitle,
     this.chapterTitle,
     this.novelUrl,
     this.chapterUrl,
+    this.quote,
   });
 
   /// 是否有有效的阅读上下文

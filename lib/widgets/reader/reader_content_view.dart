@@ -31,6 +31,19 @@ class ReaderContentView extends StatefulWidget {
   final void Function(String chapterUrl, int index, String paragraph)?
       onParagraphLongPress;
 
+  // ─── UI 2.0 P2 划词（长按选句；与 onParagraphLongPress 互斥）────
+
+  /// 长按选句回调：[charOffset] 为 trim 后段落文本内的字符偏移
+  final void Function(String chapterUrl, int paragraphIndex, String paragraph,
+      int charOffset, Offset globalPosition)? onSentenceLongPress;
+
+  /// 当前选区（trim 坐标）查询：返回该段落是否处于选中态及范围
+  final ({int start, int end})? Function(
+      String chapterUrl, int paragraphIndex)? selectionProvider;
+
+  /// 选区高亮背景色（阅读背景 r-sel 色 / 滚动模式固定琥珀）
+  final Color? selectionColor;
+
   /// 揭示动画播完回调（父层据此撤销该段的旧文本占位与登记）
   final void Function(String chapterUrl, int index, String revealedText)?
       onParagraphRevealComplete;
@@ -52,6 +65,9 @@ class ReaderContentView extends StatefulWidget {
     required this.isEditMode,
     required this.isAutoScrolling,
     this.onParagraphLongPress,
+    this.onSentenceLongPress,
+    this.selectionProvider,
+    this.selectionColor,
     this.onParagraphRevealComplete,
     required this.onContentChanged,
     required this.scrollController,
@@ -218,10 +234,18 @@ class _ReaderContentViewState extends State<ReaderContentView> {
                     ? null
                     : (i, text) =>
                         widget.onParagraphRevealComplete!(chapterUrl, i, text),
-            onLongPress: widget.onParagraphLongPress == null
+            onLongPress: widget.onSentenceLongPress != null
                 ? null
-                : () =>
-                    widget.onParagraphLongPress!(chapterUrl, paragraphIndex, paragraph),
+                : (widget.onParagraphLongPress == null
+                    ? null
+                    : () => widget.onParagraphLongPress!(
+                        chapterUrl, paragraphIndex, paragraph)),
+            onLongPressAt: widget.onSentenceLongPress == null
+                ? null
+                : (offset, pos) => widget.onSentenceLongPress!(
+                    chapterUrl, paragraphIndex, paragraph, offset, pos),
+            selection: widget.selectionProvider?.call(chapterUrl, paragraphIndex),
+            selectionColor: widget.selectionColor,
           );
         },
       ),

@@ -84,6 +84,18 @@ class ReaderPageView extends StatefulWidget {
   /// 段落长按（P1 仍走整段标注 sheet）
   final void Function(int paragraphIndex)? onParagraphLongPress;
 
+  // ─── UI 2.0 P2 划词（长按选句；与 onParagraphLongPress 互斥）────
+
+  /// 长按选句回调：[charOffset] 为 trim 后段落文本内的字符偏移
+  final void Function(int paragraphIndex, int charOffset,
+      Offset globalPosition)? onSentenceLongPress;
+
+  /// 当前选区（本章内的段落序号 + trim 坐标；null = 无）
+  final ({int paragraphIndex, int start, int end})? activeSelection;
+
+  /// 选区高亮背景色（阅读背景 r-sel 色）
+  final Color? selectionColor;
+
   /// 段落标注（段序号 → 标注；染色 + 图标）
   final Map<int, ParagraphAnnotation> annotations;
 
@@ -107,6 +119,9 @@ class ReaderPageView extends StatefulWidget {
     this.onRequestNextChapter,
     this.onRequestPreviousChapter,
     this.onParagraphLongPress,
+    this.onSentenceLongPress,
+    this.activeSelection,
+    this.selectionColor,
     this.annotations = const {},
     this.chapterIndex = 0,
     this.totalChapters = 1,
@@ -587,6 +602,15 @@ class _ReaderPageViewState extends State<ReaderPageView>
     final double fontSize = widget.settings.fontSize;
     final List<Widget> children = <Widget>[];
     for (final ReaderPageSlice slice in page.slices) {
+      final ({int start, int end})? sliceSelection =
+          (widget.activeSelection != null &&
+                  widget.activeSelection!.paragraphIndex ==
+                      slice.paragraphIndex)
+              ? (
+                  start: widget.activeSelection!.start,
+                  end: widget.activeSelection!.end,
+                )
+              : null;
       children.add(ParagraphWidget(
         key: ValueKey(
             'pp_${widget.chapterKey}_${slice.paragraphIndex}_${slice.start}'),
@@ -601,9 +625,17 @@ class _ReaderPageViewState extends State<ReaderPageView>
         textAlign: align,
         textColorOverride: widget.palette.inkColor,
         hasAnnotation: widget.annotations.containsKey(slice.paragraphIndex),
-        onLongPress: widget.onParagraphLongPress == null
+        onLongPress: widget.onSentenceLongPress != null
             ? null
-            : () => widget.onParagraphLongPress!(slice.paragraphIndex),
+            : (widget.onParagraphLongPress == null
+                ? null
+                : () => widget.onParagraphLongPress!(slice.paragraphIndex)),
+        onLongPressAt: widget.onSentenceLongPress == null
+            ? null
+            : (offset, pos) =>
+                widget.onSentenceLongPress!(slice.paragraphIndex, offset, pos),
+        selection: sliceSelection,
+        selectionColor: widget.selectionColor,
       ));
     }
     if (children.isEmpty) children.add(const SizedBox.shrink());
