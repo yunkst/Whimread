@@ -1,73 +1,342 @@
+/// 阅读器底栏（UI 2.0，design/ui-redesign-v4.html · 05 阅读器·菜单态）
+///
+/// 章节滑杆（拖动跳章）+ 五件套中的四项：目录 / 日夜 / Aa / 伴读。
+/// 书签随 P2 书签表一起上。配色跟随阅读背景，浮于正文之上。
+library;
+
 import 'package:flutter/material.dart';
 
-/// ReaderBottomBar - 阅读器底部导航栏
-///
-/// 职责：
-/// - 显示章节切换按钮
-/// - 显示当前章节进度
-/// - 固定在屏幕底部
-///
-/// 交互：
-/// - 支持上一章/下一章切换
-/// - 禁用状态自动处理
+import '../../core/constants/app_motion.dart';
+import '../../core/constants/app_spacing.dart';
+import '../../core/theme/reader_palette.dart';
+
+/// 底栏
 class ReaderBottomBar extends StatelessWidget {
+  /// 当前章序号（0 基）
   final int currentIndex;
+
+  /// 章节总数
   final int totalChapters;
-  final bool hasPrevious;
-  final bool hasNext;
-  final VoidCallback onPreviousChapter;
-  final VoidCallback onNextChapter;
+
+  /// 阅读背景（配色）
+  final ReaderBackground palette;
+
+  /// 滑杆拖动/松手跳章
+  final ValueChanged<int> onChapterSelected;
+
+  /// 目录
+  final VoidCallback onToc;
+
+  /// 日/夜切换
+  final VoidCallback onToggleNight;
+
+  /// 当前背景是否为深色（夜间按钮图标切换）
+  final bool isDarkBackground;
+
+  /// Aa 设置面板
+  final VoidCallback onSettings;
+
+  /// 伴读
+  final VoidCallback onCompanion;
 
   const ReaderBottomBar({
     super.key,
     required this.currentIndex,
     required this.totalChapters,
-    required this.hasPrevious,
-    required this.hasNext,
-    required this.onPreviousChapter,
-    required this.onNextChapter,
+    required this.palette,
+    required this.onChapterSelected,
+    required this.onToc,
+    required this.onToggleNight,
+    required this.isDarkBackground,
+    required this.onSettings,
+    required this.onCompanion,
   });
 
   @override
   Widget build(BuildContext context) {
+    final Color ink = palette.inkColor;
+    final Color inkDim = palette.inkDimColor;
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Theme.of(context).shadowColor.withValues(alpha: 0.1),
-            blurRadius: 4,
-            offset: const Offset(0, -2),
-          ),
-        ],
+        color: palette.barColor,
+        border: Border(top: BorderSide(color: palette.lineColor)),
       ),
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16.0,
-            vertical: 8.0,
-          ),
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 章节滑杆
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 2),
+              child: Row(
+                children: [
+                  Text(
+                    '${currentIndex + 1} 章',
+                    style: TextStyle(fontSize: 11, color: inkDim),
+                  ),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape:
+                            const RoundSliderThumbShape(enabledThumbRadius: 7),
+                        overlayShape:
+                            const RoundSliderOverlayShape(overlayRadius: 14),
+                        activeTrackColor: ink.withValues(alpha: 0.7),
+                        inactiveTrackColor: palette.lineColor,
+                        thumbColor: ink,
+                        overlayColor: ink.withValues(alpha: 0.12),
+                      ),
+                      child: Slider(
+                        value: totalChapters <= 1
+                            ? 0
+                            : (currentIndex / (totalChapters - 1))
+                                .clamp(0.0, 1.0),
+                        onChanged: totalChapters <= 1
+                            ? null
+                            : (v) => onChapterSelected(
+                                (v * (totalChapters - 1)).round()),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '$totalChapters 章',
+                    style: TextStyle(fontSize: 11, color: inkDim),
+                  ),
+                ],
+              ),
+            ),
+            // 五件套（书签 P2 上）
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.sm, 0, AppSpacing.sm, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _BarAction(
+                    icon: Icons.format_list_bulleted_rounded,
+                    label: '目录',
+                    ink: ink,
+                    inkDim: inkDim,
+                    onTap: onToc,
+                  ),
+                  _BarAction(
+                    icon: isDarkBackground
+                        ? Icons.light_mode_rounded
+                        : Icons.dark_mode_rounded,
+                    label: isDarkBackground ? '日间' : '夜间',
+                    ink: ink,
+                    inkDim: inkDim,
+                    onTap: onToggleNight,
+                  ),
+                  _BarAction(
+                    icon: Icons.text_fields_rounded,
+                    label: '设置',
+                    textGlyph: 'Aa',
+                    ink: ink,
+                    inkDim: inkDim,
+                    onTap: onSettings,
+                  ),
+                  _BarAction(
+                    icon: Icons.auto_awesome_rounded,
+                    label: '伴读',
+                    amber: true,
+                    ink: ink,
+                    inkDim: inkDim,
+                    onTap: onCompanion,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 底栏按钮（图标 + 小字）
+class _BarAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color ink;
+  final Color inkDim;
+  final VoidCallback onTap;
+  final bool amber;
+  final String? textGlyph; // 「Aa」字形按钮
+
+  const _BarAction({
+    required this.icon,
+    required this.label,
+    required this.ink,
+    required this.inkDim,
+    required this.onTap,
+    this.amber = false,
+    this.textGlyph,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final Color tone = amber ? ink : inkDim;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 64,
+        height: 46,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: 20,
+              child: textGlyph != null
+                  ? Text(
+                      textGlyph!,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                        color: tone,
+                        letterSpacing: -0.5,
+                      ),
+                    )
+                  : Icon(icon, size: 20, color: tone),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10,
+                color: amber ? ink : inkDim,
+                fontWeight: amber ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏（返回 / 章名 / 更多）。UI 2.0：章名居中 + 百分比小字。
+class ReaderTopBar extends StatelessWidget {
+  final ReaderBackground palette;
+  final String chapterTitle;
+  final String bookTitle;
+  final int chapterPercent;
+  final VoidCallback onBack;
+  final VoidCallback onMore;
+
+  const ReaderTopBar({
+    super.key,
+    required this.palette,
+    required this.chapterTitle,
+    required this.bookTitle,
+    required this.chapterPercent,
+    required this.onBack,
+    required this.onMore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final Color ink = palette.inkColor;
+    final Color inkDim = palette.inkDimColor;
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.barColor,
+        border: Border(bottom: BorderSide(color: palette.lineColor)),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 48,
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              ElevatedButton.icon(
-                onPressed: hasPrevious ? onPreviousChapter : null,
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('上一章'),
+              IconButton(
+                icon: Icon(Icons.arrow_back_rounded, size: 22, color: ink),
+                onPressed: onBack,
               ),
-              Text(
-                '${currentIndex + 1}/$totalChapters',
-                style: const TextStyle(fontSize: 14),
-              ),
-              ElevatedButton.icon(
-                onPressed: hasNext ? onNextChapter : null,
-                icon: const Icon(Icons.arrow_forward),
-                label: const Text('下一章'),
-                style: ElevatedButton.styleFrom(
-                  iconAlignment: IconAlignment.end,
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      chapterTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: ink),
+                    ),
+                    Text(
+                      '《$bookTitle》 · $chapterPercent%',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 10.5, color: inkDim),
+                    ),
+                  ],
                 ),
               ),
+              IconButton(
+                icon: Icon(Icons.more_horiz_rounded, size: 22, color: ink),
+                onPressed: onMore,
+              ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 沉浸态底部的「伴读」胶囊（替代旧 AI 悬浮球在阅读器内的职责）
+class ReaderCompanionPeek extends StatelessWidget {
+  final ReaderBackground palette;
+  final VoidCallback onTap;
+
+  const ReaderCompanionPeek({
+    super.key,
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Material(
+        color: palette.barColor,
+        shape: const StadiumBorder(
+          side: BorderSide(width: 0.5),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          child: AnimatedContainer(
+            duration: AppMotion.fast,
+            curve: AppMotion.emphasized,
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    size: 13, color: palette.highlightColor),
+                const SizedBox(width: 5),
+                Text(
+                  '伴读',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.inkColor.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

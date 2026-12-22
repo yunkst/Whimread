@@ -37,12 +37,17 @@ import '../widgets/reader/reader_chapter_segment.dart'; // 正文分段/扁平�
 import '../widgets/reader/paragraph_metrics.dart'; // 段落排版度量（测高取宽）
 import '../widgets/reader/chapter_block_measurer.dart'; // 拼接章节 TextPainter 测高
 import '../widgets/reader/reader_scroll_controller.dart'; // 同帧滚动补偿
-import '../widgets/reader_settings_dialog.dart'; // 阅读设置合并对话框（字体大小/文字亮度/滚动速度）
 import '../widgets/theme_mode_dialog.dart'; // 主题模式选择对话框（亮色/暗色/跟随系统）
 import '../widgets/reader_action_buttons.dart'; // 新增导入
 import '../widgets/reader/reader_app_bar.dart'; // ReaderAppBar组件
-import '../widgets/reader/reader_bottom_bar.dart'; // ReaderBottomBar组件
+import '../widgets/reader/reader_bottom_bar.dart'; // UI 2.0 底栏/顶栏/伴读胶囊
 import '../widgets/reader/reader_content_view.dart'; // ReaderContentView组件
+import '../widgets/reader/reader_page_view.dart'; // UI 2.0 分页表面
+import '../widgets/reader/reader_settings_sheet.dart'; // UI 2.0 Aa 设置面板
+import '../widgets/reader/reader_toc_drawer.dart'; // UI 2.0 目录抽屉
+import '../core/theme/reader_palette.dart'; // 阅读背景（独立于 App 主题）
+import '../models/reader_display_settings.dart'; // 阅读显示设置（Aa 面板）
+import '../models/reading_anchor.dart'; // 章内阅读位置锚点
 import '../widgets/reader/reader_error_view.dart'; // ReaderErrorView组件
 import '../utils/toast_utils.dart';
 import '../controllers/reader_content_controller.dart';
@@ -52,6 +57,7 @@ import '../utils/error_helper.dart';
 import '../utils/reading_anchor_math.dart';
 // Riverpod Providers
 import '../core/providers/services/network_service_providers.dart';
+import '../core/providers/bookshelf_mutation_provider.dart';
 import '../core/providers/chapter_mutation_provider.dart';
 import '../core/providers/database_providers.dart';
 import '../core/providers/reader_settings_state.dart';
@@ -137,6 +143,62 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   // ========== 沉浸模式（点击正文切换 UI 显隐） ==========
   bool _isChromeVisible = true;
+
+  // ========== UI 2.0 分页模式 ==========
+  /// 分页表面控制器（锚点换算 / 程序化跳页）
+  final ReaderPageViewController _pageCtrl = ReaderPageViewController();
+
+  /// 入场锚点（继续阅读恢复；仅分页模式消费，滚动模式走 concat 恢复）
+  ReadingAnchor? _pagedInitialAnchor;
+
+  /// 入场恢复提示待展示（首次页面落定时弹出，与滚动模式文案一致）
+  bool _pagedAnchorToastPending = false;
+
+  /// 回退切章后跳到末页（上一章的最后一页），onPagesReady 时消费
+  bool _pagedJumpLastOnReady = false;
+
+  /// 分页系统栏配色只应用一次（背景切换/日夜切换时再应用）
+  bool _pagedSystemChromeApplied = false;
+
+  /// build 时同步（deactivate 兜底写锚点按此分流）
+  bool _isPagedMode = false;
+
+  /// 有效显示设置（per-novel 覆盖 ⊕ 全局默认；加载未完成回落内置默认）
+  ReaderDisplaySettings get _effectiveDisplaySettings =>
+      ref.read(readerSettingsStateNotifierProvider).valueOrNull
+          ?.effective(widget.novel.url) ??
+      const ReaderDisplaySettings();
+
+  /// 入场锚点装载（分页模式恢复入口；滚动模式忽略此字段）
+  Future<void> _loadPagedInitialAnchor() async {
+    try {
+      final anchor = await ref
+          .read(novelRepositoryProvider)
+          .getLastReadAnchor(widget.novel.url);
+      if (!mounted || anchor == null) return;
+      if (anchor.chapterUrl != widget.chapter.url) return;
+      setState(() {
+        _pagedInitialAnchor = anchor;
+        _pagedAnchorToastPending = true;
+      });
+    } catch (e) {
+      LoggerService.instance.w(
+        '分页入场锚点读取失败: $e',
+        category: LogCategory.ui,
+        tags: ['reader', 'anchor', 'paged'],
+      );
+    }
+  }
+
+  /// 应用分页模式的系统栏配色（状态栏图标随阅读背景明暗）
+  void _applyPagedSystemChrome(ReaderBackground bg) {
+    SystemChrome.setSystemUIOverlayStyle(bg.systemOverlayStyle.copyWith(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: bg.bgColor,
+      systemNavigationBarIconBrightness:
+          bg.isDark ? Brightness.light : Brightness.dark,
+    ));
+  }
 
   /// 工具栏/底栏覆盖层淡入淡出时长
   static const Duration _chromeFadeDuration = Duration(milliseconds: 150);
@@ -230,6 +292,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     });
 
     _loadInitialContent();
+    // 分页模式入场锚点（滚动模式无副作用：字段不被消费）
+    unawaited(_loadPagedInitialAnchor());
   }
 
   /// 首次加载章节内容
@@ -265,6 +329,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final anchor = _concat.lastReadingAnchor;
       if (anchor != null) {
         unawaited(_concat.writeReadingAnchor(anchor));
+      }
+    }
+    // 分页模式兜底：当前页锚点落库（滚动路径由上方 concat 兜底负责）
+    if (_isPagedMode) {
+      final anchor = _pageCtrl.currentAnchor(_currentChapter.url);
+      if (anchor != null) {
+        unawaited(ref
+            .read(novelRepositoryProvider)
+            .updateLastReadAnchor(widget.novel.url, anchor));
       }
     }
     super.deactivate();
@@ -573,7 +646,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void _handleMenuAction(String action) {
     switch (action) {
       case 'reader_settings':
-        _showReaderSettingsDialog();
+        _showReaderSettingsSheet();
+        break;
+      case 'annotation_rewrite':
+        _startAnnotationRewrite();
         break;
       case 'theme_mode':
         _showThemeModeDialog();
@@ -993,61 +1069,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   ///
   /// 由 [AgentFloatingShell] 通过 overrideChild 渲染（仅本章节有标注时）。
   /// 角标数量 = `_annotations.length`，让用户一眼看到有几条待消化批注。
-  Widget _buildRewriteFabChild() {
-    final appColors = context.appColors;
-    final badgeBackground = Theme.of(context).colorScheme.surface;
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.center,
-      children: [
-        if (_isRewriteRunning)
-          SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.4,
-              valueColor:
-                  AlwaysStoppedAnimation<Color>(appColors.agentOnBrand),
-            ),
-          )
-        else
-          Icon(
-            Icons.auto_fix_high,
-            color: appColors.agentOnBrand,
-            size: 22,
-          ),
-        Positioned(
-          right: -6,
-          top: -6,
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: badgeBackground,
-              borderRadius: BorderRadius.circular(9),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: 2,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-            child: Text(
-              '${_annotations.length}',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.0,
-                fontWeight: FontWeight.w700,
-                color: appColors.agentAccent,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+
 
   /// 顶部 banner：重写成功后短暂展示，可一键打开版本历史还原
   Widget _buildRewriteBanner(BuildContext context) {
@@ -1105,32 +1127,43 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
-  // 显示阅读设置对话框（合并字体大小、文字亮度、滚动速度）
-  void _showReaderSettingsDialog() {
-    showDialog(
+  // 显示阅读设置面板（UI 2.0 Aa 面板：即改即见 + 按书记忆）
+  void _showReaderSettingsSheet() {
+    final notifier = ref.read(readerSettingsStateNotifierProvider.notifier);
+    showReaderSettingsSheet(
       context: context,
-      barrierDismissible: false, // 禁用空白区域点击关闭
-      builder: (context) => ReaderSettingsDialog(
-        initialFontSize: _fontSize,
-        initialTextBrightness: _textBrightness,
-        initialScrollSpeed: _scrollSpeed,
-        onConfirm: ({
-          required double fontSize,
-          required double textBrightness,
-          required double scrollSpeed,
-        }) async {
-          final notifier =
-              ref.read(readerSettingsStateNotifierProvider.notifier);
-          // 字体大小
-          await notifier.setFontSize(fontSize);
-          // 文字亮度
-          await notifier.setTextBrightness(textBrightness);
-          // 滚动速度
-          await notifier.setScrollSpeed(scrollSpeed);
-          // 速度改变后重新启动自动滚动以应用新速度（Mixin方法）
-          startAutoScroll();
-        },
-      ),
+      settings: _effectiveDisplaySettings,
+      hasNovelOverride: ref
+              .read(readerSettingsStateNotifierProvider)
+              .valueOrNull
+              ?.hasNovelOverride(widget.novel.url) ??
+          false,
+      onChanged: (next) async {
+        await notifier.setForNovel(widget.novel.url, next);
+        // 背景/日夜变化 → 系统栏配色跟随
+        _pagedSystemChromeApplied = true;
+        _applyPagedSystemChrome(next.background);
+      },
+      onReset: () async {
+        await notifier.resetNovel(widget.novel.url);
+        if (mounted) {
+          ToastUtils.showSuccess('已恢复默认排版', context: context);
+        }
+      },
+      onSaveAsDefault: () async {
+        await notifier.saveAsDefault(widget.novel.url);
+        if (mounted) {
+          ToastUtils.showSuccess('已设为默认 · 新书沿用这套设置', context: context);
+        }
+      },
+      // 滚动模式独有参数（Aa 面板「翻页」页签在滚动模式下展示）
+      scrollSpeed: _scrollSpeed,
+      textBrightness: _textBrightness,
+      onScrollSpeedChanged: (v) async {
+        await notifier.setScrollSpeed(v);
+        startAutoScroll(); // 速度改变后重启自动滚动以应用（Mixin 方法）
+      },
+      onTextBrightnessChanged: (v) => notifier.setTextBrightness(v),
     );
   }
 
@@ -1180,6 +1213,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // ⭐ 关键修复：监听章节内容状态，确保内容加载后UI重建（修复空白页面问题）
     final contentState = ref.watch(chapterContentStateNotifierProvider);
 
+    // UI 2.0 显示设置（per-novel ⊕ 全局；加载未完成回落内置默认）
+    final ReaderDisplaySettings displaySettings = ref.watch(
+            readerSettingsStateNotifierProvider).valueOrNull
+        ?.effective(widget.novel.url) ??
+        const ReaderDisplaySettings();
+    final bool isPaged =
+        !isEditMode && displaySettings.pageMode != ReaderPageMode.scroll;
+    _isPagedMode = isPaged;
+    // 分页系统栏配色（每会话一次；背景切换时由设置回调再应用）
+    if (isPaged && !_pagedSystemChromeApplied) {
+      _pagedSystemChromeApplied = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _applyPagedSystemChrome(displaySettings.background);
+      });
+    }
+
     // 监听内容变化 → agent 写库时 diff 段落并登记待揭示
     ref.listen<ChapterContentState>(
       chapterContentStateNotifierProvider,
@@ -1196,14 +1245,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // 只在状态“落定”后的帧边界执行（要么 isLoading=true、要么内容已与当前章
     // 一致），天然规避中间态。每帧重复调用幂等。块变更经拼接控制器的显式
     // 方法完成（不再直接改写 State 成员）。
-    _concat.syncCurrentBlockFrom(contentState);
+    // UI 2.0：分页模式绕过拼接引擎（不走 concat/几何缓存）。
+    if (!isPaged) {
+      _concat.syncCurrentBlockFrom(contentState);
+    }
 
-    // 正文分段：阅读模式 = 全部已拼接章节；编辑模式 = 仅当前章
-    final segments = _buildSegments(isEditMode);
-
-    // 有标注时 AI 悬浮按钮自动切换为「按标注重写」入口（点击启动改写并打开
-    // 对话窗口查看过程）；无标注时保持默认「打开写作对话」行为。
-    final hasAnnotations = _annotations.isNotEmpty;
+    // 正文分段：阅读模式 = 全部已拼接章节；编辑模式 = 仅当前章（分页模式不需要）
+    final segments = isPaged
+        ? const <ReaderChapterSegment>[]
+        : _buildSegments(isEditMode);
 
     // 本章番外角标数据：按宿主小说分桶的章 → 番外数映射（番外创建/删除后
     // sideStorySignalProvider bump 自动重查）。用动态 [_currentChapter.url]
@@ -1212,24 +1262,31 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ref.watch(sideStoryCountsProvider(widget.novel.url));
     _sideStoryCounts = sideStoryCountsAsync.valueOrNull ?? const {};
 
-    return AgentFloatingShell(
-      scenarioId: ScenarioIds.writing,
-      showFloatingButton: _isChromeVisible,
-      overrideChild: hasAnnotations ? _buildRewriteFabChild() : null,
-      overrideOnTap: hasAnnotations ? _startAnnotationRewrite : null,
-      child: Scaffold(
-        // 顶栏不用 Scaffold.appBar 而以悬浮覆盖层呈现（见 _buildBody）：
-        // Scaffold.appBar 显隐会推挤 body 导致正文抖动，覆盖层不动正文布局
-        body: _buildBody(context, isEditMode, segments, contentState),
-        floatingActionButton:
-            (contentState.content.isEmpty || !_isChromeVisible)
-                ? null
-                : ReaderActionButtons(
-                    isAutoScrolling: isAutoScrolling, // Mixin getter
-                    isAutoScrollPaused: isAutoScrollPaused, // Mixin getter
-                    onToggleAutoScroll: toggleAutoScroll, // Mixin method
-                  ),
+    // 分页系统栏配色已在 build 头部应用；这里按模式装配主体与 FAB。
+    return Scaffold(
+      // 顶栏不用 Scaffold.appBar 而以悬浮覆盖层呈现（见 _buildBody）：
+      // Scaffold.appBar 显隐会推挤 body 导致正文抖动，覆盖层不动正文布局
+      // UI 2.0 分页模式：阅读背景独立于 App 主题，Scaffold 底色随背景
+      backgroundColor:
+          isPaged ? displaySettings.background.bgColor : null,
+      body: _buildBody(
+        context,
+        isEditMode,
+        segments,
+        contentState,
+        displaySettings: displaySettings,
+        isPaged: isPaged,
       ),
+      // 自动滚动按钮：仅滚动模式显示（UI 2.0 里自动滚动并入滚动模式）
+      floatingActionButton: isPaged
+          ? null
+          : (contentState.content.isEmpty || !_isChromeVisible)
+              ? null
+              : ReaderActionButtons(
+                  isAutoScrolling: isAutoScrolling, // Mixin getter
+                  isAutoScrollPaused: isAutoScrollPaused, // Mixin getter
+                  onToggleAutoScroll: toggleAutoScroll, // Mixin method
+                ),
     );
   }
 
@@ -1242,12 +1299,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   ///
   /// 正文（含加载/错误态）永远全屏铺满；工具栏/底栏为悬浮覆盖层，
   /// 显隐只做淡入淡出——正文布局不随沉浸切换移动（修复抖动）。
+  /// UI 2.0：分页模式走 [_buildPagedBody]（独立 chrome 配色与交互）。
   Widget _buildBody(
     BuildContext context,
     bool isEditMode,
     List<ReaderChapterSegment> segments,
-    ChapterContentState contentState,
-  ) {
+    ChapterContentState contentState, {
+    required ReaderDisplaySettings displaySettings,
+    required bool isPaged,
+  }) {
+    if (isPaged) {
+      return _buildPagedBody(context, contentState, displaySettings);
+    }
+    // 有标注时菜单展示「按标注重写」（替代旧改写悬浮球）
+    final bool hasAnnotations = _annotations.isNotEmpty;
     Widget content;
     if (contentState.isLoading) {
       content = const Center(child: CircularProgressIndicator());
@@ -1360,7 +1425,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               }),
             ),
           ),
-        // 底部章节切换栏（悬浮覆盖层，随沉浸显隐淡入淡出，不推动正文）
+        // 底部章节切换栏（滚动模式沿用旧版「上一章 / N / 下一章」条）
         Positioned(
           left: 0,
           right: 0,
@@ -1370,13 +1435,50 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             child: AnimatedOpacity(
               opacity: _isChromeVisible ? 1.0 : 0.0,
               duration: _chromeFadeDuration,
-              child: ReaderBottomBar(
-                currentIndex: currentIndex,
-                totalChapters: widget.chapters.length,
-                hasPrevious: hasPrevious,
-                hasNext: hasNext,
-                onPreviousChapter: _goToPreviousChapter,
-                onNextChapter: _goToNextChapter,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Theme.of(context)
+                          .shadowColor
+                          .withValues(alpha: 0.1),
+                      blurRadius: 4,
+                      offset: const Offset(0, -2),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16.0, vertical: 8.0),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: hasPrevious
+                              ? _goToPreviousChapter
+                              : null,
+                          icon: const Icon(Icons.arrow_back),
+                          label: const Text('上一章'),
+                        ),
+                        Text(
+                          '${currentIndex + 1}/${widget.chapters.length}',
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        ElevatedButton.icon(
+                          onPressed:
+                              hasNext ? _goToNextChapter : null,
+                          icon: const Icon(Icons.arrow_forward),
+                          label: const Text('下一章'),
+                          style: ElevatedButton.styleFrom(
+                            iconAlignment: IconAlignment.end,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1397,6 +1499,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 currentChapter: _currentChapter,
                 chapters: widget.chapters,
                 isEditMode: isEditMode,
+                showAnnotationRewrite: hasAnnotations,
                 sideStoryCount:
                     _sideStoryCounts[_currentChapter.url] ?? 0,
                 onSideStoryTap: _openSideStoryList,
@@ -1412,6 +1515,306 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ),
         ),
       ],
+    );
+  }
+
+  // ========== UI 2.0 分页模式 ==========
+
+  /// 分页正文段落（当前章内容 → 段落列表；加载/错误态由外层分支处理）
+  List<String> _pagedParagraphs(ChapterContentState contentState) =>
+      contentState.content.isEmpty
+          ? const <String>[]
+          : ReaderChapterSegment.splitParagraphs(contentState.content);
+
+  /// 分页模式主体：分页表面 + 顶/底栏覆盖层 + 沉浸态伴读胶囊。
+  /// 配色全部取自阅读背景（独立于 App 主题）。
+  Widget _buildPagedBody(
+    BuildContext context,
+    ChapterContentState contentState,
+    ReaderDisplaySettings settings,
+  ) {
+    final ReaderBackground palette = settings.background;
+    final int currentIndex =
+        _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
+
+    final Widget content;
+    if (contentState.isLoading) {
+      content = const Center(child: CircularProgressIndicator());
+    } else if (contentState.errorMessage.isNotEmpty) {
+      content = ReaderErrorView(
+        errorMessage: contentState.errorMessage,
+        onRetry: () => _loadChapterContent(resetScrollPosition: false),
+      );
+    } else if (contentState.content.trim().isEmpty) {
+      content = ReaderErrorView(
+        errorMessage: '章节内容为空，请尝试刷新或联系开发者',
+        onRetry: () =>
+            _loadChapterContent(resetScrollPosition: false, forceRefresh: true),
+      );
+    } else {
+      content = ReaderPageView(
+        rawParagraphs: _pagedParagraphs(contentState),
+        settings: settings,
+        palette: palette,
+        pageInsets: EdgeInsets.fromLTRB(
+          settings.pageMargin,
+          MediaQuery.paddingOf(context).top + 52,
+          settings.pageMargin,
+          64,
+        ),
+        chapterKey: _currentChapter.url,
+        initialAnchor: _pagedInitialAnchor,
+        onPagesReady: (pageCount) {
+          // 回退切章：落在本章最后一页
+          if (_pagedJumpLastOnReady) {
+            _pagedJumpLastOnReady = false;
+            _pageCtrl.jumpToPage(pageCount - 1);
+          }
+        },
+        onPageSettled: _onPagedPageSettled,
+        onCenterTap: _toggleChrome,
+        onRequestNextChapter: _goToNextChapter,
+        onRequestPreviousChapter: () {
+          final int index = _currentChapterIndex;
+          if (index > 0) {
+            _pagedJumpLastOnReady = true;
+            _navigateToChapter(widget.chapters[index - 1]);
+          } else {
+            ToastUtils.showInfo('已经是第一章了', context: context);
+          }
+        },
+        onParagraphLongPress: (int paragraphIndex) {
+          final List<String> paragraphs =
+              _pagedParagraphs(contentState);
+          if (paragraphIndex >= 0 && paragraphIndex < paragraphs.length) {
+            _showAnnotationEditor(
+              _currentChapter.url,
+              paragraphIndex,
+              paragraphs[paragraphIndex],
+            );
+          }
+        },
+        annotations: _annotations,
+        chapterIndex: currentIndex,
+        totalChapters: widget.chapters.length,
+        controller: _pageCtrl,
+      );
+    }
+
+    // 工具栏可见时顶部提示避让（与滚动模式同款逻辑）
+    final double topTipOffset =
+        _isChromeVisible ? MediaQuery.paddingOf(context).top + 60 : 8.0;
+
+    return Stack(
+      children: [
+        Positioned.fill(child: content),
+        // 「已按标注重写」banner（重写成功提示，与滚动模式同款）
+        if (_showRewriteBanner)
+          Positioned(
+            top: topTipOffset,
+            left: 16,
+            right: 16,
+            child: _buildRewriteBanner(context),
+          ),
+        // 沉浸态「伴读」胶囊（替代旧 AI 悬浮球在阅读器内的职责）
+        if (!_isChromeVisible && !contentState.isLoading)
+          Positioned(
+            bottom: MediaQuery.paddingOf(context).bottom + 10,
+            left: 0,
+            right: 0,
+            child: ReaderCompanionPeek(
+              palette: palette,
+              onTap: _openCompanionChat,
+            ),
+          ),
+        // 底栏覆盖层（滑杆 + 目录/日夜/Aa/伴读）
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            ignoring: !_isChromeVisible,
+            child: AnimatedOpacity(
+              opacity: _isChromeVisible ? 1.0 : 0.0,
+              duration: _chromeFadeDuration,
+              child: ReaderBottomBar(
+                currentIndex: currentIndex,
+                totalChapters: widget.chapters.length,
+                palette: palette,
+                onChapterSelected: (int index) {
+                  if (index != _currentChapterIndex &&
+                      index >= 0 &&
+                      index < widget.chapters.length) {
+                    _navigateToChapter(widget.chapters[index]);
+                  }
+                },
+                onToc: () => _openToc(settings),
+                onToggleNight: _toggleReaderNight,
+                isDarkBackground: palette.isDark,
+                onSettings: _showReaderSettingsSheet,
+                onCompanion: _openCompanionChat,
+              ),
+            ),
+          ),
+        ),
+        // 顶栏覆盖层（返回 / 章名 / 更多）
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            ignoring: !_isChromeVisible,
+            child: AnimatedOpacity(
+              opacity: _isChromeVisible ? 1.0 : 0.0,
+              duration: _chromeFadeDuration,
+              child: ReaderTopBar(
+                palette: palette,
+                chapterTitle: _currentChapter.title,
+                bookTitle: widget.novel.title,
+                chapterPercent: _pagedChapterPercent,
+                onBack: () => Navigator.of(context).maybePop(),
+                onMore: _showReaderMenu,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 全书阅读百分比（章序 + 章内页比例），顶栏与进度线共用口径
+  int get _pagedChapterPercent {
+    final int index = _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
+    final int total = widget.chapters.length;
+    if (total <= 1) return 100;
+    final int pageCount = _pageCtrl.pageCount;
+    final double inChapter =
+        pageCount <= 0 ? 0 : (_pageCtrl.currentPage + 1) / pageCount;
+    return (((index + inChapter) / total) * 100).round().clamp(0, 100);
+  }
+
+  /// 页面落定：入场恢复提示 + 锚点/章节进度落库
+  void _onPagedPageSettled(int page) {
+    if (_pagedAnchorToastPending) {
+      _pagedAnchorToastPending = false;
+      ToastUtils.showInfo('已回到上次阅读位置', context: context);
+    }
+    final anchor = _pageCtrl.currentAnchor(_currentChapter.url);
+    if (anchor != null) {
+      unawaited(ref
+          .read(novelRepositoryProvider)
+          .updateLastReadAnchor(widget.novel.url, anchor));
+    }
+    final int index = _currentChapterIndex;
+    if (index >= 0) {
+      unawaited(ref
+          .read(bookshelfMutationProvider.notifier)
+          .updateReadProgress(widget.novel.url, index));
+    }
+  }
+
+  /// 目录抽屉 → 跳章
+  Future<void> _openToc(ReaderDisplaySettings settings) async {
+    final int index =
+        _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
+    final int? selected = await showReaderTocDrawer(
+      context: context,
+      palette: settings.background,
+      chapters: widget.chapters,
+      currentIndex: index,
+    );
+    if (!mounted || selected == null) return;
+    if (selected >= 0 &&
+        selected < widget.chapters.length &&
+        selected != index) {
+      _navigateToChapter(widget.chapters[selected]);
+    }
+  }
+
+  /// 日/夜切换：深色背景 → 纸白；浅色背景 → 夜间（P1 固定夜间为夜色，
+  /// 「记住上次夜色」随后续打磨）
+  Future<void> _toggleReaderNight() async {
+    final ReaderDisplaySettings current = _effectiveDisplaySettings;
+    final ReaderBackground next = current.background.isDark
+        ? ReaderBackground.paper
+        : ReaderBackground.night;
+    await ref
+        .read(readerSettingsStateNotifierProvider.notifier)
+        .setForNovel(widget.novel.url, current.copyWith(background: next));
+    _pagedSystemChromeApplied = true;
+    _applyPagedSystemChrome(next);
+  }
+
+  /// 伴读入口（P4 换伴读面板；P1 沿用现有写作场景对话窗口）
+  void _openCompanionChat() {
+    AgentChatLauncherEntry.open(context, scenarioId: ScenarioIds.writing);
+  }
+
+  /// 分页模式「更多」菜单（与顶栏菜单同源动作；按标注重写按条件展示）
+  void _showReaderMenu() {
+    final bool hasAnnotations = _annotations.isNotEmpty;
+    showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        MediaQuery.sizeOf(context).width - 16,
+        MediaQuery.paddingOf(context).top + 56,
+        16,
+        0,
+      ),
+      color: context.appColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      items: [
+        _menuItem('refresh', Icons.refresh, '刷新章节'),
+        _menuItem('version_history', Icons.history, '版本历史'),
+        _menuItem('create_snapshot', Icons.camera_alt_outlined, '创建快照'),
+        _menuItem('side_story', Icons.auto_stories, '本章番外'),
+        if (hasAnnotations)
+          _menuItem('annotation_rewrite', Icons.auto_fix_high, '按标注重写'),
+        _menuItem('edit_mode', Icons.edit_outlined, '编辑模式（转到滚动）'),
+        _menuItem('reader_settings', Icons.tune, '阅读设置'),
+      ],
+    ).then((String? action) {
+      if (!mounted || action == null) return;
+      switch (action) {
+        case 'refresh':
+          _refreshChapter();
+        case 'version_history':
+          _showVersionHistory();
+        case 'create_snapshot':
+          _createSnapshot();
+        case 'side_story':
+          _openSideStoryList();
+        case 'annotation_rewrite':
+          _startAnnotationRewrite();
+        case 'edit_mode':
+          // 全文编辑依赖滚动列表：先切滚动模式再进入编辑
+          ref
+              .read(readerSettingsStateNotifierProvider.notifier)
+              .setForNovel(widget.novel.url,
+                  _effectiveDisplaySettings.copyWith(pageMode: ReaderPageMode.scroll))
+              .then((_) {
+            if (mounted) {
+              ref.read(readerEditModeProvider.notifier).toggle();
+            }
+          });
+        case 'reader_settings':
+          _showReaderSettingsSheet();
+      }
+    });
+  }
+
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: context.appColors.ink2),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: context.appColors.ink)),
+        ],
+      ),
     );
   }
 

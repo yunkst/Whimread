@@ -1,0 +1,669 @@
+/// 阅读器分页表面（UI 2.0，design/ui-redesign-v4.html · 05 阅读器）
+///
+/// 职责：
+/// - 用 [ReaderPaginator] 把本章切成页并渲染（ParagraphWidget 切片复用，
+///   标注染色/长按与滚动模式一致）
+/// - 三区点击（左 30% 上一页 / 右 30% 下一页 / 中间呼出菜单）
+/// - 水平拖拽跟手翻页；覆盖/平移/无动画三种翻页方式（滚动模式走旧路径）
+/// - 页码与发丝进度线；章节边界交给父层（[onRequestNextChapter] 等）
+///
+/// 度量一致性问题在这里收口：页面渲染与分页引擎同 style、同 textScaler、
+/// 同宽度、同段落 padding，所见即所测。
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../core/constants/app_motion.dart';
+import '../../core/theme/app_typography.dart';
+import '../../core/theme/reader_palette.dart';
+import '../../models/paragraph_annotation.dart';
+import '../../models/reader_display_settings.dart';
+import '../../models/reading_anchor.dart';
+import '../../services/reader_pagination/reader_paginator.dart';
+import '../paragraph_widget.dart';
+import 'paragraph_metrics.dart';
+
+/// 程序化翻页控制（锚点恢复 / 目录跳章 / 回退到末页）
+class ReaderPageViewController {
+  _ReaderPageViewState? _state;
+
+  void _attach(_ReaderPageViewState state) => _state = state;
+  void _detach(_ReaderPageViewState state) {
+    if (_state == state) _state = null;
+  }
+
+  /// 当前页（排版前不可用时为 0）
+  int get currentPage => _state?._page ?? 0;
+
+  /// 页数（排版前不可用时为 0）
+  int get pageCount => _state?._pages.length ?? 0;
+
+  /// 定位到指定页（无动画，越界收敛到末页）
+  void jumpToPage(int page) => _state?._jumpTo(page);
+
+  /// 当前页的阅读锚点（写进度用；无内容时 null）
+  ReadingAnchor? currentAnchor(String chapterUrl) =>
+      _state?._currentAnchor(chapterUrl);
+}
+
+/// 分页阅读视图
+class ReaderPageView extends StatefulWidget {
+  /// 本章原始段落文本（未 trim；内部按缩进设置做展示文本）
+  final List<String> rawParagraphs;
+
+  /// Aa 面板设置（排版 + 翻页方式 + 背景）
+  final ReaderDisplaySettings settings;
+
+  /// 阅读背景
+  final ReaderBackground palette;
+
+  /// 页面四周留白（父层已并入安全区与 chrome 余量）
+  final EdgeInsets pageInsets;
+
+  /// 章节缓存键（chapterUrl）
+  final String chapterKey;
+
+  /// 入场定位（进入阅读器时恢复锚点；只生效一次且须匹配本章）
+  final ReadingAnchor? initialAnchor;
+
+  /// 排版完成回调（换章重排后也触发；父层可据此 jumpToPage 到末页）
+  final ValueChanged<int>? onPagesReady;
+
+  /// 页提交回调（入场定位与每次翻页落定后）→ 父层写进度
+  final ValueChanged<int>? onPageSettled;
+
+  /// 点击中间区域（呼出/隐藏菜单）
+  final VoidCallback? onCenterTap;
+
+  /// 末页再向后翻（父层切下一章）
+  final VoidCallback? onRequestNextChapter;
+
+  /// 首页再向前翻（父层切上一章）
+  final VoidCallback? onRequestPreviousChapter;
+
+  /// 段落长按（P1 仍走整段标注 sheet）
+  final void Function(int paragraphIndex)? onParagraphLongPress;
+
+  /// 段落标注（段序号 → 标注；染色 + 图标）
+  final Map<int, ParagraphAnnotation> annotations;
+
+  /// 当前章序号 / 章节总数（进度换算）
+  final int chapterIndex;
+  final int totalChapters;
+
+  final ReaderPageViewController? controller;
+
+  const ReaderPageView({
+    super.key,
+    required this.rawParagraphs,
+    required this.settings,
+    required this.palette,
+    required this.pageInsets,
+    required this.chapterKey,
+    this.initialAnchor,
+    this.onPagesReady,
+    this.onPageSettled,
+    this.onCenterTap,
+    this.onRequestNextChapter,
+    this.onRequestPreviousChapter,
+    this.onParagraphLongPress,
+    this.annotations = const {},
+    this.chapterIndex = 0,
+    this.totalChapters = 1,
+    this.controller,
+  });
+
+  @override
+  State<ReaderPageView> createState() => _ReaderPageViewState();
+}
+
+class _ReaderPageViewState extends State<ReaderPageView>
+    with SingleTickerProviderStateMixin {
+  List<String> _display = const [];
+  List<ReaderPageLayout> _pages = const [ReaderPageLayout([])];
+  String? _layoutKey;
+  int _page = 0;
+  bool _anchorApplied = false;
+  // 首次排版落定即视为一次 settle（父层写入场进度/恢复提示）
+  bool _settlePending = true;
+
+  // 翻页动画（覆盖 / 平移共用一个控制器；value=完成度 0→1）
+  // 翻页动画控制器（initState 显式初始化：late 惰性求值会在 dispose 首访，
+  // 对已停用元素查 TickerMode 会抛异常）
+  late final AnimationController _turnCtrl;
+  int? _incomingPage; // 动画中的"另一页"页码
+  bool _incomingIsBase = false; // cover 后退：base 在上层滑动，incoming 垫底
+  bool _busy = false;
+
+  // 拖拽
+  bool _dragging = false;
+  double _dragDx = 0;
+  int _dragDir = 0; // +1 向左翻下一页，-1 向右翻上一页（首次超过阈值时判定）
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?._attach(this);
+    _turnCtrl = AnimationController(
+      vsync: this,
+      duration: AppMotion.layer,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(ReaderPageView old) {
+    super.didUpdateWidget(old);
+    if (widget.controller != old.controller) {
+      old.controller?._detach(this);
+      widget.controller?._attach(this);
+    }
+    if (widget.chapterKey != old.chapterKey) {
+      // 换章：清缓存键 → build 里重排回第 0 页
+      _layoutKey = null;
+      _incomingPage = null;
+      _busy = false;
+      _turnCtrl.value = 1.0;
+    } else if (widget.settings.layoutKey != old.settings.layoutKey) {
+      // 排版变化：重排并保持当前页首行
+      _layoutKey = null;
+      _pendingKeepPage = _page;
+      _incomingPage = null;
+      _busy = false;
+      _turnCtrl.value = 1.0;
+    }
+  }
+
+  int? _pendingKeepPage;
+
+  @override
+  void dispose() {
+    widget.controller?._detach(this);
+    _turnCtrl.dispose();
+    super.dispose();
+  }
+
+  // ─── 排版（build 内执行；按 key 幂等）──────────────────────────
+
+  Size _viewport = Size.zero;
+  Size _contentSize = Size.zero;
+
+  void _relayout() {
+    if (_viewport == Size.zero) return;
+    final String key =
+        '${widget.chapterKey}|${widget.settings.layoutKey}|'
+        '${_contentSize.width.round()}x${_contentSize.height.round()}';
+    if (key == _layoutKey) return;
+    _layoutKey = key;
+
+    _display = [
+      for (final String raw in widget.rawParagraphs)
+        if (raw.trim().isNotEmpty)
+          ParagraphMetrics.pageParagraphText(raw.trim(),
+              indent: widget.settings.indent),
+    ];
+    _pages = ReaderPaginator.layout(ReaderPaginationInput(
+      paragraphs: _display,
+      style: ParagraphMetrics.pageBodyStyle(settings: widget.settings),
+      textScaler: MediaQuery.textScalerOf(context),
+      contentSize: _contentSize,
+    ));
+
+    int page = 0;
+    if (!_anchorApplied &&
+        widget.initialAnchor != null &&
+        widget.initialAnchor!.chapterUrl == widget.chapterKey &&
+        widget.initialAnchor!.paragraphIndex < _display.length) {
+      // 入场恢复锚点（只生效一次）
+      final anchor = widget.initialAnchor!;
+      final int offset =
+          (anchor.paragraphRatio * _display[anchor.paragraphIndex].length)
+              .round();
+      page = ReaderPaginator.pageForPosition(
+              _pages, anchor.paragraphIndex, offset) ??
+          0;
+      _anchorApplied = true;
+    } else if (_pendingKeepPage != null && _pages.length > 1) {
+      // 排版变化：保持页首位置
+      final keep = _pendingKeepPage!.clamp(0, _pages.length - 1);
+      final pos = ReaderPaginator.positionForPage(_pages, keep);
+      if (pos != null) {
+        page = ReaderPaginator.pageForPosition(_pages, pos.$1, pos.$2) ?? 0;
+      }
+      _pendingKeepPage = null;
+    }
+    _page = page.clamp(0, _pages.length - 1);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onPagesReady?.call(_pages.length);
+      // 首次排版（build 期不能直接回调父层）→ 帧末补发落定
+      if (_settlePending) _fireSettled();
+    });
+  }
+
+  // ─── 锚点 ─────────────────────────────────────────────────────
+
+  ReadingAnchor? _currentAnchor(String chapterUrl) {
+    final pos = ReaderPaginator.positionForPage(_pages, _page);
+    if (pos == null) return null;
+    final String text = _display[pos.$1];
+    final double ratio = text.isEmpty ? 0 : pos.$2 / text.length;
+    return ReadingAnchor(
+      chapterUrl: chapterUrl,
+      paragraphIndex: pos.$1,
+      paragraphRatio: ratio.clamp(0.0, 1.0),
+    );
+  }
+
+  void _jumpTo(int page) {
+    if (_busy) return;
+    final int target = page.clamp(0, _pages.length - 1);
+    setState(() {
+      _incomingPage = null;
+      _page = target;
+    });
+    _fireSettled();
+  }
+
+  // ─── 翻页 ─────────────────────────────────────────────────────
+
+  void _go(int delta) {
+    if (_busy || _dragging) return;
+    final int target = _page + delta;
+    if (target < 0) {
+      widget.onRequestPreviousChapter?.call();
+      return;
+    }
+    if (target > _pages.length - 1) {
+      widget.onRequestNextChapter?.call();
+      return;
+    }
+    _animateTo(target, delta);
+  }
+
+  void _animateTo(int target, int delta) {
+    final mode = widget.settings.pageMode;
+    if (mode == ReaderPageMode.none || delta == 0) {
+      setState(() => _page = target);
+      _fireSettled();
+      return;
+    }
+    setState(() {
+      _incomingPage = target;
+      _incomingIsBase = false;
+      _busy = true;
+    });
+    _turnCtrl.forward(from: 0.0);
+    _onTurnCompleted(() {
+      setState(() {
+        _page = target;
+        _incomingPage = null;
+        _busy = false;
+      });
+      _fireSettled();
+    });
+  }
+
+  /// 上报页落定（父层写进度）。必须在 build 期之外调用。
+  void _fireSettled() {
+    _settlePending = false;
+    if (mounted) widget.onPageSettled?.call(_page);
+  }
+
+  /// 动画播完（completed）回调一次并自动注销
+  void _onTurnCompleted(VoidCallback onDone) {
+    void handler(AnimationStatus status) {
+      if (status != AnimationStatus.completed) return;
+      _turnCtrl.removeStatusListener(handler);
+      if (mounted) onDone();
+    }
+
+    _turnCtrl.addStatusListener(handler);
+  }
+
+  // ─── 手势 ─────────────────────────────────────────────────────
+
+  void _handleTapUp(TapUpDetails details, double width) {
+    if (_busy || _dragging) return;
+    final double fx = details.localPosition.dx / (width == 0 ? 1 : width);
+    if (fx < 0.3) {
+      _go(-1);
+    } else if (fx > 0.7) {
+      _go(1);
+    } else {
+      widget.onCenterTap?.call();
+    }
+  }
+
+  void _dragStart(DragStartDetails d) {
+    if (_busy || widget.settings.pageMode == ReaderPageMode.none) return;
+    _dragging = true;
+    _dragDx = 0;
+    _dragDir = 0;
+  }
+
+  void _dragMove(DragUpdateDetails d) {
+    if (!_dragging || _busy) return;
+    _dragDx += d.delta.dx;
+    if (_dragDir == 0 && _dragDx.abs() > 12) {
+      final int dir = _dragDx < 0 ? 1 : -1;
+      final int target = _page + dir;
+      // 章节边界不做跟手预览（松手时回调请求切章）
+      if (target < 0 || target > _pages.length - 1) return;
+      setState(() {
+        _dragDir = dir;
+        _incomingPage = target;
+        _incomingIsBase = dir < 0 && widget.settings.pageMode == ReaderPageMode.cover;
+      });
+    }
+    if (_dragDir != 0) setState(() {});
+  }
+
+  void _dragEnd(DragEndDetails d) {
+    if (!_dragging) return;
+    _dragging = false;
+    final int dir = _dragDir;
+    if (dir == 0 || _incomingPage == null || _busy) {
+      _dragDx = 0;
+      if (mounted) setState(() => _incomingPage = null);
+      return;
+    }
+    final double pageW =
+        _contentSize.width == 0 ? 1 : _contentSize.width;
+    final double progress = (_dragDx.abs() / pageW).clamp(0.0, 1.0);
+    final bool fast = d.velocity.pixelsPerSecond.dx.abs() > 500;
+    final bool commit = fast || progress > 0.25;
+    final int target = _incomingPage!;
+    _dragDx = 0;
+
+    if (commit) {
+      setState(() => _busy = true);
+      // 从拖拽进度续播到完成（拖拽进度即动画完成度）
+      _turnCtrl.value = progress;
+      _onTurnCompleted(() {
+        setState(() {
+          _page = target;
+          _incomingPage = null;
+          _incomingIsBase = false;
+          _busy = false;
+        });
+        _fireSettled();
+      });
+      _turnCtrl.forward();
+    } else {
+      // 弹回：从当前拖拽进度倒放回 0（dismissed = 完全复位）
+      setState(() {
+        _busy = true;
+        _turnCtrl.value = progress;
+      });
+      _onTurnDismissed(() {
+        setState(() {
+          _incomingPage = null;
+          _incomingIsBase = false;
+          _busy = false;
+        });
+      });
+      _turnCtrl.reverse();
+    }
+  }
+
+  void _onTurnDismissed(VoidCallback onDone) {
+    void handler(AnimationStatus status) {
+      if (status != AnimationStatus.dismissed) return;
+      _turnCtrl.removeStatusListener(handler);
+      if (mounted) onDone();
+    }
+
+    _turnCtrl.addStatusListener(handler);
+  }
+
+  void _dragCancel() {
+    _dragging = false;
+    _dragDir = 0;
+    _dragDx = 0;
+    if (mounted && !_busy) setState(() => _incomingPage = null);
+  }
+
+  // ─── 渲染 ─────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      _viewport = constraints.biggest;
+      // 分页度量宽度 = 页面区宽 − 页边距 − 段落容器左右 padding，
+      // 与渲染侧 ParagraphWidget 的实际文本宽度逐像素一致（少扣会溢出）。
+      _contentSize = Size(
+        (_viewport.width -
+                widget.pageInsets.horizontal -
+                ParagraphMetrics.containerPaddingH * 2)
+            .clamp(1.0, double.infinity),
+        (_viewport.height - widget.pageInsets.vertical)
+            .clamp(1.0, double.infinity),
+      );
+      _relayout();
+      if (_pages.isEmpty) _pages = const [ReaderPageLayout([])];
+
+      final double pageW = _viewport.width - widget.pageInsets.horizontal;
+      final bool turning = _incomingPage != null;
+      final double turnT = turning
+          ? (_dragging
+              ? (_dragDx.abs() /
+                      (pageW == 0 ? 1 : pageW))
+                  .clamp(0.0, 1.0)
+              : CurvedAnimation(
+                  parent: _turnCtrl,
+                  curve: AppMotion.layerEmphasized,
+                ).value)
+          : 1.0;
+      final int dir = turning ? (_incomingPage! > _page ? 1 : -1) : 1;
+
+      final Widget base = Positioned.fill(
+        child: _pageLayer(
+          pageIndex: _page,
+          isBase: true,
+          turning: turning,
+          turnT: turnT,
+          dir: dir,
+          pageW: pageW,
+        ),
+      );
+      final Widget? incoming = turning
+          ? Positioned.fill(
+              child: _pageLayer(
+                pageIndex: _incomingPage!,
+                isBase: false,
+                turning: true,
+                turnT: turnT,
+                dir: dir,
+                pageW: pageW,
+              ),
+            )
+          : null;
+
+      // 层序：cover 后退时 base 在上（向右滑出让出垫底的上一页）
+      final List<Widget> stageChildren = (turning && _incomingIsBase)
+          ? [incoming!, base]
+          : [base, if (incoming != null) incoming];
+
+      return Container(
+        color: widget.palette.bgColor,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              // 页面区（含留白）承接手势
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (d) => _handleTapUp(d, pageW),
+                  onHorizontalDragStart: _dragStart,
+                  onHorizontalDragUpdate: _dragMove,
+                  onHorizontalDragEnd: _dragEnd,
+                  onHorizontalDragCancel: _dragCancel,
+                  child: Padding(
+                    padding: widget.pageInsets,
+                    child: ClipRect(
+                      child: Stack(children: stageChildren),
+                    ),
+                  ),
+                ),
+              ),
+              _buildProgressOverlay(),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  /// 单页层变换（transform 只在翻页进行中生效）：
+  /// - cover 下一页：incoming 在上层 x: +W→0 带左缘投影；base 静止
+  /// - cover 上一页（_incomingIsBase）：base 在上层 x: 0→+W；incoming 垫底
+  /// - slide：incoming x: ±W→0；base x: 0→∓W
+  Widget _pageLayer({
+    required int pageIndex,
+    required bool isBase,
+    required bool turning,
+    required double turnT,
+    required int dir,
+    required double pageW,
+  }) {
+    final mode = widget.settings.pageMode;
+    double dx = 0;
+    bool showShadow = false;
+    if (turning && turnT < 1.0) {
+      if (mode == ReaderPageMode.cover) {
+        if (isBase) {
+          if (_incomingIsBase) dx = pageW * turnT;
+        } else {
+          dx = pageW * (1 - turnT);
+          showShadow = true;
+        }
+      } else if (mode == ReaderPageMode.slide) {
+        if (isBase) {
+          dx = -dir * pageW * turnT;
+        } else {
+          dx = dir * pageW * (1 - turnT);
+        }
+      }
+    }
+
+    Widget layer = Container(
+      color: widget.palette.bgColor,
+      child: Padding(
+        padding: widget.pageInsets,
+        child: _buildPageContent(pageIndex),
+      ),
+    );
+
+    if (dx != 0) {
+      layer = Transform.translate(offset: Offset(dx, 0), child: layer);
+    }
+    if (showShadow) {
+      layer = DecoratedBox(
+        decoration: BoxDecoration(
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.28 * (1 - turnT)),
+              blurRadius: 24,
+            ),
+          ],
+        ),
+        child: layer,
+      );
+    }
+    return layer;
+  }
+
+  Widget _buildPageContent(int pageIndex) {
+    final ReaderPageLayout page = _pages[pageIndex.clamp(0, _pages.length - 1)];
+    final TextStyle style =
+        ParagraphMetrics.pageBodyStyle(settings: widget.settings);
+    final TextAlign align = widget.settings.align.textAlign;
+    final double fontSize = widget.settings.fontSize;
+    final List<Widget> children = <Widget>[];
+    for (final ReaderPageSlice slice in page.slices) {
+      children.add(ParagraphWidget(
+        key: ValueKey(
+            'pp_${widget.chapterKey}_${slice.paragraphIndex}_${slice.start}'),
+        paragraph: _display[slice.paragraphIndex],
+        index: slice.paragraphIndex,
+        fontSize: fontSize,
+        isEditMode: false,
+        trimText: false,
+        sliceStart: slice.start,
+        sliceEnd: slice.end,
+        styleOverride: style,
+        textAlign: align,
+        textColorOverride: widget.palette.inkColor,
+        hasAnnotation: widget.annotations.containsKey(slice.paragraphIndex),
+        onLongPress: widget.onParagraphLongPress == null
+            ? null
+            : () => widget.onParagraphLongPress!(slice.paragraphIndex),
+      ));
+    }
+    if (children.isEmpty) children.add(const SizedBox.shrink());
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.max,
+      children: children,
+    );
+  }
+
+  /// 底部页码 + 发丝进度线（IgnorePointer，压在页面区之外的下缘）
+  Widget _buildProgressOverlay() {
+    final ReaderBackground palette = widget.palette;
+    final double chapterFraction = widget.totalChapters <= 0
+        ? 0
+        : (widget.chapterIndex +
+                (_pages.isEmpty ? 0 : (_page + 1) / _pages.length)) /
+            widget.totalChapters;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                bottom: 6,
+                top: 4,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${widget.chapterIndex + 1} / ${widget.totalChapters} 章',
+                    style: AppTypography.caption
+                        .copyWith(color: palette.inkDimColor, fontSize: 10.5),
+                  ),
+                  Text(
+                    '${_page + 1} / ${_pages.length} 页',
+                    style: AppTypography.caption
+                        .copyWith(color: palette.inkDimColor, fontSize: 10.5),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: chapterFraction.clamp(0.0, 1.0),
+                  child: Container(
+                      color: palette.inkColor.withValues(alpha: 0.22)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -30,6 +30,9 @@ class ReaderAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 点击番外角标 → 打开本章番外列表
   final VoidCallback? onSideStoryTap;
 
+  /// 是否在菜单里展示「按标注重写」（UI 2.0：改写悬浮球收进菜单）
+  final bool showAnnotationRewrite;
+
   final Function(String) onMenuAction;
 
   const ReaderAppBar({
@@ -38,6 +41,7 @@ class ReaderAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.currentChapter,
     required this.chapters,
     required this.isEditMode,
+    this.showAnnotationRewrite = false,
     required this.onToggleEditMode,
     required this.onSaveAndExitEditMode,
     this.sideStoryCount,
@@ -206,6 +210,18 @@ class ReaderAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ],
               ),
             ),
+            // 按标注重写（当前章有标注时展示；替代旧改写悬浮球）
+            if (showAnnotationRewrite)
+              const PopupMenuItem(
+                value: 'annotation_rewrite',
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_fix_high, size: 18),
+                    SizedBox(width: 12),
+                    Text('按标注重写'),
+                  ],
+                ),
+              ),
           ],
         ),
       ],
