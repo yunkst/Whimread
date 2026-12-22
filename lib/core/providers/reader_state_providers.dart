@@ -84,23 +84,31 @@ class ChapterContentStateNotifier extends _$ChapterContentStateNotifier {
   /// 设置当前章节和小说，同时开启新世代；返回本次世代号。
   ///
   /// 调用方（loadChapter）需持有返回值，在 await 之后回写状态前校验。
+  /// 旧章的正文/错误在此一并清除：错误态跨章存活会让新章加载成功后
+  /// UI 仍优先显示错误视图（UI 2.0 验收发现的存量缺陷）。
   int setCurrentContext(Chapter chapter, Novel novel) {
     _loadGeneration++;
-    state = state.copyWith(currentChapter: chapter, currentNovel: novel);
+    state = state.copyWith(
+      currentChapter: chapter,
+      currentNovel: novel,
+      content: '',
+      errorMessage: '',
+    );
     return _loadGeneration;
   }
 
   /// 抓取成功回写：世代已过期（期间切了章）则丢弃并返回 false。
   bool finishLoad(int generation, String content) {
     if (generation != _loadGeneration) return false;
-    state = state.copyWith(content: content, isLoading: false);
+    state = state.copyWith(content: content, isLoading: false, errorMessage: '');
     return true;
   }
 
   /// 抓取失败回写：世代已过期则丢弃并返回 false（不覆盖新章的错误态）。
   bool failLoad(int generation, String message) {
     if (generation != _loadGeneration) return false;
-    state = state.copyWith(errorMessage: message, isLoading: false);
+    state = state.copyWith(
+        errorMessage: message, isLoading: false, content: '');
     return true;
   }
 

@@ -291,9 +291,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       }
     });
 
-    _loadInitialContent();
-    // 分页模式入场锚点（滚动模式无副作用：字段不被消费）
-    unawaited(_loadPagedInitialAnchor());
+    // 首次装载延后一帧：loadChapter 的同步段会写 Riverpod state，
+    // initState 的 build 期直接写会触发 debug 断言（release 无断言，
+    // debug 下整链失败 → 首屏空正文「章节内容为空」）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _loadInitialContent();
+      // 分页模式入场锚点（滚动模式无副作用：字段不被消费）
+      unawaited(_loadPagedInitialAnchor());
+    });
   }
 
   /// 首次加载章节内容
@@ -1149,12 +1155,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (mounted) {
           ToastUtils.showSuccess('已恢复默认排版', context: context);
         }
+        return ref.read(readerSettingsStateNotifierProvider).valueOrNull
+                ?.effective(widget.novel.url) ??
+            const ReaderDisplaySettings();
       },
       onSaveAsDefault: () async {
         await notifier.saveAsDefault(widget.novel.url);
         if (mounted) {
           ToastUtils.showSuccess('已设为默认 · 新书沿用这套设置', context: context);
         }
+        return ref.read(readerSettingsStateNotifierProvider).valueOrNull
+                ?.effective(widget.novel.url) ??
+            const ReaderDisplaySettings();
       },
       // 滚动模式独有参数（Aa 面板「翻页」页签在滚动模式下展示）
       scrollSpeed: _scrollSpeed,

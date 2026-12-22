@@ -212,4 +212,96 @@ void main() {
     await tapOrigin(tester, 150, 120);
     await tester.pumpAndSettle();
   });
+
+  testWidgets('视口高度变化（chrome 显隐改变系统栏余量）不回跳页首', (tester) async {
+    // 回归：_hideChrome 切 immersiveSticky → MediaQuery padding 变 →
+    // pageInsets 变 → contentSize 变 → 重排；重排不得回页 0。
+    final controller = ReaderPageViewController();
+    double height = 240;
+
+    Widget buildHost() => MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                height: height,
+                child: ReaderPageView(
+                  rawParagraphs: chapters,
+                  settings: const ReaderDisplaySettings(
+                    fontSize: 10,
+                    lineHeight: 2.0,
+                    letterSpacingEm: 0,
+                    indent: false,
+                  ),
+                  palette: ReaderBackground.paper,
+                  pageInsets: EdgeInsets.zero,
+                  chapterKey: 'ch-1',
+                  onPagesReady: (_) {},
+                  controller: controller,
+                ),
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    await tapOrigin(tester, 270, 120);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 1);
+
+    // 视口变高（同章重排）：保持当前页首行，不回页 0
+    height = 300;
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    expect(controller.pageCount, greaterThanOrEqualTo(2));
+    expect(controller.currentPage, greaterThanOrEqualTo(1),
+        reason: '同章视口变化重排后必须保持阅读位置');
+    // 视口变回：仍不回跳
+    height = 240;
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('排版参数变化（字号）重排后保持页首行，不回页 0', (tester) async {
+    final controller = ReaderPageViewController();
+    double fontSize = 10;
+    Widget buildHost() => MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                height: 240,
+                child: ReaderPageView(
+                  rawParagraphs: chapters,
+                  settings: ReaderDisplaySettings(
+                    fontSize: fontSize,
+                    lineHeight: 2.0,
+                    letterSpacingEm: 0,
+                    indent: false,
+                  ),
+                  palette: ReaderBackground.paper,
+                  pageInsets: EdgeInsets.zero,
+                  chapterKey: 'ch-1',
+                  onPagesReady: (_) {},
+                  controller: controller,
+                ),
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    await tapOrigin(tester, 270, 120);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 1);
+
+    fontSize = 12;
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, greaterThanOrEqualTo(1),
+        reason: '字号变化重排后保持当前页首行');
+  });
 }

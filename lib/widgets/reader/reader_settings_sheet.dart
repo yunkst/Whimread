@@ -21,8 +21,8 @@ Future<void> showReaderSettingsSheet({
   required ReaderDisplaySettings settings,
   required bool hasNovelOverride,
   required ValueChanged<ReaderDisplaySettings> onChanged,
-  required VoidCallback onReset,
-  required VoidCallback onSaveAsDefault,
+  required Future<ReaderDisplaySettings> Function() onReset,
+  required Future<ReaderDisplaySettings> Function() onSaveAsDefault,
   // 滚动模式独有（旧三项的其余两项；翻页页签在滚动模式下展示）
   double scrollSpeed = 1.0,
   ValueChanged<double>? onScrollSpeedChanged,
@@ -36,87 +36,108 @@ Future<void> showReaderSettingsSheet({
     barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (sheetContext) {
       final AppColors c = sheetContext.appColors;
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-        child: Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
-          ),
-          decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(AppRadius.sheet)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 8, bottom: 4),
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: c.line2,
-                    borderRadius: AppRadius.pillBr,
+      // 副标题自治：sheet 打开期间父层不重建，首次落覆盖（A+/换背景…）
+      // 与 恢复默认/设为默认 后「仅这本书 / 默认设置」要即时切换。
+      bool hasOverride = hasNovelOverride;
+      return StatefulBuilder(builder: (sheetContext, setSheetState) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
+            ),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppRadius.sheet)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 8, bottom: 4),
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.line2,
+                      borderRadius: AppRadius.pillBr,
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 2, 12, 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('阅读设置',
-                              style: AppTypography.head
-                                  .copyWith(color: c.ink)),
-                          const SizedBox(height: 2),
-                          Text(
-                            hasNovelOverride
-                                ? '仅这本书 · 即改即生效'
-                                : '默认设置 · 新书沿用',
-                            style: AppTypography.caption
-                                .copyWith(color: c.ink3),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Material(
-                      color: c.surface2,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => Navigator.of(sheetContext).maybePop(),
-                        child: SizedBox(
-                          width: 30,
-                          height: 30,
-                          child:
-                              Icon(Icons.close_rounded, size: 16, color: c.ink2),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 2, 12, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('阅读设置',
+                                style: AppTypography.head
+                                    .copyWith(color: c.ink)),
+                            const SizedBox(height: 2),
+                            Text(
+                              hasOverride
+                                  ? '仅这本书 · 即改即生效'
+                                  : '默认设置 · 新书沿用',
+                              style: AppTypography.caption
+                                  .copyWith(color: c.ink3),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
+                      Material(
+                        color: c.surface2,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(sheetContext).maybePop(),
+                          child: SizedBox(
+                            width: 30,
+                            height: 30,
+                            child: Icon(Icons.close_rounded,
+                                size: 16, color: c.ink2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Flexible(
-                child: ReaderSettingsPanel(
-                  settings: settings,
-                  onChanged: onChanged,
-                  onReset: onReset,
-                  onSaveAsDefault: onSaveAsDefault,
-                  scrollSpeed: scrollSpeed,
-                  onScrollSpeedChanged: onScrollSpeedChanged,
-                  textBrightness: textBrightness,
-                  onTextBrightnessChanged: onTextBrightnessChanged,
+                Flexible(
+                  child: ReaderSettingsPanel(
+                    settings: settings,
+                    onChanged: (next) {
+                      // 首次落 per-novel 覆盖 → 副标题即时切换
+                      if (!hasOverride) setSheetState(() => hasOverride = true);
+                      onChanged(next);
+                    },
+                    onReset: () async {
+                      final ReaderDisplaySettings s = await onReset();
+                      if (sheetContext.mounted) {
+                        setSheetState(() => hasOverride = false);
+                      }
+                      return s;
+                    },
+                    onSaveAsDefault: () async {
+                      final ReaderDisplaySettings s = await onSaveAsDefault();
+                      if (sheetContext.mounted) {
+                        setSheetState(() => hasOverride = false);
+                      }
+                      return s;
+                    },
+                    scrollSpeed: scrollSpeed,
+                    onScrollSpeedChanged: onScrollSpeedChanged,
+                    textBrightness: textBrightness,
+                    onTextBrightnessChanged: onTextBrightnessChanged,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        );
+      });
     },
   );
 }
@@ -125,8 +146,12 @@ Future<void> showReaderSettingsSheet({
 class ReaderSettingsPanel extends StatefulWidget {
   final ReaderDisplaySettings settings;
   final ValueChanged<ReaderDisplaySettings> onChanged;
-  final VoidCallback onReset;
-  final VoidCallback onSaveAsDefault;
+
+  /// 恢复默认：执行外部重置后返回生效的（默认）设置，面板即时跟随。
+  final Future<ReaderDisplaySettings> Function() onReset;
+
+  /// 设为默认：执行保存后返回生效设置（全局 = 当前值，覆盖已清）。
+  final Future<ReaderDisplaySettings> Function() onSaveAsDefault;
   final double scrollSpeed;
   final ValueChanged<double>? onScrollSpeedChanged;
   final double textBrightness;
@@ -151,10 +176,61 @@ class ReaderSettingsPanel extends StatefulWidget {
 class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
   int _tab = 0; // 0 字体 / 1 版式 / 2 翻页
 
-  ReaderDisplaySettings get _s => widget.settings;
+  // 自治镜像：modal sheet 打开期间父层（阅读器）不会重建，widget.settings
+  // 是打开时的快照——渲染若直读 widget，点击后的数值/选中态将一直 stale
+  //（UI 2.0 验收缺陷）。所有变更先落本地再回调，didUpdateWidget 时跟随外部。
+  late ReaderDisplaySettings _settings;
+  late double _scrollSpeed;
+  late double _textBrightness;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = widget.settings;
+    _scrollSpeed = widget.scrollSpeed;
+    _textBrightness = widget.textBrightness;
+  }
+
+  @override
+  void didUpdateWidget(ReaderSettingsPanel old) {
+    super.didUpdateWidget(old);
+    // 外部显式变化（受控驱动）才跟随，避免把本地已生效的值回退
+    if (widget.settings.layoutKey != old.settings.layoutKey ||
+        widget.settings != old.settings && widget.settings != _settings) {
+      _settings = widget.settings;
+    }
+    if (widget.scrollSpeed != old.scrollSpeed) _scrollSpeed = widget.scrollSpeed;
+    if (widget.textBrightness != old.textBrightness) {
+      _textBrightness = widget.textBrightness;
+    }
+  }
+
+  ReaderDisplaySettings get _s => _settings;
 
   void _patch(ReaderDisplaySettings Function(ReaderDisplaySettings) f) {
-    widget.onChanged(f(_s).sanitized());
+    final ReaderDisplaySettings next = f(_settings).sanitized();
+    setState(() => _settings = next);
+    widget.onChanged(next);
+  }
+
+  void _setScrollSpeed(double v) {
+    setState(() => _scrollSpeed = v);
+    widget.onScrollSpeedChanged?.call(v);
+  }
+
+  void _setTextBrightness(double v) {
+    setState(() => _textBrightness = v);
+    widget.onTextBrightnessChanged?.call(v);
+  }
+
+  Future<void> _runReset() async {
+    final ReaderDisplaySettings s = await widget.onReset();
+    if (mounted) setState(() => _settings = s);
+  }
+
+  Future<void> _runSaveAsDefault() async {
+    final ReaderDisplaySettings s = await widget.onSaveAsDefault();
+    if (mounted) setState(() => _settings = s);
   }
 
   @override
@@ -214,7 +290,7 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                   label: '恢复默认',
                   variant: WhButtonVariant.ghost,
                   height: 40,
-                  onPressed: widget.onReset,
+                  onPressed: _runReset,
                 ),
               ),
               const SizedBox(width: 12),
@@ -222,7 +298,7 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                 child: WhButton(
                   label: '设为默认',
                   height: 40,
-                  onPressed: widget.onSaveAsDefault,
+                  onPressed: _runSaveAsDefault,
                 ),
               ),
             ],
@@ -429,26 +505,25 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
         ),
         // 滚动模式独有：滚动速度 / 文字亮度（旧三项的其余两项）
         if (_s.pageMode == ReaderPageMode.scroll) ...[
-          _label('滚动速度',
-              detail: _scrollSpeedLabel(widget.scrollSpeed), c: c),
+          _label('滚动速度', detail: _scrollSpeedLabel(_scrollSpeed), c: c),
           Slider(
-            value: widget.scrollSpeed.clamp(0.1, 5.0),
+            value: _scrollSpeed.clamp(0.1, 5.0),
             min: 0.1,
             max: 5.0,
             divisions: 49,
             activeColor: c.accent2,
-            onChanged: widget.onScrollSpeedChanged,
+            onChanged: _setScrollSpeed,
           ),
           _label('文字亮度',
-              detail: '${(widget.textBrightness * 100).round()}%',
+              detail: '${(_textBrightness * 100).round()}%',
               c: c),
           Slider(
-            value: widget.textBrightness.clamp(0.0, 1.0),
+            value: _textBrightness.clamp(0.0, 1.0),
             min: 0.0,
             max: 1.0,
             divisions: 100,
             activeColor: c.accent2,
-            onChanged: widget.onTextBrightnessChanged,
+            onChanged: _setTextBrightness,
           ),
         ],
         const SizedBox(height: AppSpacing.md),

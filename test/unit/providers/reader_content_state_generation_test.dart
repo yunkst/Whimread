@@ -74,4 +74,32 @@ void main() {
     expect(readState().content, 'A 的正文');
     expect(readState().isLoading, isFalse);
   });
+
+  test('setCurrentContext 切换上下文即清空旧内容与旧错误', () {
+    // 回归：上一章加载失败留下的 errorMessage 会跨章存活，新章加载成功后
+    // UI 仍优先显示错误视图（验收发现：第一章缓存加载成功却仍显示失败页）。
+    notifier.setError('第一章 加载失败');
+    notifier.setContent('第一章 旧正文');
+
+    notifier.setCurrentContext(chapterB, novel);
+
+    expect(readState().content, '', reason: '切上下文必须清旧正文');
+    expect(readState().errorMessage, '', reason: '切上下文必须清旧错误');
+  });
+
+  test('finishLoad 写入正文时清除错误；failLoad 写入错误时清除正文', () {
+    notifier.setError('旧错误');
+    final gen = notifier.setCurrentContext(chapterA, novel);
+    notifier.setLoading(true);
+    expect(notifier.finishLoad(gen, '新正文'), isTrue);
+    expect(readState().errorMessage, '',
+        reason: '加载成功即走出错误态');
+
+    notifier.setError('新错误');
+    final gen2 = notifier.setCurrentContext(chapterB, novel);
+    notifier.setContent('B 正文');
+    notifier.failLoad(gen2, 'B 加载失败');
+    expect(readState().content, '', reason: '加载失败即清残留正文');
+    expect(readState().errorMessage, 'B 加载失败');
+  });
 }

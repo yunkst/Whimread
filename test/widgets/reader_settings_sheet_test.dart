@@ -13,8 +13,8 @@ import 'package:novel_app/widgets/reader/reader_settings_sheet.dart';
 Widget _host({
   required ReaderDisplaySettings settings,
   required ValueChanged<ReaderDisplaySettings> onChanged,
-  VoidCallback? onReset,
-  VoidCallback? onSaveAsDefault,
+  Future<ReaderDisplaySettings> Function()? onReset,
+  Future<ReaderDisplaySettings> Function()? onSaveAsDefault,
   double scrollSpeed = 1.0,
   ValueChanged<double>? onScrollSpeedChanged,
   double textBrightness = 1.0,
@@ -26,8 +26,10 @@ Widget _host({
       body: ReaderSettingsPanel(
         settings: settings,
         onChanged: onChanged,
-        onReset: onReset ?? () {},
-        onSaveAsDefault: onSaveAsDefault ?? () {},
+        onReset: onReset ??
+            () async => const ReaderDisplaySettings(),
+        onSaveAsDefault: onSaveAsDefault ??
+            () async => const ReaderDisplaySettings(),
         scrollSpeed: scrollSpeed,
         onScrollSpeedChanged: onScrollSpeedChanged,
         textBrightness: textBrightness,
@@ -127,5 +129,51 @@ void main() {
     expect(find.text('滚动速度'), findsNothing);
     expect(find.textContaining('仿真翻页'), findsOneWidget);
     expect(find.text('覆盖'), findsOneWidget);
+  });
+
+  testWidgets('A＋ 后面板数值单帧即时刷新（无需父层回灌）', (tester) async {
+    // 回归：面板打开期间显示为打开时快照（stale），点击生效但数字不动，
+    // 用户会连点。修复后面板内部即时反映。
+    ReaderDisplaySettings? changed;
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(fontSize: 18),
+      onChanged: (s) => changed = s,
+    ));
+    await tester.tap(find.text('A＋'));
+    await tester.pump();
+    expect(changed!.fontSize, 19);
+    expect(find.text('19'), findsNWidgets(2)); // 字号 detail + 大号读数
+  });
+
+  testWidgets('翻页页签：点「覆盖」后滚动专属滑杆即时消失（选中态刷新）',
+      (tester) async {
+    ReaderDisplaySettings? changed;
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(pageMode: ReaderPageMode.scroll),
+      onChanged: (s) => changed = s,
+    ));
+    await tester.tap(find.text('翻页'));
+    await tester.pump();
+    expect(find.text('滚动速度'), findsOneWidget); // 滚动模式下展示
+    await tester.tap(find.text('覆盖'));
+    await tester.pump();
+    expect(changed!.pageMode, ReaderPageMode.cover);
+    expect(find.text('滚动速度'), findsNothing,
+        reason: '切到覆盖后面板即时反映，滚动专属滑杆应立即隐藏');
+    expect(find.text('仿真翻页需要原生着色器，将在后续版本提供'),
+        findsOneWidget);
+  });
+
+  testWidgets('恢复默认：回调返回默认设置后面板立即回到默认显示', (tester) async {
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(fontSize: 22),
+      onChanged: (_) {},
+      onReset: () async => const ReaderDisplaySettings(fontSize: 18),
+    ));
+    expect(find.text('22'), findsNWidgets(2)); // 字号 detail + 大号读数
+    await tester.tap(find.text('恢复默认'));
+    await tester.pumpAndSettle();
+    expect(find.text('22'), findsNothing);
+    expect(find.text('18'), findsNWidgets(2));
   });
 }

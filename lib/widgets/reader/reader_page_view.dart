@@ -122,6 +122,7 @@ class _ReaderPageViewState extends State<ReaderPageView>
   List<String> _display = const [];
   List<ReaderPageLayout> _pages = const [ReaderPageLayout([])];
   String? _layoutKey;
+  String? _lastLayoutChapterKey;
   int _page = 0;
   bool _anchorApplied = false;
   // 首次排版落定即视为一次 settle（父层写入场进度/恢复提示）
@@ -159,22 +160,21 @@ class _ReaderPageViewState extends State<ReaderPageView>
       widget.controller?._attach(this);
     }
     if (widget.chapterKey != old.chapterKey) {
-      // 换章：清缓存键 → build 里重排回第 0 页
+      // 换章：清缓存键 → build 里重排回第 0 页；新章锚点（若父层传入）
+      // 允许重新生效
       _layoutKey = null;
+      _anchorApplied = false;
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
     } else if (widget.settings.layoutKey != old.settings.layoutKey) {
-      // 排版变化：重排并保持当前页首行
+      // 排版变化：重排；保持当前页首行的兜底在 _relayout 里统一处理
       _layoutKey = null;
-      _pendingKeepPage = _page;
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
     }
   }
-
-  int? _pendingKeepPage;
 
   @override
   void dispose() {
@@ -194,6 +194,11 @@ class _ReaderPageViewState extends State<ReaderPageView>
         '${widget.chapterKey}|${widget.settings.layoutKey}|'
         '${_contentSize.width.round()}x${_contentSize.height.round()}';
     if (key == _layoutKey) return;
+    // 同章判定必须在重排前做（_lastLayoutChapterKey 随后更新）：
+    // 字号排版变化、以及键盘/系统栏隐显引起的视口高度变化都走这里，
+    // 验收缺陷「翻页后呼出菜单即回跳页首」就是后者触发的。
+    final bool sameChapter = _lastLayoutChapterKey == widget.chapterKey;
+    _lastLayoutChapterKey = widget.chapterKey;
     _layoutKey = key;
 
     _display = [
@@ -223,14 +228,13 @@ class _ReaderPageViewState extends State<ReaderPageView>
               _pages, anchor.paragraphIndex, offset) ??
           0;
       _anchorApplied = true;
-    } else if (_pendingKeepPage != null && _pages.length > 1) {
-      // 排版变化：保持页首位置
-      final keep = _pendingKeepPage!.clamp(0, _pages.length - 1);
-      final pos = ReaderPaginator.positionForPage(_pages, keep);
-      if (pos != null) {
-        page = ReaderPaginator.pageForPosition(_pages, pos.$1, pos.$2) ?? 0;
-      }
-      _pendingKeepPage = null;
+    } else if (sameChapter && _pages.isNotEmpty) {
+      // 同章重排：保持当前页首行（含视口高度变化），绝不回页 0
+      final int keep = _page.clamp(0, _pages.length - 1);
+      final (int, int)? pos = ReaderPaginator.positionForPage(_pages, keep);
+      page = pos == null
+          ? keep
+          : (ReaderPaginator.pageForPosition(_pages, pos.$1, pos.$2) ?? keep);
     }
     _page = page.clamp(0, _pages.length - 1);
 
