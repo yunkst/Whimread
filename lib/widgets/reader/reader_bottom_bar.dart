@@ -1,7 +1,8 @@
 /// 阅读器底栏（UI 2.0，design/ui-redesign-v4.html · 05 阅读器·菜单态）
 ///
-/// 章节滑杆（拖动跳章）+ 五件套中的四项：目录 / 日夜 / Aa / 伴读。
-/// 书签随 P2 书签表一起上。配色跟随阅读背景，浮于正文之上。
+/// 章节滑杆（拖动跳章）+ 五件套：目录 / 书签 / 日夜 / Aa / 伴读。
+/// 书签按章 toggle（P2），当前章已加时琥珀高亮。配色跟随阅读背景，
+/// 浮于正文之上。
 library;
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,10 @@ class ReaderBottomBar extends StatelessWidget {
   /// 目录
   final VoidCallback onToc;
 
+  /// 书签：当前章是否已加（高亮态）；按下 toggle（P2）
+  final bool isBookmarked;
+  final VoidCallback onBookmark;
+
   /// 日/夜切换
   final VoidCallback onToggleNight;
 
@@ -46,6 +51,8 @@ class ReaderBottomBar extends StatelessWidget {
     required this.palette,
     required this.onChapterSelected,
     required this.onToc,
+    required this.isBookmarked,
+    required this.onBookmark,
     required this.onToggleNight,
     required this.isDarkBackground,
     required this.onSettings,
@@ -108,7 +115,7 @@ class ReaderBottomBar extends StatelessWidget {
                 ],
               ),
             ),
-            // 五件套（书签 P2 上）
+            // 五件套
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   AppSpacing.sm, 0, AppSpacing.sm, 8),
@@ -121,6 +128,16 @@ class ReaderBottomBar extends StatelessWidget {
                     ink: ink,
                     inkDim: inkDim,
                     onTap: onToc,
+                  ),
+                  _BarAction(
+                    icon: isBookmarked
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    label: '书签',
+                    amber: isBookmarked,
+                    ink: ink,
+                    inkDim: inkDim,
+                    onTap: onBookmark,
                   ),
                   _BarAction(
                     icon: isDarkBackground

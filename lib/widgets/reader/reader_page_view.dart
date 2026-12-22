@@ -41,6 +41,10 @@ class ReaderPageViewController {
   /// 定位到指定页（无动画，越界收敛到末页）
   void jumpToPage(int page) => _state?._jumpTo(page);
 
+  /// 定位到章内锚点（书签/列表条目跳转；章不匹配或越界时忽略）
+  void jumpToAnchor(ReadingAnchor anchor, String chapterUrl) =>
+      _state?._jumpToAnchor(anchor, chapterUrl);
+
   /// 当前页的阅读锚点（写进度用；无内容时 null）
   ReadingAnchor? currentAnchor(String chapterUrl) =>
       _state?._currentAnchor(chapterUrl);
@@ -283,6 +287,21 @@ class _ReaderPageViewState extends State<ReaderPageView>
       _page = target;
     });
     _fireSettled();
+  }
+
+  /// 定位到含章内锚点的页（书签·笔记列表跳转用）
+  void _jumpToAnchor(ReadingAnchor anchor, String chapterUrl) {
+    if (anchor.chapterUrl != chapterUrl ||
+        anchor.paragraphIndex < 0 ||
+        anchor.paragraphIndex >= _display.length) {
+      return;
+    }
+    final int offset =
+        (anchor.paragraphRatio * _display[anchor.paragraphIndex].length)
+            .round();
+    final int? page =
+        ReaderPaginator.pageForPosition(_pages, anchor.paragraphIndex, offset);
+    if (page != null) _jumpTo(page);
   }
 
   // ─── 翻页 ─────────────────────────────────────────────────────

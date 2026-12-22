@@ -71,6 +71,7 @@ import '../widgets/reader/paragraph_annotation_sheet.dart'; // 段落标注编�
 import '../models/chapter_version.dart';
 import '../models/paragraph_annotation.dart';
 import '../models/reader_mark.dart'; // 划词标注（划线/想法/AI 批注）
+import '../models/reader_bookmark.dart'; // 阅读书签（按章 toggle）
 import '../utils/sentence_selector.dart'; // 长按选句边界
 import '../widgets/reader/selection_menu.dart'; // 划词胶囊菜单
 import '../widgets/reader/mark_bubble.dart'; // 批注气泡（写想法）
@@ -157,6 +158,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 划词胶囊菜单句柄（清选区/切章/退出时关闭）
   SelectionMenuHandle? _selectionMenuHandle;
+
+  /// 当前章的阅读书签（null = 未加；底栏书签按钮态）
+  ReaderBookmark? _currentChapterBookmark;
+
+  /// 书签·笔记列表跳转的待定位锚点（切章排版完成后由 onPagesReady 消费）
+  ({int paragraphIndex, double ratio})? _pendingAnchorJump;
 
   /// 各章节挂载的番外数量（本章番外角标数据源）。
   /// build 中由 sideStoryCountsProvider 刷新（valueOrNull 为空时保持旧值）。
@@ -417,6 +424,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // 加载当前章节的段落标注
     await _loadAnnotationsFor(_currentChapter);
     unawaited(_loadMarksFor(_currentChapter));
+    unawaited(_loadBookmarkFor(_currentChapter));
 
     // 处理滚动位置（保留在 reader_screen 中，因为这涉及到 ScrollController）
     _handleScrollPosition(resetScrollPosition);
@@ -942,6 +950,61 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _selectionMenuHandle?.dismiss();
     if (_activeSelection == null) return;
     setState(() => _activeSelection = null);
+  }
+
+  // ========== P2 书签：按章 toggle（底栏第五项） ==========
+
+  /// 加载当前章的书签（底栏按钮态）
+  Future<void> _loadBookmarkFor(Chapter chapter) async {
+    try {
+      final repo = ref.read(readerBookmarkRepositoryProvider);
+      final bm =
+          await repo.getForChapter(widget.novel.url, chapter.url);
+      if (!mounted) return;
+      setState(() => _currentChapterBookmark = bm);
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '加载阅读书签失败',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['reader_bookmark', 'load', 'failed'],
+      );
+    }
+  }
+
+  /// 底栏书签按钮：toggle 当前章（加入=记录当前锚点；再按=移除）
+  Future<void> _toggleBookmark() async {
+    final repo = ref.read(readerBookmarkRepositoryProvider);
+    final Chapter chapter = _currentChapter;
+    if (_currentChapterBookmark != null) {
+      await repo.deleteForChapter(widget.novel.url, chapter.url);
+      if (!mounted) return;
+      setState(() => _currentChapterBookmark = null);
+      ToastUtils.showInfo('已移除书签', context: context);
+      return;
+    }
+    final anchor = _currentPageAnchor();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final bookmark = ReaderBookmark(
+      novelUrl: widget.novel.url,
+      chapterUrl: chapter.url,
+      chapterIndex: _currentChapterIndex < 0 ? 0 : _currentChapterIndex,
+      paragraphIndex: anchor?.paragraphIndex ?? 0,
+      ratio: anchor?.paragraphRatio ?? 0,
+      chapterTitle: chapter.title,
+      createdAt: now,
+    );
+    await repo.upsert(bookmark);
+    if (!mounted) return;
+    setState(() => _currentChapterBookmark = bookmark);
+    ToastUtils.showInfo('已加入书签', context: context);
+  }
+
+  /// 当前阅读位置的锚点：分页取当前页首，滚动取最近采样锚点
+  ReadingAnchor? _currentPageAnchor() {
+    final paged = _pageCtrl.currentAnchor(_currentChapter.url);
+    if (paged != null) return paged;
+    return _concat.lastReadingAnchor;
   }
 
   /// 仅收起胶囊菜单（保留选区高亮；想法气泡打开前用）
@@ -1784,6 +1847,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         chapterKey: _currentChapter.url,
         initialAnchor: _pagedInitialAnchor,
         onPagesReady: (pageCount) {
+          // 书签·笔记列表跳转：切章排版完成后定位到含锚点的页
+          if (_pendingAnchorJump != null) {
+            final anchor = ReadingAnchor(
+              chapterUrl: _currentChapter.url,
+              paragraphIndex: _pendingAnchorJump!.paragraphIndex,
+              paragraphRatio: _pendingAnchorJump!.ratio,
+            );
+            _pendingAnchorJump = null;
+            _pageCtrl.jumpToAnchor(anchor, _currentChapter.url);
+            return;
+          }
           // 回退切章：落在本章最后一页
           if (_pagedJumpLastOnReady) {
             _pagedJumpLastOnReady = false;
@@ -1883,6 +1957,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   }
                 },
                 onToc: () => _openToc(settings),
+                isBookmarked: _currentChapterBookmark != null,
+                onBookmark: _toggleBookmark,
                 onToggleNight: _toggleReaderNight,
                 isDarkBackground: palette.isDark,
                 onSettings: _showReaderSettingsSheet,
@@ -1951,19 +2027,86 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 目录抽屉 → 跳章
   Future<void> _openToc(ReaderDisplaySettings settings) async {
+    _clearSelection();
     final int index =
         _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
-    final int? selected = await showReaderTocDrawer(
+    // 抽屉打开前查全本书签/标注（书签·笔记页签数据源）
+    List<ReaderMark> marks = const [];
+    List<ReaderBookmark> bookmarks = const [];
+    try {
+      marks = await ref
+          .read(readerMarkRepositoryProvider)
+          .getForNovel(widget.novel.url);
+      bookmarks = await ref
+          .read(readerBookmarkRepositoryProvider)
+          .getForNovel(widget.novel.url);
+    } catch (e, stackTrace) {
+      LoggerService.instance.w(
+        '书签·笔记列表加载失败: $e',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['reader_mark', 'load', 'failed'],
+      );
+    }
+    if (!mounted) return;
+
+    final TocJump? jump = await showReaderTocDrawer(
       context: context,
       palette: settings.background,
       chapters: widget.chapters,
       currentIndex: index,
+      marks: marks,
+      bookmarks: bookmarks,
+      onDeleteMark: (mark) async {
+        final id = mark.id;
+        if (id == null) return;
+        await ref.read(readerMarkRepositoryProvider).delete(id);
+        if (!mounted) return;
+        setState(() {
+          final list = _marksByChapter[mark.chapterUrl];
+          if (list != null) {
+            _marksByChapter[mark.chapterUrl] =
+                list.where((m) => m.id != id).toList();
+          }
+        });
+      },
+      onDeleteBookmark: (bookmark) async {
+        await ref
+            .read(readerBookmarkRepositoryProvider)
+            .deleteForChapter(widget.novel.url, bookmark.chapterUrl);
+        if (mounted && _currentChapterBookmark?.chapterUrl == bookmark.chapterUrl) {
+          setState(() => _currentChapterBookmark = null);
+        }
+      },
     );
-    if (!mounted || selected == null) return;
-    if (selected >= 0 &&
-        selected < widget.chapters.length &&
-        selected != index) {
-      _navigateToChapter(widget.chapters[selected]);
+    if (!mounted || jump == null) return;
+
+    final bool sameChapter = jump.chapterIndex == _currentChapterIndex;
+    if (jump.paragraphIndex != null) {
+      // 章内锚点定位（分页模式定位到含偏移的页；滚动模式仅跳章）
+      if (_isPagedMode) {
+        if (sameChapter) {
+          _pageCtrl.jumpToAnchor(
+            ReadingAnchor(
+              chapterUrl: _currentChapter.url,
+              paragraphIndex: jump.paragraphIndex!,
+              paragraphRatio: jump.ratio ?? 0,
+            ),
+            _currentChapter.url,
+          );
+        } else {
+          _pendingAnchorJump = (
+            paragraphIndex: jump.paragraphIndex!,
+            ratio: jump.ratio ?? 0,
+          );
+          _navigateToChapter(widget.chapters[jump.chapterIndex]);
+        }
+        return;
+      }
+    }
+    if (!sameChapter) {
+      _pendingAnchorJump = null;
+      _navigateToChapter(widget.chapters[jump.chapterIndex]);
     }
   }
 
@@ -2168,6 +2311,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         .markChapterAsRead(widget.novel.url, chapter.url));
     unawaited(_loadAnnotationsFor(chapter));
     unawaited(_loadMarksFor(chapter));
+    unawaited(_loadBookmarkFor(chapter));
     // 以新当前章为锚点重排预加载队列
     unawaited(_startPreloadingChapters());
 
