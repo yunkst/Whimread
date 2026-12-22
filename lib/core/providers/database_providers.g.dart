@@ -169,6 +169,53 @@ final paragraphAnnotationRepositoryProvider =
 // ignore: unused_element
 typedef ParagraphAnnotationRepositoryRef
     = AutoDisposeProviderRef<IParagraphAnnotationRepository>;
+String _$readerMarkRepositoryHash() =>
+    r'78a81ba25f77b1bb03288ff4650a2e4394e58701';
+
+/// ReaderMarkRepository Provider
+///
+/// 划词标注（划线/想法/AI 批注）的持久化操作（UI 2.0 P2）
+///
+/// Copied from [readerMarkRepository].
+@ProviderFor(readerMarkRepository)
+final readerMarkRepositoryProvider =
+    AutoDisposeProvider<IReaderMarkRepository>.internal(
+  readerMarkRepository,
+  name: r'readerMarkRepositoryProvider',
+  debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
+      ? null
+      : _$readerMarkRepositoryHash,
+  dependencies: null,
+  allTransitiveDependencies: null,
+);
+
+@Deprecated('Will be removed in 3.0. Use Ref instead')
+// ignore: unused_element
+typedef ReaderMarkRepositoryRef = AutoDisposeProviderRef<IReaderMarkRepository>;
+String _$readerBookmarkRepositoryHash() =>
+    r'bf13c05e1793fef04841485089f14ade46f82a17';
+
+/// ReaderBookmarkRepository Provider
+///
+/// 阅读书签（按章 toggle）的持久化操作（UI 2.0 P2）
+///
+/// Copied from [readerBookmarkRepository].
+@ProviderFor(readerBookmarkRepository)
+final readerBookmarkRepositoryProvider =
+    AutoDisposeProvider<IReaderBookmarkRepository>.internal(
+  readerBookmarkRepository,
+  name: r'readerBookmarkRepositoryProvider',
+  debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
+      ? null
+      : _$readerBookmarkRepositoryHash,
+  dependencies: null,
+  allTransitiveDependencies: null,
+);
+
+@Deprecated('Will be removed in 3.0. Use Ref instead')
+// ignore: unused_element
+typedef ReaderBookmarkRepositoryRef
+    = AutoDisposeProviderRef<IReaderBookmarkRepository>;
 String _$characterRepositoryHash() =>
     r'88d938991a24b892168a768899b6196a7546688f';
 

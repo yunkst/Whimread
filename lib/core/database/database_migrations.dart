@@ -11,7 +11,7 @@ import '../../services/logger_service.dart';
 /// 设计原则：单一数据源，避免迁移逻辑重复维护
 class DatabaseMigrations {
   /// 当前数据库版本
-  static const int currentVersion = 58;
+  static const int currentVersion = 59;
 
   /// ========== v1 基础表创建 ==========
   /// 新安装时调用，与 _onUpgrade(1) 共同构建完整数据库
@@ -1183,6 +1183,107 @@ class DatabaseMigrations {
         await _addColumnIfNotExists(db, 'bookshelf', 'anchorChapterUrl', 'TEXT');
         _log('迁移 v57 → v58: bookshelf 加 isSideStory/anchorNovelUrl/'
             'anchorChapterUrl 三列（番外撰写）');
+        break;
+
+      // ========== 版本 59：划词标注 + 阅读书签（UI 2.0 P2） ==========
+      case 59:
+        // reader_marks：划线/想法/AI 批注三种文字级标注（kind 区分）。
+        //   - selStart/selEnd 为 trim 后段落文本内的选区偏移；
+        //     0/0 为旧数据哨兵 = 整段级（v44 paragraph_annotations 迁入）
+        //   - selectedText 是选中文字快照：列表展示与高亮重放的真相源，
+        //     偏移失配（章节内容被改写）时按 indexOf(selectedText) 兜底重放
+        //   - chapterIndex 供书签·笔记列表按章排序与「第 N 章」展示
+        await db.execute('''
+        CREATE TABLE IF NOT EXISTS reader_marks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          novelUrl TEXT NOT NULL,
+          chapterUrl TEXT NOT NULL,
+          chapterIndex INTEGER NOT NULL DEFAULT 0,
+          paragraphIndex INTEGER NOT NULL,
+          selStart INTEGER NOT NULL DEFAULT 0,
+          selEnd INTEGER NOT NULL DEFAULT 0,
+          selectedText TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'note',
+          note TEXT NOT NULL DEFAULT '',
+          createdAt INTEGER NOT NULL,
+          updatedAt INTEGER NOT NULL
+        )
+      ''');
+        await _createIndexIfNotExists(
+            db, 'idx_reader_marks_chapter', 'reader_marks', 'chapterUrl');
+        await _createIndexIfNotExists(
+            db, 'idx_reader_marks_novel', 'reader_marks', 'novelUrl');
+
+        // reader_bookmarks：阅读书签，按章 toggle（同章再加=更新锚点），
+        // UNIQUE(novelUrl, chapterUrl) 一章一条；锚点三件（paragraphIndex
+        // + ratio + chapterTitle）供列表点击直接定位到页。
+        await db.execute('''
+        CREATE TABLE IF NOT EXISTS reader_bookmarks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          novelUrl TEXT NOT NULL,
+          chapterUrl TEXT NOT NULL,
+          chapterIndex INTEGER NOT NULL DEFAULT 0,
+          paragraphIndex INTEGER NOT NULL DEFAULT 0,
+          ratio REAL NOT NULL DEFAULT 0,
+          chapterTitle TEXT NOT NULL DEFAULT '',
+          createdAt INTEGER NOT NULL,
+          UNIQUE(novelUrl, chapterUrl)
+        )
+      ''');
+
+        // 旧段落标注（v44 整段级）搬入 reader_marks：kind='note'、整段哨兵
+        // （selStart=selEnd=0）。逐行查重保证幂等（repair() 会重跑迁移）；
+        // 表可能不存在（v44 之前起的存量库跳过建表），先查 sqlite_master。
+        final legacyTable = await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' "
+          "AND name = 'paragraph_annotations'",
+        );
+        if (legacyTable.isEmpty) {
+          _log('迁移 v58 → v59: 无 paragraph_annotations 表（v44 前存量库），'
+              '跳过旧标注搬运');
+          break;
+        }
+        final legacy = await db.query('paragraph_annotations');
+        for (final row in legacy) {
+          final String chapterUrl = row['chapterUrl'] as String;
+          final int paragraphIndex = row['paragraphIndex'] as int;
+          final int createdAt = row['createdAt'] as int;
+          final String note = row['content'] as String? ?? '';
+          final String selectedText = row['paragraphPreview'] as String? ?? '';
+          final dup = await db.query(
+            'reader_marks',
+            where: 'chapterUrl = ? AND paragraphIndex = ? AND kind = ? '
+                'AND selectedText = ? AND note = ?',
+            whereArgs: [chapterUrl, paragraphIndex, 'note', selectedText, note],
+            limit: 1,
+          );
+          if (dup.isNotEmpty) continue;
+          // 章序号尽力回填（novel_chapters 查不到时落 0，仅影响排序展示）
+          final chapterRow = await db.query(
+            'novel_chapters',
+            columns: ['chapterIndex'],
+            where: 'chapterUrl = ?',
+            whereArgs: [chapterUrl],
+            limit: 1,
+          );
+          await db.insert('reader_marks', {
+            'novelUrl': row['novelUrl'],
+            'chapterUrl': chapterUrl,
+            'chapterIndex': chapterRow.isEmpty
+                ? 0
+                : (chapterRow.first['chapterIndex'] as int? ?? 0),
+            'paragraphIndex': paragraphIndex,
+            'selStart': 0,
+            'selEnd': 0,
+            'selectedText': selectedText,
+            'kind': 'note',
+            'note': note,
+            'createdAt': createdAt,
+            'updatedAt': row['updatedAt'] as int? ?? createdAt,
+          });
+        }
+        _log('迁移 v58 → v59: 创建 reader_marks/reader_bookmarks 表'
+            '（划词标注+阅读书签），迁入旧段落标注 ${legacy.length} 条');
         break;
     }
   }

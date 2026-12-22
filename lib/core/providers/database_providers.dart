@@ -16,6 +16,8 @@ import '../../repositories/agent_memory_repository.dart';
 import '../../repositories/chat_session_repository.dart';
 import '../../repositories/text_game_repository.dart';
 import '../../repositories/paragraph_annotation_repository.dart';
+import '../../repositories/reader_mark_repository.dart';
+import '../../repositories/reader_bookmark_repository.dart';
 import '../../repositories/llm_config_repository.dart';
 import '../../core/interfaces/repositories/i_llm_config_repository.dart';
 import '../../services/llm_config/provider_key_store.dart';
@@ -30,6 +32,8 @@ import '../interfaces/repositories/i_outline_repository.dart';
 import '../interfaces/repositories/i_prompt_tag_category_repository.dart';
 import '../interfaces/repositories/i_prompt_tag_repository.dart';
 import '../interfaces/repositories/i_paragraph_annotation_repository.dart';
+import '../interfaces/repositories/i_reader_mark_repository.dart';
+import '../interfaces/repositories/i_reader_bookmark_repository.dart';
 
 part 'database_providers.g.dart';
 
@@ -107,6 +111,24 @@ IChapterVersionRepository chapterVersionRepository(Ref ref) {
 IParagraphAnnotationRepository paragraphAnnotationRepository(Ref ref) {
   final dbConnection = ref.watch(databaseConnectionProvider);
   return ParagraphAnnotationRepository(dbConnection: dbConnection);
+}
+
+/// ReaderMarkRepository Provider
+///
+/// 划词标注（划线/想法/AI 批注）的持久化操作（UI 2.0 P2）
+@riverpod
+IReaderMarkRepository readerMarkRepository(Ref ref) {
+  final dbConnection = ref.watch(databaseConnectionProvider);
+  return ReaderMarkRepository(dbConnection: dbConnection);
+}
+
+/// ReaderBookmarkRepository Provider
+///
+/// 阅读书签（按章 toggle）的持久化操作（UI 2.0 P2）
+@riverpod
+IReaderBookmarkRepository readerBookmarkRepository(Ref ref) {
+  final dbConnection = ref.watch(databaseConnectionProvider);
+  return ReaderBookmarkRepository(dbConnection: dbConnection);
 }
 
 /// CharacterRepository Provider
