@@ -103,4 +103,62 @@ class AppTypography {
     height: 1.3,
     letterSpacing: 0.3,
   );
+
+  // ─── UI 2.0 字阶（design/ui-redesign-v4.html · 04 设计系统）──────
+  // 8 级中的 6 个静态级；第 7 级 reader 正文由用户排版参数动态构建
+  // （见 reader_pagination / ParagraphMetrics），第 8 级 num 等宽数字
+  // 直接用 tabular figures，不单独设预设。新页面统一从这里取样式；
+  // 旧预设（上方 7 个）待各页迁移后废弃。
+
+  /// 页面大标题「书架 / 找书 / 我的」
+  static const TextStyle display = TextStyle(
+    fontFamily: serif,
+    fontFamilyFallback: serifFallback,
+    fontSize: 30,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+  );
+
+  /// 书名级标题（作品页 / 卡片主标题）
+  static const TextStyle title = TextStyle(
+    fontFamily: serif,
+    fontFamilyFallback: serifFallback,
+    fontSize: 20,
+    fontWeight: FontWeight.w600,
+    height: 1.4,
+  );
+
+  /// 区块标题（卡片内 / 弹层标题）
+  static const TextStyle head = TextStyle(
+    fontFamily: serif,
+    fontFamilyFallback: serifFallback,
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.4,
+  );
+
+  /// 正文（列表副文本 / 说明段落）
+  static const TextStyle body = TextStyle(
+    fontFamily: sans,
+    fontFamilyFallback: sansFallback,
+    fontSize: 15,
+    height: 1.5,
+  );
+
+  /// 行标签（「正在读 · 第 2 章」）
+  static const TextStyle label = TextStyle(
+    fontFamily: sans,
+    fontFamilyFallback: sansFallback,
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    height: 1.4,
+  );
+
+  /// 脚注 / 输入提示
+  static const TextStyle caption = TextStyle(
+    fontFamily: sans,
+    fontFamilyFallback: sansFallback,
+    fontSize: 12,
+    height: 1.35,
+  );
 }

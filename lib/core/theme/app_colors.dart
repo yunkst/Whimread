@@ -98,6 +98,38 @@ class AppColors extends ThemeExtension<AppColors> {
   /// 头像/沉浸式半透明阴影（30% 黑）
   final Color avatarShadow;
 
+  // ─── UI 2.0 三级面色（design/ui-redesign-v4.html · 04 设计系统）───
+  /// 页面底色。比 [paper] 压深一档，让卡片浮在页面上（三级面：
+  /// 卡片浮于页面、面板浮于卡片）。浅色 #F3EDE1 / 深色 #12100D。
+  final Color bg;
+
+  /// 卡片面。浅色 #FFFDF9 / 深色 #1B1814。
+  final Color surface;
+
+  /// 次级面（chip/内嵌块）。浅色 #F8F3EA / 深色 #23201A。
+  final Color surface2;
+
+  /// 输入框 / 强调面。浅色 #EEE6D6 / 深色 #2E2922。
+  final Color surface3;
+
+  /// 次文字（比 [inkSoft] 更中性的层级，取设计稿 ink-2）
+  final Color ink2;
+
+  /// 说明 / 占位文字（设计稿 ink-3）
+  final Color ink3;
+
+  /// 发丝线（正文分隔/卡片描边，墨色 10%）
+  final Color line;
+
+  /// 强描边（按钮描边/滑轨，墨色 22%）
+  final Color line2;
+
+  /// AI 填充色（琥珀，AI 专属：填充/标记）。文字/图标用 [agentAccent]。
+  final Color accent2;
+
+  /// 成功语义色（苔绿，替代部分 [success] 用途的新令牌；语义同 success）
+  final Color ok;
+
   const AppColors({
     required this.agentAccent,
     required this.agentOnBrand,
@@ -125,6 +157,16 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.inkSoft,
     required this.divider,
     required this.avatarShadow,
+    required this.bg,
+    required this.surface,
+    required this.surface2,
+    required this.surface3,
+    required this.ink2,
+    required this.ink3,
+    required this.line,
+    required this.line2,
+    required this.accent2,
+    required this.ok,
   });
 
   /// 亮色主题配色 · 晨读书馆
@@ -164,6 +206,17 @@ class AppColors extends ThemeExtension<AppColors> {
     inkSoft: Color(0xFF6B6358),
     divider: Color(0xFFE5DDCC),
     avatarShadow: Color(0x2A000000),
+    // UI 2.0 三级面 · 晨读
+    bg: Color(0xFFF3EDE1),
+    surface: Color(0xFFFFFDF9),
+    surface2: Color(0xFFF8F3EA),
+    surface3: Color(0xFFEEE6D6),
+    ink2: Color(0xFF5E5548),
+    ink3: Color(0xFF8F8574),
+    line: Color(0x1A322818),
+    line2: Color(0x38322818),
+    accent2: kBrandSeedColor,
+    ok: Color(0xFF557A3E),
   );
 
   /// 暗色主题配色 · 暗夜书馆
@@ -201,6 +254,17 @@ class AppColors extends ThemeExtension<AppColors> {
     inkSoft: Color(0xFFB5A482),
     divider: Color(0xFF3A3128),
     avatarShadow: Color(0x4D000000),
+    // UI 2.0 三级面 · 夜读
+    bg: Color(0xFF12100D),
+    surface: Color(0xFF1B1814),
+    surface2: Color(0xFF23201A),
+    surface3: Color(0xFF2E2922),
+    ink2: Color(0xFFB8AD9A),
+    ink3: Color(0xFF7E7464),
+    line: Color(0x1AFFF0D2),
+    line2: Color(0x38FFF0D2),
+    accent2: Color(0xFFD9A05B),
+    ok: Color(0xFF8FB06A),
   );
 
   @override
@@ -231,6 +295,16 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? inkSoft,
     Color? divider,
     Color? avatarShadow,
+    Color? bg,
+    Color? surface,
+    Color? surface2,
+    Color? surface3,
+    Color? ink2,
+    Color? ink3,
+    Color? line,
+    Color? line2,
+    Color? accent2,
+    Color? ok,
   }) {
     return AppColors(
       agentAccent: agentAccent ?? this.agentAccent,
@@ -259,6 +333,16 @@ class AppColors extends ThemeExtension<AppColors> {
       inkSoft: inkSoft ?? this.inkSoft,
       divider: divider ?? this.divider,
       avatarShadow: avatarShadow ?? this.avatarShadow,
+      bg: bg ?? this.bg,
+      surface: surface ?? this.surface,
+      surface2: surface2 ?? this.surface2,
+      surface3: surface3 ?? this.surface3,
+      ink2: ink2 ?? this.ink2,
+      ink3: ink3 ?? this.ink3,
+      line: line ?? this.line,
+      line2: line2 ?? this.line2,
+      accent2: accent2 ?? this.accent2,
+      ok: ok ?? this.ok,
     );
   }
 
@@ -300,6 +384,16 @@ class AppColors extends ThemeExtension<AppColors> {
       inkSoft: Color.lerp(inkSoft, other.inkSoft, t)!,
       divider: Color.lerp(divider, other.divider, t)!,
       avatarShadow: Color.lerp(avatarShadow, other.avatarShadow, t)!,
+      bg: Color.lerp(bg, other.bg, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surface2: Color.lerp(surface2, other.surface2, t)!,
+      surface3: Color.lerp(surface3, other.surface3, t)!,
+      ink2: Color.lerp(ink2, other.ink2, t)!,
+      ink3: Color.lerp(ink3, other.ink3, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      line2: Color.lerp(line2, other.line2, t)!,
+      accent2: Color.lerp(accent2, other.accent2, t)!,
+      ok: Color.lerp(ok, other.ok, t)!,
     );
   }
 }
