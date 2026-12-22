@@ -32,6 +32,28 @@ class ParagraphWidget extends StatefulWidget {
   /// 揭示动画播完回调（revealedText 为实际播放的新文本，供父层与登记比对）
   final void Function(int index, String revealedText)? onRevealComplete;
 
+  // ─── UI 2.0 分页模式扩展（滚动模式全部走默认值，行为不变）───────
+
+  /// 展示文本区间起点（[paragraph] 的字符偏移；null = 整段）。
+  /// 与分页引擎 ReaderPaginator 的切片坐标同源。
+  final int? sliceStart;
+
+  /// 展示文本区间终点（不含；null = 到段尾）
+  final int? sliceEnd;
+
+  /// 分页正文样式（Aa 面板参数；null = 滚动模式默认 bodyStyle）
+  final TextStyle? styleOverride;
+
+  /// 分页对齐（跨页切片两端对齐；null = 默认 start）
+  final TextAlign? textAlign;
+
+  /// 是否剥掉段首尾空白。滚动模式 true（现状）；分页模式传 false——
+  /// 分页展示文本已含补足的段首缩进，trim 会把它剥掉。
+  final bool trimText;
+
+  /// 正文颜色覆盖（阅读背景墨色；null = 跟随主题 + textBrightness）
+  final Color? textColorOverride;
+
   const ParagraphWidget({
     super.key,
     required this.paragraph,
@@ -44,7 +66,29 @@ class ParagraphWidget extends StatefulWidget {
     this.onLongPress,
     this.revealNewText,
     this.onRevealComplete,
+    this.sliceStart,
+    this.sliceEnd,
+    this.styleOverride,
+    this.textAlign,
+    this.trimText = true,
+    this.textColorOverride,
   });
+
+  /// 实际渲染的文本：trim 语义 + 切片截取（与分页引擎坐标同源）
+  String get _renderText {
+    final String base = trimText ? paragraph.trim() : paragraph;
+    final int? s = sliceStart;
+    final int? e = sliceEnd;
+    if (s == null && e == null) return base;
+    final int start = (s ?? 0).clamp(0, base.length);
+    final int end = (e ?? base.length).clamp(0, base.length);
+    if (start <= 0 && end >= base.length) return base;
+    return base.substring(start, end);
+  }
+
+  /// 实际生效的正文样式（分页样式优先，滚动回落 bodyStyle）
+  TextStyle get _effectiveStyle =>
+      styleOverride ?? ParagraphMetrics.bodyStyle(fontSize);
 
   @override
   State<ParagraphWidget> createState() => _ParagraphWidgetState();
@@ -208,9 +252,15 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
 
   Widget _buildReadableText() {
     final theme = Theme.of(context);
-    final baseColor =
-        theme.textTheme.bodyLarge?.color ?? theme.colorScheme.onSurface;
-    final effectiveColor = baseColor.withValues(alpha: widget.textBrightness);
+    final Color effectiveColor;
+    if (widget.textColorOverride != null) {
+      // 阅读背景墨色：分页模式直接指定，不再叠 textBrightness
+      effectiveColor = widget.textColorOverride!;
+    } else {
+      final baseColor =
+          theme.textTheme.bodyLarge?.color ?? theme.colorScheme.onSurface;
+      effectiveColor = baseColor.withValues(alpha: widget.textBrightness);
+    }
     final hasAnnotation = widget.hasAnnotation;
 
     final reveal = widget.revealNewText;
@@ -229,9 +279,10 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
             horizontal: ParagraphMetrics.containerPaddingH,
           ),
           child: Text(
-            widget.paragraph.trim(),
-            style: ParagraphMetrics.bodyStyle(widget.fontSize)
+            widget._renderText,
+            style: widget._effectiveStyle
                 .copyWith(color: effectiveColor),
+            textAlign: widget.textAlign,
           ),
         ),
       );
@@ -248,14 +299,14 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           final fadeOut = _fadeController!.value;
           if (fadeOut < 1.0) {
             return Text(
-              _fadingOutOldText ?? widget.paragraph.trim(),
+              _fadingOutOldText ?? widget._renderText,
               style: ParagraphMetrics.bodyStyle(widget.fontSize)
                   .copyWith(color: effectiveColor),
             );
           }
           return Text(
             _displayedNew,
-            style: ParagraphMetrics.bodyStyle(widget.fontSize)
+            style: widget._effectiveStyle
                 .copyWith(color: effectiveColor),
           );
         },
@@ -265,14 +316,15 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
       // 极少发生的瞬态：fadeController 已 dispose 但仍在揭示态 → 直接显示打字机当前字符
       textChild = Text(
         _displayedNew,
-        style: ParagraphMetrics.bodyStyle(widget.fontSize)
+        style: widget._effectiveStyle
             .copyWith(color: effectiveColor),
       );
     } else {
       textChild = Text(
-        widget.paragraph.trim(),
-        style: ParagraphMetrics.bodyStyle(widget.fontSize)
+        widget._renderText,
+        style: widget._effectiveStyle
             .copyWith(color: effectiveColor),
+        textAlign: widget.textAlign,
       );
     }
 
