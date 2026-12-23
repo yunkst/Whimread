@@ -72,7 +72,7 @@ final bookshelfWriterProvider = AutoDisposeProvider<IBookshelfWriter>.internal(
 @Deprecated('Will be removed in 3.0. Use Ref instead')
 // ignore: unused_element
 typedef BookshelfWriterRef = AutoDisposeProviderRef<IBookshelfWriter>;
-String _$chapterRepositoryHash() => r'8b77da1dbcd6c10b6d01fc696959d9bee0b33806';
+String _$chapterRepositoryHash() => r'92d3ae08502218b838aece3c79a2c50c9b08137a';
 
 /// ChapterRepository Provider
 ///

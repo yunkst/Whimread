@@ -25,10 +25,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_app/core/providers/chapter_list_providers.dart';
+import 'package:novel_app/core/providers/character_providers.dart';
+import 'package:novel_app/core/providers/reader_mark_signal_providers.dart';
+import 'package:novel_app/models/character.dart';
 import 'package:novel_app/core/providers/reading_context_providers.dart';
+import 'package:novel_app/core/providers/text_game_providers.dart';
 import 'package:novel_app/core/providers/side_story_providers.dart';
 import 'package:novel_app/models/novel.dart';
-import 'package:novel_app/screens/chapter_list_screen_riverpod.dart';
+import 'package:novel_app/screens/book_page_screen.dart';
 
 /// 一个静态空状态的伪 ChapterList notifier。
 ///
@@ -42,6 +46,15 @@ class _FakeChapterList extends ChapterList {
       chapters: [],
     );
   }
+}
+
+/// 空状态的伪文字游戏 notifier（绕过 TextGamesNotifier 的真实 DB 初始化）
+class _StaticGamesNotifier extends TextGamesNotifier {
+  _StaticGamesNotifier(super.ref);
+
+  // build 不加 @override：父类经 _$TextGamesNotifier mixin 提供签名的
+  // 具体实现，子类重写仅为返回静态空状态（绕过真实 DB 初始化）
+  TextGamesState build() => const TextGamesState();
 }
 
 void main() {
@@ -61,13 +74,20 @@ void main() {
           return MaterialApp(
             home: Navigator(
               onGenerateRoute: (_) => MaterialPageRoute(
-                builder: (_) => ChapterListScreenRiverpod(novel: novel),
+                builder: (_) => BookPageScreen(novel: novel),
               ),
             ),
           );
         },
       );
 
+      // P3 作品页布局较大，放大测试面避免与本次回归无关的 RenderFlex 溢出
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -78,6 +98,14 @@ void main() {
             // 路径又会经 LoggerService 安排持久化 Timer，留下 pending Timer。
             sideStoryCountsProvider(novel.url)
                 .overrideWith((ref) async => const <String, int>{}),
+            // P3 作品页新增 watch 的三个 provider 同样钉死，避免真实 DB
+            // 读取在 fake_async 区留下 pending Timer
+            readerMarkCountByChapterProvider(novel.url)
+                .overrideWith((ref) async => const <String, int>{}),
+            characterListProvider(novel.url)
+                .overrideWith((ref) async => const <Character>[]),
+            textGamesProvider.overrideWith(
+                (ref) => _StaticGamesNotifier(ref)),
           ],
           child: child,
         ),
@@ -98,6 +126,10 @@ void main() {
       navigator.pop();
 
       // 排空所有微任务 + 帧——旧实现的 Future.microtask 会在此抛 Bad state
+      await tester.pumpAndSettle();
+      // P3 作品页的 LoggerService 持久化回退会安排一个 1s 的持久化
+      // Timer，推进假时钟冲掉它（避免 pending-Timer 不变量误报）
+      await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
       // 离开后 readingContext 已被清成 none(microtask 内的 mounted 兜底

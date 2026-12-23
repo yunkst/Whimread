@@ -139,6 +139,15 @@ class MockINovelRepository extends _i1.Mock implements _i2.INovelRepository {
       ) as _i3.Future<int>);
 
   @override
+  _i3.Future<Map<String, int>> getLastReadTimes() => (super.noSuchMethod(
+        Invocation.method(
+          #getLastReadTimes,
+          [],
+        ),
+        returnValue: _i3.Future<Map<String, int>>.value(<String, int>{}),
+      ) as _i3.Future<Map<String, int>>);
+
+  @override
   _i3.Future<_i4.Novel?> getNovelByUrl(String? novelUrl) => (super.noSuchMethod(
         Invocation.method(
           #getNovelByUrl,
