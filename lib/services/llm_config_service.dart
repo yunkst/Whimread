@@ -53,8 +53,8 @@ class LlmConfigService {
       return (provider: null, error: unavailableMessage);
     }
     final baseUrl = LlmProviderConfig.normalizeApiUrl(config.apiUrl);
-    if (baseUrl.isEmpty) {
-      return (provider: null, error: '当前 AI 供应商的 API 地址无效，请到「设置 → AI 供应商」修改');
+    if (baseUrl.isEmpty || !LlmProviderConfig.isAllowedBaseUrl(baseUrl)) {
+      return (provider: null, error: '当前 AI 供应商的 API 地址无效或不安全（需 https），请到「设置 → AI 供应商」修改');
     }
     final apiKey = config.apiKey.trim();
     if (apiKey.isEmpty) {

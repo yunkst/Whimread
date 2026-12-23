@@ -20,9 +20,15 @@ library;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../models/novel.dart';
+import '../../models/text_game.dart';
 import '../../repositories/novel_repository.dart';
+import '../../services/novel_agent/agent_scenario.dart' show ScenarioIds;
 import 'bookshelf_providers.dart';
+import 'continue_reading_providers.dart';
 import 'database_providers.dart';
+import 'scenario_sessions_provider.dart';
+import 'side_story_mutation_provider.dart';
+import 'text_game_providers.dart';
 
 part 'bookshelf_mutation_provider.g.dart';
 
@@ -48,6 +54,53 @@ class BookshelfMutation extends _$BookshelfMutation {
   /// 把小说从书架移除。
   Future<void> removeNovel(String novelUrl) =>
       _wrap(() => _writer.removeFromBookshelf(novelUrl));
+
+  /// 查找绑定到该小说的文字游戏（供移出书架确认文案/级联删除共用）。
+  ///
+  /// 书架列表的 Novel 经 `Novel.fromMap` 已带 id；若入口传入的 Novel 缺 id
+  /// （如某些临时构造），按 URL 回查一次。
+  Future<List<TextGame>> boundGames(Novel novel) async {
+    final repo = ref.read(novelRepositoryProvider);
+    final storedUrl =
+        await repo.findExistingBookshelfUrl(novel.url) ?? novel.url;
+    final int? novelId =
+        novel.id ?? (await repo.getNovelByUrl(storedUrl))?.id;
+    if (novelId == null) return const <TextGame>[];
+    final all = await ref.read(textGameRepositoryProvider).listAll();
+    return all
+        .where((g) => g.sourceNovelId != null && g.sourceNovelId == novelId)
+        .toList(growable: false);
+  }
+
+  /// 移出书架（完整级联，唯一写路径）。
+  ///
+  /// 书架页与作品页共用：取消正在进行的绑定文字游戏会话 → 删绑定文字游戏
+  /// → 删宿主全部番外（含子番外）→ 从 bookshelf 移除小说。
+  /// 网页添加/Agent 工具等仅需移除小说行的路径仍可用 [removeNovel]。
+  Future<void> removeNovelCascade(Novel novel) async {
+    final repo = ref.read(novelRepositoryProvider);
+    final storedUrl =
+        await repo.findExistingBookshelfUrl(novel.url) ?? novel.url;
+    final games = await boundGames(novel);
+    if (games.isNotEmpty) {
+      final session = ref
+          .read(scenarioSessionsProvider.notifier)
+          .getIfExists(ScenarioIds.textGame);
+      if (session != null &&
+          games.any((g) => g.chatSessionId == session.sessionId)) {
+        await session.cancel();
+      }
+      final gameRepo = ref.read(textGameRepositoryProvider);
+      for (final g in games) {
+        if (g.id != null) await gameRepo.delete(g.id!);
+      }
+      ref.invalidate(textGamesProvider);
+    }
+    await ref
+        .read(sideStoryMutationProvider.notifier)
+        .deleteSideStoriesOfNovel(storedUrl);
+    await removeNovel(storedUrl);
+  }
 
   /// 切换小说的书架归属（在则移除 / 不在则加入）。
   ///
@@ -141,6 +194,10 @@ class BookshelfMutation extends _$BookshelfMutation {
     ref.invalidate(shelfNovelsProvider);
     ref.invalidate(shelfCacheStatsProvider);
     ref.invalidate(onlineNovelsProvider);
+    // 阅读进度/书架变更后，「最近阅读」排序与续读卡也要刷新
+    // （此前缺这两个失效，读完返回书架排序滞后）。
+    ref.invalidate(shelfLastReadTimesProvider);
+    ref.invalidate(continueReadingInfoProvider);
     return result;
   }
 }

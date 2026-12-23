@@ -67,9 +67,10 @@ class ReaderBookmarkRepository extends BaseRepository
   }
 
   @override
-  Future<int> deleteForChapter(String novelUrl, String chapterUrl) {
+  Future<int> deleteForChapter(String novelUrl, String chapterUrl,
+      {DatabaseExecutor? executor}) {
     return guard('reader_bookmark.deleteForChapter', () async {
-      final db = await database;
+      final db = executor ?? await database;
       final affected = await db.delete(
         _table,
         where: 'novelUrl = ? AND chapterUrl = ?',

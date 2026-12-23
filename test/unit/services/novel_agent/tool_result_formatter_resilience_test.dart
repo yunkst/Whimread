@@ -99,5 +99,22 @@ void main() {
       final decoded = jsonDecode(result.llm) as Map<String, dynamic>;
       expect(decoded['summary'], isA<String>());
     });
+    test('嵌套数组/对象硬截断：按括号栈逆序补 ]/} → llm 合法 JSON', () {
+      // 旧 _hardClamp 只维护单一 depth，数组闭合也补 '}' → 输出非法 JSON。
+      final f = ToolResultFormatter(maxChars: 500);
+      final result = f.format({
+        'items': [
+          {'content': 'a' * 600},
+          {'content': 'b' * 600},
+        ],
+        'tags': ['风', '雨'],
+      });
+
+      expect(result.llm.length, lessThanOrEqualTo(500));
+      expect(() => jsonDecode(result.llm), returnsNormally,
+          reason: '嵌套数组截断必须补齐 ] 与 } 且为合法 JSON');
+      final decoded = jsonDecode(result.llm) as Map<String, dynamic>;
+      expect(decoded, isA<Map<String, dynamic>>());
+    });
   });
 }

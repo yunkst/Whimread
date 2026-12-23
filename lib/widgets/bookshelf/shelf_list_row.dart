@@ -36,7 +36,7 @@ class ShelfListRow extends StatelessWidget {
   String get _progressText {
     if (!hasReadingRecord(novel)) return '未开始';
     if (_percent >= 1) return '已读完';
-    return '读到 第 ${novel.lastReadChapterIndex! + 1} 章 · '
+    return '读到 第 ${(novel.lastReadChapterIndex ?? 0) + 1} 章 · '
         '${(_percent * 100).round()}%';
   }
 

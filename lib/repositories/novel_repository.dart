@@ -182,19 +182,7 @@ class NovelRepository extends BaseRepository
       orderBy: 'lastReadTime DESC, addedAt DESC',
     );
 
-    return List.generate(maps.length, (i) {
-      return Novel(
-        id: maps[i]['id'] as int?,
-        title: maps[i]['title'],
-        author: maps[i]['author'],
-        url: maps[i]['url'],
-        coverUrl: maps[i]['coverUrl'],
-        coverMediaId: maps[i]['coverMediaId'],
-        description: maps[i]['description'],
-        backgroundSetting: maps[i]['backgroundSetting'],
-        lastReadChapterIndex: maps[i]['lastReadChapter'] as int?,
-      );
-    });
+    return [for (final map in maps) Novel.fromMap(map)];
   }
 
   /// 检查小说是否在书架中
@@ -440,17 +428,7 @@ class NovelRepository extends BaseRepository
       return null;
     }
 
-    return Novel(
-      id: maps[0]['id'] as int?,
-      title: maps[0]['title'],
-      author: maps[0]['author'],
-      url: maps[0]['url'],
-      coverUrl: maps[0]['coverUrl'] as String?,
-      coverMediaId: maps[0]['coverMediaId'] as String?,
-      description: maps[0]['description'] as String?,
-      backgroundSetting: maps[0]['backgroundSetting'] as String?,
-      lastReadChapterIndex: maps[0]['lastReadChapter'] as int?,
-    );
+    return Novel.fromMap(maps[0]);
   }
 
   /// 创建新小说（用于同步下载时创建不存在的书）

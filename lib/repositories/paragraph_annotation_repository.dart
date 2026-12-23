@@ -73,9 +73,9 @@ class ParagraphAnnotationRepository extends BaseRepository
   }
 
   @override
-  Future<int> deleteByChapter(String chapterUrl) {
+  Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor}) {
     return guard('paragraph_annotation.deleteByChapter', () async {
-      final db = await database;
+      final db = executor ?? await database;
       final affected = await db.delete(
         _table,
         where: 'chapterUrl = ?',

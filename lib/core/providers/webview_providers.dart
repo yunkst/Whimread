@@ -32,6 +32,10 @@ InAppWebViewSettings desktopModeSettings(bool isDesktop) {
     supportZoom: true,
     builtInZoomControls: isDesktop,
     displayZoomControls: false,
+    // 收紧 WebView 本地能力：抓小说不需要 file:// / content:// 访问
+    allowFileAccess: false,
+    allowContentAccess: false,
+    allowFileAccessFromFileURLs: false,
   );
 }
 

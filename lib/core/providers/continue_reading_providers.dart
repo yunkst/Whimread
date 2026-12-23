@@ -11,7 +11,6 @@ import '../../models/chapter.dart';
 import '../../models/novel.dart';
 import '../../utils/sentence_selector.dart';
 import '../../widgets/reader/reader_chapter_segment.dart';
-import 'bookshelf_providers.dart';
 import 'service_providers.dart'; // chapterLoaderProvider
 import 'database_providers.dart';
 
@@ -40,9 +39,10 @@ class ContinueReadingInfo {
     required this.lastLine,
   });
 
-  /// 阅读进度（章节口径，0~1）
-  double get percent =>
-      totalChapters <= 0 ? 0 : (chapterIndex / totalChapters).clamp(0.0, 1.0);
+  /// 阅读进度（与 shelf_filter.readPercent 同口径：(index + 1) / 总数）
+  double get percent => totalChapters <= 0
+      ? 0
+      : ((chapterIndex + 1) / totalChapters).clamp(0.0, 1.0);
 }
 
 /// 全本最近阅读时间表（novelUrl → lastReadTime 毫秒）
@@ -52,41 +52,56 @@ Future<Map<String, int>> shelfLastReadTimes(Ref ref) {
 }
 
 /// 续读卡：最近阅读的一本（无阅读记录 / 书已不在架 / 章节为空 → null）
+///
+/// 注意：所有 `ref.watch` 必须在首个 `await` 之前完成。Riverpod 在 provider
+/// 重算时会清空旧依赖订阅；若在 `await` 之后才 watch 一个 autoDispose
+/// provider（此前是 `bookshelfNovelsProvider`），它在等待期间会因失去监听被
+/// 销毁，随后重建成 loading → 返回 null → 完成通知又触发本 provider 重算，
+/// 形成无限重启循环，导致书架续读卡占位（120dp）与空态（8dp）每帧交替、
+/// 整页上下抖动（2026-12-23 预览版实证）。
+///
+/// 同时不走 `bookshelfNovelsProvider` / `currentBookshelfProvider`：续读卡是
+/// 全书维度，不应受当前选中分架影响；并只从主线小说（`getNovels` 排除番外行）
+/// 中挑选最近阅读的一本。
 @riverpod
 Future<ContinueReadingInfo?> continueReadingInfo(Ref ref) async {
   final repo = ref.watch(novelRepositoryProvider);
+  final chapterLoader = ref.watch(chapterLoaderProvider);
+  final chapterRepository = ref.watch(chapterRepositoryProvider);
+
   final times = await repo.getLastReadTimes();
   if (times.isEmpty) return null;
 
-  // 最近阅读的 novelUrl（书须仍在书架上）
-  String url = '';
-  int latest = 0;
-  times.forEach((u, t) {
-    if (t >= latest) {
+  // 在书架主线小说中挑 lastReadTime 最大的一本（排除番外行，也不依赖分架）。
+  final novels = await repo.getNovels();
+  Novel? novel;
+  var latest = -1;
+  for (final n in novels) {
+    final t = times[n.url];
+    if (t != null && t >= latest) {
       latest = t;
-      url = u;
+      novel = n;
     }
-  });
-  final novels =
-      ref.watch(bookshelfNovelsProvider).valueOrNull ?? const <Novel>[];
-  final Novel? novel = novels.where((n) => n.url == url).firstOrNull;
+  }
   if (novel == null) return null;
 
+  final url = novel.url;
   final int chapterIndex = await repo.getLastReadChapter(url);
   if (chapterIndex < 0) return null;
 
-  final chapters =
-      await ref.watch(chapterLoaderProvider).loadChapters(url);
+  final chapters = await chapterLoader.loadChapters(url);
   if (chapters.isEmpty) return null;
-  final Chapter chapter =
-      chapterIndex < chapters.length ? chapters[chapterIndex] : chapters.first;
+  // 章数变少导致旧索越界时回落第一章，同时对外返回修正后的 index，
+  // 避免卡片「第 N 章 + 第一章标题」错位。
+  final int effectiveIndex =
+      chapterIndex < chapters.length ? chapterIndex : 0;
+  final Chapter chapter = chapters[effectiveIndex];
 
   // 最后读到的句子：阅读锚点 → 章节缓存 → 锚点段落 → 句边界截取
   String lastLine = '';
   final anchor = await repo.getLastReadAnchor(url);
   if (anchor != null && anchor.chapterUrl == chapter.url) {
-    final content =
-        await ref.watch(chapterRepositoryProvider).getCachedChapter(chapter.url);
+    final content = await chapterRepository.getCachedChapter(chapter.url);
     if (content != null && content.isNotEmpty) {
       final paras = ReaderChapterSegment.splitParagraphs(content);
       if (anchor.paragraphIndex >= 0 &&
@@ -104,7 +119,7 @@ Future<ContinueReadingInfo?> continueReadingInfo(Ref ref) async {
 
   return ContinueReadingInfo(
     novel: novel,
-    chapterIndex: chapterIndex,
+    chapterIndex: effectiveIndex,
     chapter: chapter,
     totalChapters: chapters.length,
     lastLine: lastLine,

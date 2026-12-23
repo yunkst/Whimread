@@ -40,8 +40,17 @@ bool _isWhitespace(String ch) =>
   }
 
   if (start >= text.length) {
-    // 落点压在全文最后一个句末符之后：回退选最后一句
-    for (int i = text.length - 2; i >= 0; i--) {
+    // 落点压在全文最后一个句末符之后：回退选最后一句。
+    // 先跳过末尾整组句末符/闭合引号/空白，再向前找上一句的句末符——
+    // 此前从 length-2 起找会命中末尾终止符组内部，返回空区间被判无效。
+    int e = text.length;
+    while (e > 0 &&
+        (_isWhitespace(text[e - 1]) ||
+            _isClosingQuote(text[e - 1]) ||
+            _isSentenceEnd(text[e - 1]))) {
+      e--;
+    }
+    for (int i = e - 1; i >= 0; i--) {
       if (_isSentenceEnd(text[i])) {
         int j = i + 1;
         while (j < text.length &&

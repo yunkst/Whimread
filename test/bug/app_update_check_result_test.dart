@@ -32,7 +32,7 @@ class _FakeGithubReleaseService implements GithubReleaseService {
   // —— 以下接口测试不关心，空实现即可 ——
   @override
   Future<Map<String, String>?> fetchSha256Sums(GithubRelease release) async =>
-      null;
+      {'app-arm64-v8a-release.apk': 'a' * 64};
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -61,7 +61,7 @@ Map<String, dynamic> _releaseJson(String tag) => jsonDecode('''
     {
       "name": "app-arm64-v8a-release.apk",
       "size": 23449107,
-      "browser_download_url": "https://example.com/$tag.apk",
+      "browser_download_url": "https://github.com/yunkst/Whimread/releases/download/$tag/app-arm64-v8a-release.apk",
       "content_type": "application/vnd.android.package-archive"
     }
   ]
@@ -128,7 +128,8 @@ void main() {
       expect(result, isA<AppUpdateAvailable>());
       final available = result as AppUpdateAvailable;
       expect(available.version.version, '9.9.9');
-      expect(available.version.downloadUrl, contains('v9.9.9.apk'));
+      expect(available.version.downloadUrl, contains('v9.9.9/'));
+      expect(available.version.downloadUrl, contains('github.com'));
     });
 
     test('release 无 APK asset 时应返回 AppUpdateUpToDate', () async {

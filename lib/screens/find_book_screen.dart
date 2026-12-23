@@ -15,7 +15,10 @@ import '../widgets/site_script_panel.dart';
 import 'webview_browser_screen.dart';
 
 class FindBookScreen extends ConsumerStatefulWidget {
-  const FindBookScreen({super.key});
+  /// 当前 Tab 是否可见（IndexedStack 会保留隐藏页；隐藏页不得拦截返回键）
+  final bool active;
+
+  const FindBookScreen({super.key, this.active = true});
 
   @override
   ConsumerState<FindBookScreen> createState() => _FindBookScreenState();
@@ -50,7 +53,7 @@ class _FindBookScreenState extends ConsumerState<FindBookScreen> {
   Widget build(BuildContext context) {
     if (_webUrl != null) {
       return WebViewBrowserScreen(
-        active: false,
+        active: widget.active,
         initialUrl: _webUrl,
         onExit: _returnToFinder,
       );

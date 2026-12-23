@@ -304,4 +304,38 @@ void main() {
     expect(controller.currentPage, greaterThanOrEqualTo(1),
         reason: '字号变化重排后保持当前页首行');
   });
+
+  testWidgets('pageInsets 只应用一次：正文不双重缩进（防每页底部裁剪）', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 300,
+            height: 240,
+            child: ReaderPageView(
+              rawParagraphs: const ['短句。'],
+              settings: const ReaderDisplaySettings(
+                fontSize: 10,
+                lineHeight: 2.0,
+                letterSpacingEm: 0,
+                indent: false,
+              ),
+              palette: ReaderBackground.paper,
+              pageInsets: const EdgeInsets.all(20),
+              chapterKey: 'ch-inset',
+              onPagesReady: (_) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final pageRect = tester.getRect(find.byType(ReaderPageView));
+    final textFinder = find.text('短句。');
+    expect(textFinder, findsOneWidget);
+    final textRect = tester.getRect(textFinder);
+    // 间距 = pageInsets(20) + ParagraphWidget 内边距 8 = 28；双重应用会是 48。
+    expect(textRect.left - pageRect.left, lessThan(40));
+    expect(textRect.top - pageRect.top, lessThan(40));
+  });
 }

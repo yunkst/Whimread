@@ -270,6 +270,9 @@ class ChapterList extends _$ChapterList {
     }
   }
 
+  /// 刷新书架状态（供外部级联移除后同步 state.isInBookshelf）
+  Future<void> refreshBookshelfStatus() => _checkBookshelfStatus();
+
   /// 检查书架状态
   Future<void> _checkBookshelfStatus() async {
     final novelRepository = ref.read(novelRepositoryProvider);

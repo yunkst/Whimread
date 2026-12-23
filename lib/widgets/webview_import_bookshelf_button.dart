@@ -339,9 +339,18 @@ class _SiteBookshelfSheetState extends ConsumerState<SiteBookshelfSheet> {
       _toast('浏览器未就绪', isError: true);
       return;
     }
+    // 仅允许 http/https：书本 URL 来自站点脚本/页面数据，不可信，
+    // 防 file:// / content:// / javascript: 等伪协议进入 WebView。
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      _toast('链接地址无效，仅支持 http/https', isError: true);
+      return;
+    }
     try {
       await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(url)),
+        urlRequest: URLRequest(url: WebUri(url.trim())),
       );
       if (!mounted) return;
       Navigator.of(context).pop();

@@ -732,79 +732,133 @@ def wait_and_check_ci(project_root: Path, version: str, wait_seconds: int = 600)
         CI 状态字符串: "success" / "failure" / "pending" / "unknown"
     """
     print("=" * 60)
-    print(f"阶段 4/4: 等待 CI 构建 ({wait_seconds // 60} 分钟) 并检查状态")
+    print(f"阶段 4/4: 等待 Release 工作流完成（最多 {wait_seconds // 60} 分钟）并检查状态")
     print("=" * 60)
 
-    # 1. 倒计时（每 60 秒打印一次进度）
-    minutes = wait_seconds // 60
-    for remaining_min in range(minutes, 0, -1):
-        print(f"  ⏳ 剩余等待时间: {remaining_min} 分钟...")
-        time.sleep(60)
-
-    # 2. 检查 gh CLI 是否可用
+    # 1. 检查 gh CLI 是否可用
     rc, _, _ = run_command(["gh", "--version"], project_root)
     if rc != 0:
         print("  ⚠️  gh CLI 未安装，请手动检查 GitHub Actions:")
         print("     https://github.com/yunkst/Whimread/actions")
         return "unknown"
 
-    # 3. 查询最新 run 状态
-    print("  📡 正在查询 GitHub Actions 状态...")
-    rc, stdout, stderr = run_command(
-        ["gh", "run", "list", "--limit", "1", "--json",
-         "status,conclusion,name,displayTitle,url,createdAt"],
-        project_root,
+    # 2. 锁定本次发布的 commit + tag（不能用无过滤的“最新 run”：
+    #    同 commit 还会触发 Flutter CI，任意最新 success 都会被误报成功）
+    rc, sha_out, sha_err = run_command(
+        ["git", "rev-parse", "HEAD"], project_root
     )
-    if rc != 0:
-        print(f"  ⚠️  gh run list 执行失败: {stderr[:200]}")
-        print("     请手动检查: https://github.com/yunkst/Whimread/actions")
+    commit_sha = sha_out.strip()
+    if rc != 0 or not commit_sha:
+        print(f"  ⚠️  无法解析 HEAD commit: {sha_err[:200]}")
         return "unknown"
+    tag_name = f"v{version}"
+    print(f"  🔖 目标 tag={tag_name} commit={commit_sha[:12]}")
 
-    try:
-        import json
-        runs = json.loads(stdout) if stdout.strip() else []
-    except json.JSONDecodeError:
-        print(f"  ⚠️  gh run list 返回非 JSON 数据: {stdout[:200]}")
-        return "unknown"
+    import json
 
-    if not runs:
-        print("  ⚠️  未找到 CI run")
-        return "unknown"
-
-    run = runs[0]
-    status = run.get("status", "unknown")
-    conclusion = run.get("conclusion")
-    name = run.get("displayTitle") or run.get("name", "unknown")
-    url = run.get("url", "")
-    created_at = run.get("createdAt", "")
-
-    print(f"  📋 最新 run: {name}")
-    print(f"     状态: {status}, 结果: {conclusion}")
-    print(f"     时间: {created_at}")
-    if url:
-        print(f"     链接: {url}")
-
-    # 4. 报告结果
-    if status in ("in_progress", "queued", "waiting", "pending", "requested"):
-        print(f"\n  🟡 CI 仍在进行中，请稍后手动检查: {url}")
-        return "pending"
-
-    if status == "completed":
-        if conclusion == "success":
-            print("\n  ✅ CI 构建成功！Release 已自动创建")
-            return "success"
-        elif conclusion == "failure":
-            print("\n  ❌ CI 构建失败")
-            print(f"     请查看日志: {url}")
-            return "failure"
-        elif conclusion == "cancelled":
-            print("\n  ⚠️  CI 被取消")
-            return "failure"
-        else:
-            print(f"\n  ⚠️  CI 结果未知: {conclusion}")
+    deadline = time.time() + wait_seconds
+    run = None
+    while True:
+        print("  📡 正在查询 Flutter Release 工作流状态...")
+        rc, stdout, stderr = run_command(
+            [
+                "gh", "run", "list",
+                "--workflow", "flutter-release.yml",
+                "--commit", commit_sha,
+                "--limit", "5",
+                "--json",
+                "status,conclusion,name,displayTitle,url,createdAt,headSha,event",
+            ],
+            project_root,
+        )
+        if rc != 0:
+            print(f"  ⚠️  gh run list 执行失败: {stderr[:200]}")
+            return "unknown"
+        try:
+            runs = json.loads(stdout) if stdout.strip() else []
+        except json.JSONDecodeError:
+            print(f"  ⚠️  gh run list 返回非 JSON 数据: {stdout[:200]}")
             return "unknown"
 
-    print(f"\n  ⚠️  CI 状态未知: {status}")
+        if runs:
+            # 优先取 workflow_dispatch/tag 触发的 release run（最新在前）
+            run = runs[0]
+            status = run.get("status", "unknown")
+            conclusion = run.get("conclusion")
+            name = run.get("displayTitle") or run.get("name", "unknown")
+            url = run.get("url", "")
+            created_at = run.get("createdAt", "")
+            print(f"  📋 Release run: {name}")
+            print(f"     状态: {status}, 结果: {conclusion}")
+            print(f"     时间: {created_at}")
+            if url:
+                print(f"     链接: {url}")
+            if status == "completed":
+                break
+        else:
+            print("  ⏳ 尚未找到该 commit 的 Release run（等待中）...")
+
+        remaining = int(deadline - time.time())
+        if remaining <= 0:
+            break
+        wait_chunk = min(20, remaining)
+        print(f"  ⏳ {remaining} 秒后重试...")
+        time.sleep(wait_chunk)
+
+    if run is None:
+        print("\n  🟡 超时未找到 Release 工作流 run，请手动检查")
+        return "pending"
+
+    status = run.get("status", "unknown")
+    conclusion = run.get("conclusion")
+    url = run.get("url", "")
+    if status != "completed":
+        print(f"\n  🟡 Release 仍在进行中（超时），请手动检查: {url}")
+        return "pending"
+
+    if conclusion == "success":
+        # 3. 校验 Release 资产真实存在（防止“工作流绿但 Release 缺产物”）
+        rc, rel_out, rel_err = run_command(
+            ["gh", "release", "view", tag_name,
+             "--json", "assets,isPrerelease"],
+            project_root,
+        )
+        if rc != 0:
+            print(f"  ⚠️  查询 Release 资产失败: {rel_err[:200]}")
+            return "unknown"
+        try:
+            rel = json.loads(rel_out)
+        except json.JSONDecodeError:
+            print("  ⚠️  Release 资产 JSON 解析失败")
+            return "unknown"
+        names = {a.get("name", "") for a in rel.get("assets", [])}
+        required = {
+            "app-arm64-v8a-release.apk",
+            "app-armeabi-v7a-release.apk",
+            "app-x86_64-release.apk",
+            "SHA256SUMS.txt",
+        }
+        missing = required - names
+        if missing:
+            print(f"\n  ❌ Release 资产缺失: {sorted(missing)}")
+            return "failure"
+        expected_pre = "-" in version
+        if bool(rel.get("isPrerelease")) != expected_pre:
+            print(
+                f"\n  ❌ prerelease 标记不符: 期望 {expected_pre}, "
+                f"实际 {rel.get('isPrerelease')}"
+            )
+            return "failure"
+        print("\n  ✅ Release 工作流成功，资产与 prerelease 标记校验通过")
+        return "success"
+    elif conclusion == "failure":
+        print("\n  ❌ Release 构建失败")
+        print(f"     请查看日志: {url}")
+        return "failure"
+    elif conclusion == "cancelled":
+        print("\n  ⚠️  Release 被取消")
+        return "failure"
+    print(f"\n  ⚠️  Release 结果未知: {conclusion}")
     return "unknown"
 
 
@@ -892,11 +946,13 @@ def main():
         print(f"  修复后使用新版本号重新运行发布脚本")
         sys.exit(2)
     elif ci_status == "pending":
-        print(f"🟡 CI 仍在构建中")
-        print(f"  几分钟后手动检查: https://github.com/yunkst/Whimread/actions")
-    else:
-        print(f"⚠️  CI 状态未知")
+        print(f"🟡 Release 工作流仍在构建/等待，尚未确认成功")
         print(f"  请手动检查: https://github.com/yunkst/Whimread/actions")
+        sys.exit(3)
+    else:
+        print(f"⚠️  Release 状态未知")
+        print(f"  请手动检查: https://github.com/yunkst/Whimread/actions")
+        sys.exit(3)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,9 @@ AppUpdateService _service(_FakeGithubService github) {
 
 void main() {
   test('GitHub 有可用 release → AppUpdateAvailable', () async {
-    final github = _FakeGithubService()..release = _githubRelease('1.8.0');
+    final github = _FakeGithubService()
+      ..release = _githubRelease('1.8.0')
+      ..sha256Sums = {'app-arm64-v8a-release.apk': 'a' * 64};
 
     final result =
         await _service(github).checkForUpdateDetailed(forceCheck: true);
@@ -79,6 +81,16 @@ void main() {
     expect((result as AppUpdateAvailable).version.downloadUrl,
         contains('github.com'));
     expect(github.fetchCalled, isTrue);
+  });
+
+  test('缺少 SHA256 校验信息 → CheckFailed（fail-closed，不静默跳过校验）', () async {
+    final github = _FakeGithubService()..release = _githubRelease('1.8.0');
+
+    final result =
+        await _service(github).checkForUpdateDetailed(forceCheck: true);
+
+    expect(result, isA<AppUpdateCheckFailed>());
+    expect((result as AppUpdateCheckFailed).reason, contains('校验'));
   });
 
   test('AppVersion 携带 sha256：按文件名查 SHA256SUMS', () async {
@@ -116,7 +128,9 @@ void main() {
   });
 
   test('两源无新版本时返回 UpToDate', () async {
-    final github = _FakeGithubService()..release = _githubRelease('1.0.0');
+    final github = _FakeGithubService()
+      ..release = _githubRelease('1.0.0')
+      ..sha256Sums = {'app-arm64-v8a-release.apk': 'a' * 64};
 
     final result = await _service(github).checkForUpdateDetailed();
 

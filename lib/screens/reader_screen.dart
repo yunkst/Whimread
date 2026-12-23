@@ -121,8 +121,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   // 文字亮度 0.0=最暗, 1.0=最亮（默认）
   // 以下设置项统一从 readerSettingsStateNotifierProvider 即时读取（getter），
   // 避免在 build 中给可变字段赋值产生副作用（build 期间修改 State 成员）。
-  double get _fontSize =>
-      ref.read(readerSettingsStateNotifierProvider).value?.fontSize ?? 18.0;
+  // 滚动模式字号与 Aa 面板/per-novel 设置同源：此前读 legacy fontSize，
+  // Aa 面板只写 perNovel → 滚动模式改字号正文不更新（审计 2026-12-23）。
+  double get _fontSize => _effectiveDisplaySettings.fontSize;
 
   double get _textBrightness =>
       ref.read(readerSettingsStateNotifierProvider).value?.textBrightness ??
@@ -148,6 +149,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 划词胶囊菜单句柄（清选区/切章/退出时关闭）
   SelectionMenuHandle? _selectionMenuHandle;
+
+  /// root Overlay 气泡关闭句柄（退出页面/清选区时必须摘除，防跨页残留）
+  VoidCallback? _noteBubbleClose;
+  VoidCallback? _markBubbleClose;
 
   // UI 2.0 P4：伴读面板直接嵌入阅读器 Stack（不用 root Overlay，
   // 避免与划词菜单/路由 Overlay 叠层导致输入框被裁）。
@@ -193,8 +198,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 入场恢复提示待展示（首次页面落定时弹出，与滚动模式文案一致）
   bool _pagedAnchorToastPending = false;
 
+  /// 当前分页入场锚点是否来自「继续阅读」入口恢复（仅此弹恢复提示；
+  /// 模式切换/书签跳转不弹）。
+  bool _pagedAnchorEntryRestore = false;
+
+  /// 分页模式搜索结果待定位（首次排版完成后消费一次）
+  bool _pagedSearchJumpPending = true;
+
+  /// 滚动模式待恢复锚点（分页→滚动切换或目录跨章书签跳转）
+  ReadingAnchor? _pendingScrollRestoreAnchor;
+
   /// 回退切章后跳到末页（上一章的最后一页），onPagesReady 时消费
   bool _pagedJumpLastOnReady = false;
+
+  /// 分页进度/锚点落库节流定时器（避免每翻一页就写库+invalidate 书架）
+  Timer? _pagedPersistTimer;
 
   /// 分页系统栏配色只应用一次（背景切换/日夜切换时再应用）
   bool _pagedSystemChromeApplied = false;
@@ -212,6 +230,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 入场锚点装载（分页模式恢复入口；滚动模式忽略此字段）
   Future<void> _loadPagedInitialAnchor() async {
+    // 搜索结果跳转优先：不恢复旧锚点、不弹“已回到上次阅读位置”。
+    if (widget.searchResult != null) return;
     try {
       final anchor = await ref
           .read(novelRepositoryProvider)
@@ -220,13 +240,51 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       if (anchor.chapterUrl != widget.chapter.url) return;
       setState(() {
         _pagedInitialAnchor = anchor;
-        _pagedAnchorToastPending = true;
+        _pagedAnchorEntryRestore = true;
       });
     } catch (e) {
       LoggerService.instance.w(
         '分页入场锚点读取失败: $e',
         category: LogCategory.ui,
         tags: ['reader', 'anchor', 'paged'],
+      );
+    }
+  }
+
+  /// ReaderPageView 真正应用了入场锚点后回调：消费一次性锚点，
+  /// 仅“继续阅读”入场恢复才安排恢复提示（锚点未应用则不提示）。
+  void _onPagedInitialAnchorApplied() {
+    final bool shouldToast = _pagedAnchorEntryRestore;
+    _pagedInitialAnchor = null;
+    _pagedAnchorEntryRestore = false;
+    if (!shouldToast) return;
+    _pagedAnchorToastPending = true;
+    // 锚点晚于首帧到达时首次 settle 已发生：下一帧补提示（若同帧
+    // _onPagedPageSettled 已消费 pending 则自动跳过）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pagedAnchorToastPending) return;
+      _pagedAnchorToastPending = false;
+      ToastUtils.showInfo('已回到上次阅读位置', context: context);
+    });
+  }
+
+  /// 分页模式：按搜索结果的正文字符偏移换算锚点并跳页。
+  void _jumpToSearchMatchPaged(
+      ChapterSearchResult result, String content) {
+    final int absoluteOffset = result.firstMatchAbsoluteOffset ?? 0;
+    final anchor = ReadingAnchorMath.anchorForCharOffset(
+      chapterUrl: result.chapterUrl,
+      content: content,
+      charOffset: absoluteOffset,
+    );
+    if (anchor == null) return;
+    _pageCtrl.jumpToAnchor(anchor, _currentChapter.url);
+    if (mounted) {
+      ToastUtils.showInfo(
+        result.matchCount > 0
+            ? '已跳转到匹配位置 (${result.matchCount}处匹配)'
+            : '已打开匹配章节 ${result.chapterTitle}',
+        context: context,
       );
     }
   }
@@ -378,14 +436,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         unawaited(_concat.writeReadingAnchor(anchor));
       }
     }
-    // 分页模式兜底：当前页锚点落库（滚动路径由上方 concat 兜底负责）
+    // 分页模式兜底：取消耗时节流，立即落库当前页锚点+进度
     if (_isPagedMode) {
-      final anchor = _pageCtrl.currentAnchor(_currentChapter.url);
-      if (anchor != null) {
-        unawaited(ref
-            .read(novelRepositoryProvider)
-            .updateLastReadAnchor(widget.novel.url, anchor));
-      }
+      _pagedPersistTimer?.cancel();
+      _pagedPersistTimer = null;
+      _persistPagedProgress();
     }
     super.deactivate();
   }
@@ -396,8 +451,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _scrollController.removeListener(_concat.handleScrollChanged);
     _scrollController.dispose();
     _bannerTimer?.cancel();
-    // 划词胶囊菜单挂在 root overlay，页面销毁前必须摘除（防泄露）
+    _pagedPersistTimer?.cancel();
+    // 划词胶囊菜单/想法气泡/回看气泡挂在 root overlay，页面销毁前必须摘除
     _selectionMenuHandle?.dismiss();
+    _noteBubbleClose?.call();
+    _markBubbleClose?.call();
     _companionHeight.dispose();
     // 恢复系统状态栏/导航栏（沉浸模式可能隐藏了它们）
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -570,8 +628,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // 重置章节块与拼接状态：导航是"单章视图"重建，拼接内容全部丢弃
     setState(() {
       _currentChapter = targetChapter;
+      _currentChapterBookmark = null;
       // 显式切章到章首，不做章内位置恢复
       _anchorRestorePending = false;
+      // 旧入场锚点只属于初始章：切到别的章时清空，避免回到初始章时
+      // 又意外跳回旧位置（锚点应由 onInitialAnchorApplied 一次性消费）。
+      if (_pagedInitialAnchor?.chapterUrl != targetChapter.url) {
+        _pagedInitialAnchor = null;
+        _pagedAnchorEntryRestore = false;
+      }
+      if (widget.searchResult?.chapterUrl != targetChapter.url) {
+        _pagedSearchJumpPending = false;
+      }
+      _pendingScrollRestoreAnchor = null;
       _concat.resetForNavigation();
       // 切章即丢揭示登记（与原语义一致）
       _pendingReveals.clear();
@@ -696,6 +765,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 // ============ Dialog Handlers ============
   void _handleMenuAction(String action) {
     switch (action) {
+      case 'toc':
+        _openToc(_effectiveDisplaySettings);
+        break;
+      case 'toggle_bookmark':
+        _toggleBookmark();
+        break;
+      case 'companion':
+        _openCompanionChat();
+        break;
       case 'reader_settings':
         _showReaderSettingsSheet();
         break;
@@ -734,6 +812,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           anchorChapterTitle: _currentChapter.title,
         ),
       ),
+    );
+    // 番外列表/作品页可能覆盖或清空全局阅读上下文；返回阅读器时恢复
+    // 当前书/章，保证伴读标题与工具目标仍指向正在读的书。
+    if (!mounted) return;
+    ref.read(readingContextProvider.notifier).state = ReadingContext(
+      novelTitle: widget.novel.title,
+      chapterTitle: _currentChapter.title,
+      novelUrl: widget.novel.url,
+      chapterUrl: _currentChapter.url,
     );
   }
 
@@ -848,10 +935,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onNote: () {
         // 保留选区（气泡期间高亮不消失），仅收起菜单
         _closeSelectionMenu();
-        showNoteBubble(
+        _noteBubbleClose?.call();
+        _noteBubbleClose = showNoteBubble(
           context: context,
           anchor: globalPos,
           onSave: (note) {
+            _noteBubbleClose = null;
             _saveSelectionMark(ReaderMarkKind.note, note);
             ToastUtils.showInfo('想法已保存', context: context);
           },
@@ -894,11 +983,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       updatedAt: now,
     );
     try {
-      await repo.upsert(mark);
+      final newId = await repo.upsert(mark);
       if (!mounted) return;
+      // upsert 命中已有选区时返回旧行 id：用返回 id 回填并按选区去重，
+      // 避免内存列表出现「旧条目 + 无 id 新条目」重复高亮/幽灵条目。
+      final saved = mark.copyWith(id: newId);
+      bool sameKey(ReaderMark m) =>
+          m.paragraphIndex == saved.paragraphIndex &&
+          m.selStart == saved.selStart &&
+          m.selEnd == saved.selEnd &&
+          m.kind == saved.kind;
       final List<ReaderMark> list = [
-        ...(_marksByChapter[sel.chapterUrl] ?? const <ReaderMark>[]),
-        mark,
+        ...(_marksByChapter[sel.chapterUrl] ?? const <ReaderMark>[])
+            .where((m) => m.id != newId && !sameKey(m)),
+        saved,
       ]..sort((a, b) => a.paragraphIndex != b.paragraphIndex
           ? a.paragraphIndex - b.paragraphIndex
           : a.updatedAt - b.updatedAt);
@@ -908,9 +1006,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       });
       _selectionMenuHandle?.dismiss();
       ref.read(readerMarkSignalProvider(widget.novel.url).notifier).bump();
-      if (mark.chapterUrl != widget.novel.url) {
-        ref.read(readerMarkSignalProvider(mark.chapterUrl).notifier).bump();
-      }
     } catch (e, stackTrace) {
       LoggerService.instance.e(
         '保存划词标注失败',
@@ -924,9 +1019,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  /// 清除划词选区（关闭菜单 + 取消高亮）
+  /// 清除划词选区（关闭菜单/想法气泡 + 取消高亮）
   void _clearSelection() {
     _selectionMenuHandle?.dismiss();
+    _noteBubbleClose?.call();
+    _noteBubbleClose = null;
     if (_activeSelection == null) return;
     setState(() => _activeSelection = null);
   }
@@ -938,7 +1035,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     try {
       final repo = ref.read(readerBookmarkRepositoryProvider);
       final bm = await repo.getForChapter(widget.novel.url, chapter.url);
-      if (!mounted) return;
+      // 快速切章时旧章查询可能晚返回：只接受仍是当前章的查询结果。
+      if (!mounted || _currentChapter.url != chapter.url) return;
       setState(() => _currentChapterBookmark = bm);
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -954,30 +1052,42 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _toggleBookmark() async {
     final repo = ref.read(readerBookmarkRepositoryProvider);
     final Chapter chapter = _currentChapter;
-    if (_currentChapterBookmark != null) {
-      await repo.deleteForChapter(widget.novel.url, chapter.url);
-      if (!mounted) return;
-      setState(() => _currentChapterBookmark = null);
+    // 只认可归属当前章的书签态，避免旧章晚返回书签误判为当前章已收藏。
+    final bool hasBookmark = _currentChapterBookmark?.chapterUrl == chapter.url;
+    try {
+      if (hasBookmark) {
+        await repo.deleteForChapter(widget.novel.url, chapter.url);
+        if (!mounted || _currentChapter.url != chapter.url) return;
+        setState(() => _currentChapterBookmark = null);
+        ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
+        ToastUtils.showInfo('已移除书签', context: context);
+        return;
+      }
+      final anchor = _currentPageAnchor();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final bookmark = ReaderBookmark(
+        novelUrl: widget.novel.url,
+        chapterUrl: chapter.url,
+        chapterIndex: _currentChapterIndex < 0 ? 0 : _currentChapterIndex,
+        paragraphIndex: anchor?.paragraphIndex ?? 0,
+        ratio: anchor?.paragraphRatio ?? 0,
+        chapterTitle: chapter.title,
+        createdAt: now,
+      );
+      await repo.upsert(bookmark);
+      if (!mounted || _currentChapter.url != chapter.url) return;
+      setState(() => _currentChapterBookmark = bookmark);
       ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
-      ToastUtils.showInfo('已移除书签', context: context);
-      return;
+      ToastUtils.showInfo('已加入书签', context: context);
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '切换阅读书签失败',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['reader_bookmark', 'toggle', 'failed'],
+      );
+      if (mounted) ToastUtils.showError('书签操作失败，请重试', context: context);
     }
-    final anchor = _currentPageAnchor();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final bookmark = ReaderBookmark(
-      novelUrl: widget.novel.url,
-      chapterUrl: chapter.url,
-      chapterIndex: _currentChapterIndex < 0 ? 0 : _currentChapterIndex,
-      paragraphIndex: anchor?.paragraphIndex ?? 0,
-      ratio: anchor?.paragraphRatio ?? 0,
-      chapterTitle: chapter.title,
-      createdAt: now,
-    );
-    await repo.upsert(bookmark);
-    if (!mounted) return;
-    setState(() => _currentChapterBookmark = bookmark);
-    ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
-    ToastUtils.showInfo('已加入书签', context: context);
   }
 
   /// 当前阅读位置的锚点：分页取当前页首，滚动取最近采样锚点
@@ -1023,14 +1133,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 点正文尾随标记 → 回看气泡（删除 / 问 AI / 按批注重写）
   void _showMarkReviewBubble(ReaderMark mark, Offset pos) {
     _clearSelection();
-    showMarkBubble(
+    _markBubbleClose?.call();
+    _markBubbleClose = showMarkBubble(
       context: context,
       anchor: pos,
       mark: mark,
       onDelete: () async {
         final int? id = mark.id;
-        if (id != null) {
-          await ref.read(readerMarkRepositoryProvider).delete(id);
+        try {
+          if (id != null) {
+            await ref.read(readerMarkRepositoryProvider).delete(id);
+          }
+        } catch (e, stackTrace) {
+          LoggerService.instance.e(
+            '删除划词标注失败: $e',
+            stackTrace: stackTrace.toString(),
+            category: LogCategory.database,
+            tags: ['reader_mark', 'delete', 'failed'],
+          );
+          if (mounted) ToastUtils.showError('删除失败，请重试', context: context);
+          return;
         }
         if (!mounted) return;
         setState(() {
@@ -1189,15 +1311,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     try {
       await ref.read(readerMarkRepositoryProvider).deleteByChapter(chapterUrl);
     } catch (e, st) {
+      // 删除失败：保留内存标注并提示，不假装已清理（DB 里仍存在）。
       LoggerService.instance.e(
         '清理章节划词标注失败: $e',
         stackTrace: st.toString(),
         category: LogCategory.ai,
         tags: ['reader', 'rewrite', 'clear_marks', 'failed'],
       );
+      return;
     }
     if (mounted) setState(() => _marksByChapter.remove(chapterUrl));
-    ref.read(readerMarkSignalProvider(chapterUrl).notifier).bump();
+    // 信号 family key 是 novelUrl（消费方 readerMarkCountByChapter 同键），
+    // 之前误用 chapterUrl 导致作品页章节角标不刷新。
+    ref.read(readerMarkSignalProvider(widget.novel.url).notifier).bump();
   }
 
   /// ref.listen 回调：agent 写库 → diff 新旧段落 → 登记待揭示段落
@@ -1363,10 +1489,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               ?.hasNovelOverride(widget.novel.url) ??
           false,
       onChanged: (next) async {
+        // 滚动 ↔ 分页切换：切换前捕获当前位置锚点，切完后在目标模式恢复，
+        // 不再直接丢位置（此前切换必回章首/旧锚点）。
+        final bool wasPaged = _isPagedMode;
+        final bool willPaged = next.pageMode != ReaderPageMode.scroll &&
+            !ref.read(readerEditModeProvider);
+        final bool modeChanged = wasPaged != willPaged;
+        ReadingAnchor? modeAnchor;
+        if (modeChanged) {
+          if (wasPaged) {
+            modeAnchor = _pageCtrl.currentAnchor(_currentChapter.url);
+          } else {
+            final a = _concat.lastReadingAnchor;
+            if (a != null && a.chapterUrl == _currentChapter.url) {
+              modeAnchor = a;
+            }
+          }
+        }
         await notifier.setForNovel(widget.novel.url, next);
         // 背景/日夜变化 → 系统栏配色跟随
         _pagedSystemChromeApplied = true;
         _applyPagedSystemChrome(next.background);
+        if (modeChanged && mounted) {
+          if (willPaged) {
+            setState(() {
+              _pagedInitialAnchor = modeAnchor;
+              _pagedAnchorEntryRestore = false;
+              _pagedAnchorToastPending = false;
+              _pagedSearchJumpPending = false;
+            });
+          } else {
+            setState(() {
+              _pendingScrollRestoreAnchor = modeAnchor;
+            });
+          }
+        }
       },
       onReset: () async {
         await notifier.resetNovel(widget.novel.url);
@@ -1483,6 +1640,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // UI 2.0：分页模式绕过拼接引擎（不走 concat/几何缓存）。
     if (!isPaged) {
       _concat.syncCurrentBlockFrom(contentState);
+      // 分页→滚动切换 / 目录跨章书签跳转的待恢复锚点：等拼接块本帧布局后恢复
+      final pendingAnchor = _pendingScrollRestoreAnchor;
+      if (pendingAnchor != null) {
+        _pendingScrollRestoreAnchor = null;
+        unawaited(_restoreScrollAnchorDeferred(pendingAnchor));
+      }
     }
 
     // 正文分段：阅读模式 = 全部已拼接章节；编辑模式 = 仅当前章（分页模式不需要）
@@ -1807,7 +1970,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ),
         chapterKey: _currentChapter.url,
         initialAnchor: _pagedInitialAnchor,
+        onInitialAnchorApplied: _onPagedInitialAnchorApplied,
         onPagesReady: (pageCount) {
+          // 搜索命中定位（优先于旧锚点/书签）：只消费一次
+          if (_pagedSearchJumpPending &&
+              widget.searchResult != null &&
+              widget.searchResult!.chapterUrl == _currentChapter.url) {
+            _pagedSearchJumpPending = false;
+            _jumpToSearchMatchPaged(
+                widget.searchResult!, contentState.content);
+            return;
+          }
           // 书签·笔记列表跳转：切章排版完成后定位到含锚点的页
           if (_pendingAnchorJump != null) {
             final anchor = ReadingAnchor(
@@ -1925,7 +2098,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     }
                   },
                   onToc: () => _openToc(settings),
-                  isBookmarked: _currentChapterBookmark != null,
+                  isBookmarked:
+                      _currentChapterBookmark?.chapterUrl == _currentChapter.url,
                   onBookmark: _toggleBookmark,
                   onToggleNight: _toggleReaderNight,
                   isDarkBackground: palette.isDark,
@@ -2008,6 +2182,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _pagedAnchorToastPending = false;
       ToastUtils.showInfo('已回到上次阅读位置', context: context);
     }
+    // 节流落库：快速连续翻页只写最后稳定页（deactivate 时兜底立即落库）
+    _pagedPersistTimer?.cancel();
+    _pagedPersistTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      _persistPagedProgress();
+    });
+  }
+
+  /// 写当前分页锚点与章节进度（节流定时器 / deactivate 兜底共用）
+  void _persistPagedProgress() {
     final anchor = _pageCtrl.currentAnchor(_currentChapter.url);
     if (anchor != null) {
       unawaited(ref
@@ -2056,7 +2240,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onDeleteMark: (mark) async {
         final id = mark.id;
         if (id == null) return;
-        await ref.read(readerMarkRepositoryProvider).delete(id);
+        try {
+          await ref.read(readerMarkRepositoryProvider).delete(id);
+        } catch (e, stackTrace) {
+          LoggerService.instance.e(
+            '删除划词标注失败: $e',
+            stackTrace: stackTrace.toString(),
+            category: LogCategory.database,
+            tags: ['reader_mark', 'delete', 'failed'],
+          );
+          if (mounted) ToastUtils.showError('删除失败，请重试', context: context);
+          return;
+        }
         if (!mounted) return;
         setState(() {
           final list = _marksByChapter[mark.chapterUrl];
@@ -2065,45 +2260,80 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 list.where((m) => m.id != id).toList();
           }
         });
+        ref.read(readerMarkSignalProvider(widget.novel.url).notifier).bump();
       },
       onDeleteBookmark: (bookmark) async {
-        await ref
-            .read(readerBookmarkRepositoryProvider)
-            .deleteForChapter(widget.novel.url, bookmark.chapterUrl);
-        if (mounted &&
-            _currentChapterBookmark?.chapterUrl == bookmark.chapterUrl) {
+        try {
+          await ref
+              .read(readerBookmarkRepositoryProvider)
+              .deleteForChapter(widget.novel.url, bookmark.chapterUrl);
+        } catch (e, stackTrace) {
+          LoggerService.instance.e(
+            '删除阅读书签失败: $e',
+            stackTrace: stackTrace.toString(),
+            category: LogCategory.database,
+            tags: ['reader_bookmark', 'delete', 'failed'],
+          );
+          if (mounted) ToastUtils.showError('删除失败，请重试', context: context);
+          return;
+        }
+        if (!mounted) return;
+        if (_currentChapterBookmark?.chapterUrl == bookmark.chapterUrl) {
           setState(() => _currentChapterBookmark = null);
         }
+        ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
       },
     );
     if (!mounted || jump == null) return;
 
-    final bool sameChapter = jump.chapterIndex == _currentChapterIndex;
-    if (jump.paragraphIndex != null) {
-      // 章内锚点定位（分页模式定位到含偏移的页；滚动模式仅跳章）
+    // 章节可能已删除/重排：按 chapterUrl 反查当前索引并做越界保护
+    // （此前直接用持久化 chapterIndex，旧 index 会跳错章甚至 RangeError）。
+    int targetIndex = jump.chapterIndex;
+    final String? jumpUrl = jump.chapterUrl;
+    if (jumpUrl != null) {
+      final i = widget.chapters.indexWhere((c) => c.url == jumpUrl);
+      if (i >= 0) targetIndex = i;
+    }
+    if (targetIndex < 0 || targetIndex >= widget.chapters.length) {
+      ToastUtils.showInfo('该章节已不存在', context: context);
+      return;
+    }
+    final Chapter targetChapter = widget.chapters[targetIndex];
+    final bool sameChapter = targetChapter.url == _currentChapter.url;
+    final int? paraIndex = jump.paragraphIndex;
+    if (paraIndex != null) {
+      final anchor = ReadingAnchor(
+        chapterUrl: targetChapter.url,
+        paragraphIndex: paraIndex,
+        paragraphRatio: jump.ratio ?? 0,
+      );
       if (_isPagedMode) {
         if (sameChapter) {
-          _pageCtrl.jumpToAnchor(
-            ReadingAnchor(
-              chapterUrl: _currentChapter.url,
-              paragraphIndex: jump.paragraphIndex!,
-              paragraphRatio: jump.ratio ?? 0,
-            ),
-            _currentChapter.url,
-          );
+          _pageCtrl.jumpToAnchor(anchor, _currentChapter.url);
         } else {
           _pendingAnchorJump = (
-            paragraphIndex: jump.paragraphIndex!,
+            paragraphIndex: paraIndex,
             ratio: jump.ratio ?? 0,
           );
-          _navigateToChapter(widget.chapters[jump.chapterIndex]);
+          await _navigateToChapter(targetChapter);
         }
-        return;
+      } else {
+        // 滚动模式复用同一 ReadingAnchor 定位（此前只跳章/同章无反应）
+        if (sameChapter) {
+          unawaited(_restoreScrollAnchorDeferred(anchor));
+        } else {
+          _pendingAnchorJump = null;
+          await _navigateToChapter(targetChapter);
+          if (mounted && anchor.chapterUrl == _currentChapter.url) {
+            setState(() => _pendingScrollRestoreAnchor = anchor);
+          }
+        }
       }
+      return;
     }
     if (!sameChapter) {
       _pendingAnchorJump = null;
-      _navigateToChapter(widget.chapters[jump.chapterIndex]);
+      await _navigateToChapter(targetChapter);
     }
   }
 
@@ -2243,6 +2473,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   // 锚点的滚动采样、节流落库与恢复跳转执行都在 ReaderConcatController；
   // 这里只负责「何时恢复」的决策（读取锚点 + 各类互斥守卫 + 恢复提示）。
 
+  /// 帧末恢复滚动模式锚点（模式切换/目录书签跳转用）。
+  Future<void> _restoreScrollAnchorDeferred(ReadingAnchor anchor) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || anchor.chapterUrl != _currentChapter.url) return;
+    final restored = await _concat.restoreAnchor(anchor);
+    if (restored && mounted) {
+      _concat.markAnchorTrackingAtCurrentPosition();
+    }
+  }
+
   /// 恢复上次章内阅读位置（仅首次进入阅读页时经 [_handleScrollPosition] 触发）。
   Future<void> _restoreReadingAnchor() async {
     try {
@@ -2287,7 +2527,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final rawContent = _concat.rawContentOf(chapter.url);
     if (rawContent == null) return;
 
-    setState(() => _currentChapter = chapter);
+    setState(() {
+      _currentChapter = chapter;
+      _currentChapterBookmark = null;
+    });
     LoggerService.instance.i(
       '无限滚动切章: ${chapter.title}',
       category: LogCategory.ui,

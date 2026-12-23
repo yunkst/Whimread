@@ -142,8 +142,26 @@ class AppUpdateService {
       return null;
     }
 
-    // SHA256SUMS.txt 尽力获取：拿不到就不校验（fetchSha256Sums 已兜底返回 null）
+    // 校验信息 fail-closed：拿不到 SHA256SUMS / 缺少当前 ABI 哈希时
+    // 不再“跳过校验继续更新”（审计 2026-12-23：校验可被网络异常静默跳过）。
     final sums = await _githubService.fetchSha256Sums(release);
+    final String? sha256 = sums?[asset.name];
+    if (sha256 == null || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(sha256)) {
+      throw const AppUpdateCheckException(
+        '更新包校验信息缺失，已取消本次更新',
+        cause: 'checksum_missing',
+      );
+    }
+    final uri = Uri.tryParse(asset.browserDownloadUrl);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host != 'github.com' ||
+        uri.userInfo.isNotEmpty) {
+      throw const AppUpdateCheckException(
+        '更新下载地址不安全，已取消本次更新',
+        cause: 'untrusted_download_url',
+      );
+    }
 
     return AppVersion(
       version: release.versionNumber,
@@ -151,7 +169,7 @@ class AppUpdateService {
       fileSize: asset.size,
       changelog: _extractChangelog(release.body),
       createdAt: release.publishedAt,
-      sha256: sums?[asset.name],
+      sha256: sha256.toLowerCase(),
     );
   }
 
@@ -224,7 +242,8 @@ class AppUpdateService {
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
   }) async {
-    final fileName = 'novel_app_v${version.version}.apk';
+    final fileName =
+        'novel_app_v${_safeVersionForFile(version.version)}.apk';
     return await _githubService.downloadApk(
       downloadUrl: version.downloadUrl,
       fileName: fileName,
@@ -252,8 +271,11 @@ class AppUpdateService {
         return false;
       }
 
-      final fileName = 'novel_app_v$version.apk';
-      final directory = await getApplicationDocumentsDirectory();
+      final fileName =
+          'novel_app_v${_safeVersionForFile(version)}.apk';
+      // 与 GithubReleaseService.downloadApk 同目录（filesDir/updates），
+      // 同时被 FileProvider 的 files-path 白名单覆盖。
+      final directory = await getApplicationSupportDirectory();
       final filePath = '${directory.path}/updates/$fileName';
 
       final file = File(filePath);
@@ -375,6 +397,10 @@ class _ParsedVersion {
     );
   }
 }
+
+/// 版本号 → 安全文件名片段（远端 tag 不可信，禁止路径分隔符/..）
+String _safeVersionForFile(String version) =>
+    version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
 
 /// 逐段数值比较（调用方保证段数对齐），a>b 返回 1、a<b 返回 -1、相等返回 0
 int _compareIntSegments(List<int> a, List<int> b) {

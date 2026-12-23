@@ -23,6 +23,12 @@ class Novel {
   /// 上次阅读章节索引（来自 bookshelf.lastReadChapter）
   final int? lastReadChapterIndex;
 
+  /// 最近阅读时间（毫秒，bookshelf.lastReadTime；null = 从未阅读）。
+  ///
+  /// 新书 lastReadChapter 列默认 0，单靠索引无法区分「未开始」与「只读了
+  /// 第 1 章」；进度/筛选判定需结合本字段。
+  final int? lastReadTime;
+
   /// 是否为番外行（v58）。番外 = 一条「不入书架」的 bookshelf 行：
   /// 书架/搜索/分类查询统一排除本标记，只能经章节徽标/阅读器角标/
   /// 番外列表页进入。章节列表与阅读器对番外完全复用。
@@ -46,6 +52,7 @@ class Novel {
     this.backgroundSetting,
     this.coverMediaId,
     this.lastReadChapterIndex,
+    this.lastReadTime,
     this.isSideStory = false,
     this.anchorNovelUrl,
     this.anchorChapterUrl,
@@ -85,6 +92,7 @@ class Novel {
       backgroundSetting: map['backgroundSetting'] as String?,
       coverMediaId: map['coverMediaId'] as String?,
       lastReadChapterIndex: map['lastReadChapter'] as int?,
+      lastReadTime: map['lastReadTime'] as int?,
       // v58 前/非番外行两列均为 null → false；兼容缺列的 Map（测试夹具）。
       isSideStory: (map['isSideStory'] as int? ?? 0) == 1,
       anchorNovelUrl: map['anchorNovelUrl'] as String?,
@@ -102,6 +110,7 @@ class Novel {
     String? backgroundSetting,
     String? coverMediaId,
     int? lastReadChapterIndex,
+    int? lastReadTime,
     bool? isSideStory,
     String? anchorNovelUrl,
     String? anchorChapterUrl,
@@ -117,6 +126,7 @@ class Novel {
       coverMediaId: coverMediaId ?? this.coverMediaId,
       lastReadChapterIndex:
           lastReadChapterIndex ?? this.lastReadChapterIndex,
+      lastReadTime: lastReadTime ?? this.lastReadTime,
       isSideStory: isSideStory ?? this.isSideStory,
       anchorNovelUrl: anchorNovelUrl ?? this.anchorNovelUrl,
       anchorChapterUrl: anchorChapterUrl ?? this.anchorChapterUrl,

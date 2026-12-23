@@ -108,6 +108,24 @@ class LlmProviderConfig {
     return s;
   }
 
+  /// 校验 API Base URL 安全性：必须 https；仅本机/模拟器 loopback 允许 http
+  /// （http 会把 API Key 与对话内容明文发到网络，审计 2026-12-23）。
+  static bool isAllowedBaseUrl(String raw) {
+    final normalized = normalizeApiUrl(raw);
+    final uri = Uri.tryParse(normalized);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    if (uri.scheme == 'https') return true;
+    if (uri.scheme == 'http') {
+      const localHosts = {'localhost', '127.0.0.1', '::1', '10.0.2.2'};
+      return localHosts.contains(uri.host.toLowerCase());
+    }
+    return false;
+  }
+
   /// 展示用主机名（去掉协议/路径）。
   String get hostLabel {
     final normalized = normalizeApiUrl(apiUrl);

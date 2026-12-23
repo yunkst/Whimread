@@ -67,7 +67,7 @@ void main() {
             {
               'name': 'a.ttf',
               'url': '$baseUrl/a.ttf',
-              'sha256': 'x',
+              'sha256': 'a' * 64,
               'size': 1,
             }
           ],

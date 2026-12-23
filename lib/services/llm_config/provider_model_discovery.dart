@@ -12,6 +12,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../models/llm_provider_config.dart';
+
 /// 单次模型列表查询结果
 class ModelDiscoveryResult {
   final List<String> models;
@@ -95,6 +97,11 @@ class ProviderModelDiscovery {
     final base = baseUrl.trim();
     if (base.isEmpty) {
       return ModelDiscoveryResult.failure('请先填写 API 地址');
+    }
+    if (!LlmProviderConfig.isAllowedBaseUrl(base)) {
+      return ModelDiscoveryResult.failure(
+        'API 地址需以 https:// 开头（本机地址可用 http://localhost / 127.0.0.1）',
+      );
     }
     if (apiKey.trim().isEmpty) {
       return ModelDiscoveryResult.failure('请先填写 API Key');

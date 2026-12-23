@@ -326,16 +326,20 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     }
     final hasApiKey = headers['Authorization']?.isNotEmpty == true ||
         headers['authorization']?.isNotEmpty == true;
-    final errorSnippet = responseBody.length > 1000
-        ? '${responseBody.substring(0, 1000)}...(truncated)'
-        : responseBody;
+    // 不记录响应体原文：供应商错误响应可能回显请求内容/用户正文。
+    // 仅保留 URL（去 query/userinfo）与大小等诊断元信息。
+    String safeUrl = url;
+    try {
+      final uri = Uri.parse(url);
+      safeUrl = uri.replace(userInfo: '', query: '', fragment: '').toString();
+    } catch (_) {}
     return [
       'LLM HTTP 错误诊断上下文:',
-      '  url: $url', '  model: $model',
+      '  url: $safeUrl', '  model: $model',
       '  messages: $messageCount 条',
       '  requestBodySize: ${body.length} 字节',
       '  apiKeyConfigured: $hasApiKey',
-      '  responseBody: $errorSnippet',
+      '  responseBodySize: ${responseBody.length} 字节（内容已省略）',
     ].join('\n');
   }
 

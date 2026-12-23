@@ -12,7 +12,7 @@ import '../../core/constants/app_spacing.dart';
 import '../../core/theme/reader_palette.dart';
 
 /// 底栏
-class ReaderBottomBar extends StatelessWidget {
+class ReaderBottomBar extends StatefulWidget {
   /// 当前章序号（0 基）
   final int currentIndex;
 
@@ -22,7 +22,7 @@ class ReaderBottomBar extends StatelessWidget {
   /// 阅读背景（配色）
   final ReaderBackground palette;
 
-  /// 滑杆拖动/松手跳章
+  /// 滑杆松手提交跳章（拖动中只更新本地预览，避免每 tick 触发切章加载）
   final ValueChanged<int> onChapterSelected;
 
   /// 目录
@@ -60,9 +60,42 @@ class ReaderBottomBar extends StatelessWidget {
   });
 
   @override
+  State<ReaderBottomBar> createState() => _ReaderBottomBarState();
+}
+
+class _ReaderBottomBarState extends State<ReaderBottomBar> {
+  /// 拖动中的本地滑杆值（0~1）；null = 未拖动
+  double? _dragValue;
+
+  int get _shownIndex {
+    final total = widget.totalChapters;
+    if (total <= 0) return 0;
+    if (_dragValue != null && total > 1) {
+      return (_dragValue! * (total - 1)).round().clamp(0, total - 1);
+    }
+    return widget.currentIndex.clamp(0, total - 1);
+  }
+
+  double get _sliderValue {
+    final total = widget.totalChapters;
+    if (total <= 1) return 0;
+    return _dragValue ??
+        (widget.currentIndex / (total - 1)).clamp(0.0, 1.0);
+  }
+
+  void _commit(double v) {
+    final total = widget.totalChapters;
+    if (total <= 1) return;
+    final index = (v * (total - 1)).round().clamp(0, total - 1);
+    setState(() => _dragValue = null);
+    if (index != widget.currentIndex) widget.onChapterSelected(index);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final Color ink = palette.inkColor;
-    final Color inkDim = palette.inkDimColor;
+    final palette = widget.palette;
+    final ink = palette.inkColor;
+    final inkDim = palette.inkDimColor;
     return Container(
       decoration: BoxDecoration(
         color: palette.barColor,
@@ -75,12 +108,12 @@ class ReaderBottomBar extends StatelessWidget {
           children: [
             // 章节滑杆
             Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 2),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg, vertical: 2),
               child: Row(
                 children: [
                   Text(
-                    '${currentIndex + 1} 章',
+                    '${_shownIndex + 1} 章',
                     style: TextStyle(fontSize: 11, color: inkDim),
                   ),
                   Expanded(
@@ -97,72 +130,78 @@ class ReaderBottomBar extends StatelessWidget {
                         overlayColor: ink.withValues(alpha: 0.12),
                       ),
                       child: Slider(
-                        value: totalChapters <= 1
-                            ? 0
-                            : (currentIndex / (totalChapters - 1))
-                                .clamp(0.0, 1.0),
-                        onChanged: totalChapters <= 1
+                        value: _sliderValue,
+                        onChanged: widget.totalChapters <= 1
                             ? null
-                            : (v) => onChapterSelected(
-                                (v * (totalChapters - 1)).round()),
+                            : (v) => setState(() => _dragValue = v),
+                        onChangeEnd: widget.totalChapters <= 1 ? null : _commit,
                       ),
                     ),
                   ),
                   Text(
-                    '$totalChapters 章',
+                    '${widget.totalChapters} 章',
                     style: TextStyle(fontSize: 11, color: inkDim),
                   ),
                 ],
               ),
             ),
-            // 五件套
+            // 五件套（Expanded 均分，窄屏/大字体不溢出）
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm, 0, AppSpacing.sm, 8),
+              padding:
+                  const EdgeInsets.fromLTRB(AppSpacing.sm, 0, AppSpacing.sm, 8),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _BarAction(
-                    icon: Icons.format_list_bulleted_rounded,
-                    label: '目录',
-                    ink: ink,
-                    inkDim: inkDim,
-                    onTap: onToc,
+                  Expanded(
+                    child: _BarAction(
+                      icon: Icons.format_list_bulleted_rounded,
+                      label: '目录',
+                      ink: ink,
+                      inkDim: inkDim,
+                      onTap: widget.onToc,
+                    ),
                   ),
-                  _BarAction(
-                    icon: isBookmarked
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
-                    label: '书签',
-                    amber: isBookmarked,
-                    ink: ink,
-                    inkDim: inkDim,
-                    onTap: onBookmark,
+                  Expanded(
+                    child: _BarAction(
+                      icon: widget.isBookmarked
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      label: '书签',
+                      amber: widget.isBookmarked,
+                      ink: ink,
+                      inkDim: inkDim,
+                      onTap: widget.onBookmark,
+                    ),
                   ),
-                  _BarAction(
-                    icon: isDarkBackground
-                        ? Icons.light_mode_rounded
-                        : Icons.dark_mode_rounded,
-                    label: isDarkBackground ? '日间' : '夜间',
-                    ink: ink,
-                    inkDim: inkDim,
-                    onTap: onToggleNight,
+                  Expanded(
+                    child: _BarAction(
+                      icon: widget.isDarkBackground
+                          ? Icons.light_mode_rounded
+                          : Icons.dark_mode_rounded,
+                      label: widget.isDarkBackground ? '日间' : '夜间',
+                      ink: ink,
+                      inkDim: inkDim,
+                      onTap: widget.onToggleNight,
+                    ),
                   ),
-                  _BarAction(
-                    icon: Icons.text_fields_rounded,
-                    label: '设置',
-                    textGlyph: 'Aa',
-                    ink: ink,
-                    inkDim: inkDim,
-                    onTap: onSettings,
+                  Expanded(
+                    child: _BarAction(
+                      icon: Icons.text_fields_rounded,
+                      label: '设置',
+                      textGlyph: 'Aa',
+                      ink: ink,
+                      inkDim: inkDim,
+                      onTap: widget.onSettings,
+                    ),
                   ),
-                  _BarAction(
-                    icon: Icons.auto_awesome_rounded,
-                    label: '伴读',
-                    amber: true,
-                    ink: ink,
-                    inkDim: inkDim,
-                    onTap: onCompanion,
+                  Expanded(
+                    child: _BarAction(
+                      icon: Icons.auto_awesome_rounded,
+                      label: '伴读',
+                      amber: true,
+                      ink: ink,
+                      inkDim: inkDim,
+                      onTap: widget.onCompanion,
+                    ),
                   ),
                 ],
               ),
@@ -201,7 +240,6 @@ class _BarAction extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        width: 64,
         height: 46,
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(

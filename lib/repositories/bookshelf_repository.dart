@@ -36,19 +36,11 @@ class BookshelfRepository extends BaseRepository
   // ==================== 书架内容查询 ====================
 
   /// 行 Map 转 Novel 列表（统一排序由查询 orderBy 保证）
+  ///
+  /// 走 [Novel.fromMap] 单一映射源：此前手工映射漏掉 id/isSideStory/
+  /// lastReadTime/番外锚点，导致文字游戏绑定与作品页互动页签恒为空。
   List<Novel> _mapsToNovels(List<Map<String, dynamic>> maps) {
-    return List.generate(maps.length, (i) {
-      return Novel(
-        title: maps[i]['title'],
-        author: maps[i]['author'],
-        url: maps[i]['url'],
-        coverUrl: maps[i]['coverUrl'],
-        coverMediaId: maps[i]['coverMediaId'],
-        description: maps[i]['description'],
-        backgroundSetting: maps[i]['backgroundSetting'],
-        lastReadChapterIndex: maps[i]['lastReadChapter'] as int?,
-      );
-    });
+    return [for (final map in maps) Novel.fromMap(map)];
   }
 
   /// 解析联网小说 URL 的站点 host（小写）；无法解析或为空返回 null。

@@ -97,8 +97,7 @@ abstract final class ReaderPaginator {
     final double width = input.contentSize.width;
     final double height = input.contentSize.height;
     assert(width > 0 && height > 0, 'contentSize 必须为正');
-    final double lineHeightPx = ParagraphMetrics.lineHeightPx(
-        input.style, input.style.fontSize ?? 16.0);
+    final double lineHeightPx = _scaledLineHeight(input);
     final double slicePadV = ParagraphMetrics.containerPaddingV * 2;
     // 切分所需的最小文本像素（由最小行数换算）
     final double minSplitPx = input.minSplitLines * lineHeightPx;
@@ -127,20 +126,27 @@ abstract final class ReaderPaginator {
           break;
         }
         final double availForText = height - used - slicePadV;
-        if (availForText >= minSplitPx) {
-          final int lines = (availForText / lineHeightPx).floor();
-          final int cut = _offsetForLines(remaining, lines, input);
-          // cut 至少 1（availForText ≥ 1 行），防御极端度量抖动
-          final int safeCut = cut > 0 ? cut : 1;
-          current.add(ReaderPageSlice(
-              paragraphIndex: i, start: offset, end: offset + safeCut));
+        final int lines = availForText > 0
+            ? (availForText / lineHeightPx).floor()
+            : 0;
+        final bool canSplit = availForText >= minSplitPx && lines >= 1;
+        if (!canSplit && current.isNotEmpty) {
+          // 剩余空间不足最小行数：整段去下页（当前页已推进，不会死循环）
           pushPage();
-          remaining = remaining.substring(safeCut);
-          offset += safeCut;
           continue;
         }
-        // 剩余空间不足且不允许切 → 整段去下页
+        // 当前页为空：即使页高/剩余空间不足以满足 minSplitLines，也必须
+        // 至少放入一行/一个字符，否则 pushPage() 后 remaining 不变会无限
+        // 生成空页（小视口+大 textScaler 下会卡死 UI isolate）。
+        final int budgetLines = lines >= 1 ? lines : 1;
+        final int cut = _offsetForLines(remaining, budgetLines, input);
+        final int safeCut =
+            _safeCut(remaining, cut > 0 ? cut : 1);
+        current.add(ReaderPageSlice(
+            paragraphIndex: i, start: offset, end: offset + safeCut));
         pushPage();
+        remaining = remaining.substring(safeCut);
+        offset += safeCut;
       }
     }
     if (current.isNotEmpty) pages.add(ReaderPageLayout(current));
@@ -162,10 +168,45 @@ abstract final class ReaderPaginator {
     return _painter.height;
   }
 
+  /// 实际行高（含系统 textScaler，与渲染/测高同源）。
+  static double _scaledLineHeight(ReaderPaginationInput input) {
+    final double baseFont = input.style.fontSize ?? 16.0;
+    final double scaledFont = input.textScaler.scale(baseFont);
+    return scaledFont * (input.style.height ?? 1.0);
+  }
+
+  /// 切点边界修正：不拆代理对（emoji/扩展汉字），尽量不拆 ASCII 单词。
+  static int _safeCut(String text, int cut) {
+    if (text.isEmpty) return 0;
+    int c = cut.clamp(1, text.length);
+    if (c < text.length) {
+      final int prev = text.codeUnitAt(c - 1);
+      if (prev >= 0xD800 && prev <= 0xDBFF) {
+        // 落在代理对中间 → 并入完整字符
+        c = (c + 1).clamp(1, text.length);
+      }
+    }
+    bool isWordUnit(int u) =>
+        (u >= 0x30 && u <= 0x39) ||
+        (u >= 0x41 && u <= 0x5A) ||
+        (u >= 0x61 && u <= 0x7A) ||
+        u == 0x27;
+    if (c > 0 && c < text.length) {
+      if (isWordUnit(text.codeUnitAt(c - 1)) &&
+          isWordUnit(text.codeUnitAt(c))) {
+        int b = c;
+        while (b > 0 && isWordUnit(text.codeUnitAt(b - 1))) {
+          b--;
+        }
+        if (b > 0) c = b;
+      }
+    }
+    return c;
+  }
+
   /// 最多容纳 n 行时的字符切点（二分：前缀行数 ≤ n 的最大偏移）
   static int _offsetForLines(String text, int n, ReaderPaginationInput input) {
-    final double lineHeightPx = ParagraphMetrics.lineHeightPx(
-        input.style, input.style.fontSize ?? 16.0);
+    final double lineHeightPx = _scaledLineHeight(input);
     final double budget = n * lineHeightPx;
     int lo = 0, hi = text.length;
     while (lo < hi) {

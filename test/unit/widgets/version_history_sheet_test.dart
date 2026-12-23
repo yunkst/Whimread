@@ -79,6 +79,11 @@ class _RecordingVersionRepo implements IChapterVersionRepository {
   }
 
   @override
+  Future<int> deleteByChapter(String chapterUrl,
+        {sqflite.DatabaseExecutor? executor}) async =>
+      1;
+
+  @override
   Future<int> deleteVersionsByNovel(String novelUrl,
         {sqflite.DatabaseExecutor? executor}) async =>
       1;

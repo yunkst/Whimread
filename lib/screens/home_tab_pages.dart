@@ -25,7 +25,7 @@ final Map<HomeTab, HomeTabPageBuilder> homeTabPages =
     <HomeTab, HomeTabPageBuilder>{
   HomeTab.bookshelf: ({required bool active}) => const BookshelfScreen(),
   HomeTab.textGame: ({required bool active}) => const TextGameHomeScreen(),
-  HomeTab.browser: ({required bool active}) => const FindBookScreen(),
+  HomeTab.browser: ({required bool active}) => FindBookScreen(active: active),
   HomeTab.settings: ({required bool active}) => const SettingsScreen(),
 };
 

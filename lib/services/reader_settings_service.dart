@@ -138,31 +138,50 @@ class ReaderSettingsService {
     return ReaderDisplaySettings.fromJson(raw);
   }
 
-  /// 读取全部书的覆盖（状态装载用；损坏条目跳过）
+  /// 读取全部书的覆盖（状态装载用；损坏条目逐条跳过，不拖垮整份设置）
   Future<Map<String, ReaderDisplaySettings>> getAllNovelSettings() async {
     final Map<String, dynamic> all = await _readPerNovel();
     final Map<String, ReaderDisplaySettings> out = {};
     all.forEach((url, raw) {
-      if (raw is Map<String, dynamic>) {
+      if (raw is! Map<String, dynamic>) return;
+      try {
         out[url] = ReaderDisplaySettings.fromJson(raw);
+      } catch (_) {
+        // 单条坏数据只跳过该条
       }
     });
     return out;
   }
 
+  /// per-novel 覆盖的读-改-写串行队列：避免快速连点/跨书并发时
+  /// 旧请求晚完成覆盖新值（整份 JSON 的 RMW 竞态）。
+  Future<void> _novelWriteQueue = Future<void>.value();
+
+  Future<void> _enqueueNovelWrite(Future<void> Function() op) {
+    final next = _novelWriteQueue.then((_) => op());
+    // 队列本身吞错避免一次失败卡死后续写；错误仍经 next 抛给调用方
+    _novelWriteQueue = next.catchError((_) {});
+    return next;
+  }
+
   /// 整份写入某本书的覆盖（Aa 面板改动本书时快照生效值）
   Future<void> saveNovelSettings(
-      String novelUrl, ReaderDisplaySettings settings) async {
-    final Map<String, dynamic> all = await _readPerNovel();
-    all[novelUrl] = settings.sanitized().toJson();
-    await _prefs.setString(_keyPerNovel, jsonEncode(all));
+      String novelUrl, ReaderDisplaySettings settings) {
+    final map = settings.sanitized().toJson();
+    return _enqueueNovelWrite(() async {
+      final Map<String, dynamic> all = await _readPerNovel();
+      all[novelUrl] = map;
+      await _prefs.setString(_keyPerNovel, jsonEncode(all));
+    });
   }
 
   /// 删除某本书的覆盖（Aa 面板「恢复默认」）
-  Future<void> removeNovelSettings(String novelUrl) async {
-    final Map<String, dynamic> all = await _readPerNovel();
-    if (all.remove(novelUrl) == null) return;
-    await _prefs.setString(_keyPerNovel, jsonEncode(all));
+  Future<void> removeNovelSettings(String novelUrl) {
+    return _enqueueNovelWrite(() async {
+      final Map<String, dynamic> all = await _readPerNovel();
+      if (all.remove(novelUrl) == null) return;
+      await _prefs.setString(_keyPerNovel, jsonEncode(all));
+    });
   }
 
   Future<Map<String, dynamic>> _readPerNovel() async {

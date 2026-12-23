@@ -53,11 +53,23 @@ class WebViewJsExecutor {
   ///
   /// 返回 `null` 表示通过；返回字符串表示具体的校验错误。
   static String? validateScript(String script) {
-    // 1. 必须包含 {{URL}} 占位符
+    // 1. 必须包含 {{URL}} 占位符，且必须真正声明 `PAGE_URL = '{{URL}}'`
+    //    （此前只检查字符串包含，脚本随便塞个注释里的 {{URL}} 就能过校验，
+    //    运行期守卫见 PAGE_URL 缺失又 fail-open，等于沙箱失效）。
     if (!script.contains('{{URL}}')) {
       return '脚本缺少 {{URL}} 占位符。'
           "请在脚本开头声明: const PAGE_URL = '{{URL}}'; "
           '并在脚本中使用 PAGE_URL 代替硬编码 URL';
+    }
+    final bool hasPageUrlDecl = RegExp(
+      r'''PAGE_URL\s*=\s*(?:'[^']*'|"[^"]*"|`[^`]*`)''',
+    ).allMatches(script).any((m) {
+      final s = m.group(0) ?? '';
+      return s.contains('{{URL}}');
+    });
+    if (!hasPageUrlDecl) {
+      return "脚本必须声明 const PAGE_URL = '{{URL}}'; "
+          '以启用同源沙箱守卫（PAGE_URL 缺失时运行期会拒绝所有网络请求）';
     }
 
     // 2. 禁止硬编码过多完整 URL
@@ -84,9 +96,12 @@ class WebViewJsExecutor {
     // 4. 禁止数据外发通道（2026-09 审查 P1：脚本运行在目标站 origin，
     //    能拿到用户在该站的登录态；凭 Cookie/存储/beacon 外发即窃取会话）。
     //    提取任务只需读 DOM，任何跨域外发/凭据访问都没有正当用途。
+    // 压缩空白后匹配，避免 `document[ 'cookie' ]` 之类空格变体绕过。
+    final String compact = script.replaceAll(RegExp(r'\s+'), '');
     for (final entry in _exfiltrationPatterns.entries) {
       for (final token in entry.value) {
-        if (script.contains(token)) {
+        final compactToken = token.replaceAll(RegExp(r'\s+'), '');
+        if (script.contains(token) || compact.contains(compactToken)) {
           return '脚本中禁止使用 ${entry.key}（检测到 "$token"）。'
               '提取脚本只允许读取页面 DOM 并 return 结果，'
               '不允许访问 Cookie/存储或向任何地址发送数据。';
@@ -101,7 +116,12 @@ class WebViewJsExecutor {
   /// 子串匹配与规则 3 同强度；运行期另有同源守卫兜底（见
   /// [buildSandboxPreamble]），两层独立生效。
   static const Map<String, List<String>> _exfiltrationPatterns = {
-    'Cookie 访问': ['document.cookie', "document['cookie']", 'document[ "cookie" ]'],
+    'Cookie 访问': [
+      'document.cookie',
+      "document['cookie']",
+      'document["cookie"]',
+      'document[ "cookie" ]',
+    ],
     '本地存储': [
       'localStorage',
       'sessionStorage',
@@ -116,7 +136,7 @@ class WebViewJsExecutor {
       'EventSource(',
       'import(',
     ],
-    '页面跳转': ['window.open'],
+    '页面跳转': ['window.open', 'location.href =', 'location.href='],
   };
 
   /// 运行时同源守卫前导代码（叠加在脚本函数体最前面执行）。
@@ -137,10 +157,11 @@ class WebViewJsExecutor {
     return r'''
 /* ==== Whimread 沙箱守卫（自动注入，请勿修改/删除） ==== */
 (() => {
+  // PAGE_URL 缺失/非法时 fail-closed：不再放行（此前 return true 是沙箱大洞）
   const __wrSameOrigin = (u) => {
-    if (typeof PAGE_URL === 'undefined' || !PAGE_URL) return true;
+    if (typeof PAGE_URL === 'undefined' || !PAGE_URL) return false;
     let origin, target;
-    try { origin = new URL(PAGE_URL).origin; } catch (_) { return true; }
+    try { origin = new URL(PAGE_URL).origin; } catch (_) { return false; }
     try { target = new URL(String(u), PAGE_URL).origin; } catch (_) { return false; }
     return target === origin;
   };
@@ -168,6 +189,10 @@ class WebViewJsExecutor {
         return __wrOpen.apply(this, arguments);
       };
     }
+    // 1.5) WebSocket / EventSource / window.open：一律禁用（脚本无正当用途）
+    try { if (typeof WebSocket !== 'undefined') window.WebSocket = function () { __wrDeny('WebSocket 被禁止'); }; } catch (_) {}
+    try { if (typeof EventSource !== 'undefined') window.EventSource = function () { __wrDeny('EventSource 被禁止'); }; } catch (_) {}
+    try { if (typeof window !== 'undefined') window.open = function () { __wrDeny('window.open 被禁止'); }; } catch (_) {}
     // 2) sendBeacon：直接禁用，不区分同异源
     if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
       try {
@@ -202,6 +227,30 @@ class WebViewJsExecutor {
         catch (e) { throw e; }
         return __wrFormSubmit.apply(this, arguments);
       };
+    }
+    // 4.5) document.cookie / localStorage / sessionStorage：运行时拒绝读取，
+    //      防字符串拼接等静态黑名单绕过（如 document['coo'+'kie']）。
+    try {
+      if (typeof Document !== 'undefined' && Document.prototype) {
+        const cookieDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+        if (cookieDesc && cookieDesc.get) {
+          Object.defineProperty(Document.prototype, 'cookie', {
+            configurable: false,
+            get() { __wrDeny('document.cookie 被禁止'); },
+            set() { __wrDeny('document.cookie 被禁止'); },
+          });
+        }
+      }
+    } catch (_) {}
+    if (typeof window !== 'undefined') {
+      for (const key of ['localStorage', 'sessionStorage']) {
+        try {
+          Object.defineProperty(window, key, {
+            configurable: false,
+            get() { __wrDeny(key + ' 被禁止'); },
+          });
+        } catch (_) {}
+      }
     }
     // 5) HTMLImageElement.src setter：拦截图片 GET 外发
     if (typeof HTMLImageElement !== 'undefined') {

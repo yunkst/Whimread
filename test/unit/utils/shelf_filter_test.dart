@@ -8,12 +8,14 @@ void main() {
     String title,
     String url, {
     int? lastReadChapterIndex,
+    int? lastReadTime,
   }) {
     return Novel(
       title: title,
       author: '作者$title',
       url: url,
       lastReadChapterIndex: lastReadChapterIndex,
+      lastReadTime: lastReadTime,
     );
   }
 
@@ -67,6 +69,24 @@ void main() {
       totals: totals,
     );
     expect(out.map((n) => n.title), ['长街灯影']);
+  });
+
+  test('只读第 1 章（index=0 且有 lastReadTime）→ 在读，不是未开始', () {
+    final onlyFirst = novel('只读一章', 'https://site-a.example.com/book/5',
+        lastReadChapterIndex: 0, lastReadTime: 1000);
+    expect(hasReadingRecord(onlyFirst), isTrue);
+    expect(readPercent(onlyFirst, 8), closeTo(1 / 8, 1e-9));
+    expect(
+      matchesShelfFilter(onlyFirst, const ShelfFilter.reading(), 8),
+      isTrue,
+    );
+  });
+
+  test('最后一章 index=total-1 → 进度 100%，进入读完', () {
+    final l = novel('读到末章', 'https://site-a.example.com/book/6',
+        lastReadChapterIndex: 7, lastReadTime: 1000);
+    expect(readPercent(l, 8), 1.0);
+    expect(matchesShelfFilter(l, const ShelfFilter.finished(), 8), isTrue);
   });
 
   test('读完：进度 ≥ 100%', () {

@@ -16,7 +16,9 @@ import '../../core/theme/app_typography.dart';
 import '../../models/reader_mark.dart';
 
 /// 在 [anchor]（全局坐标）附近弹出「写想法」气泡；保存回调带回批注文本。
-void showNoteBubble({
+///
+/// 返回可重复调用的关闭句柄（调用方在页面 dispose/清选区时摘除，防残留）。
+VoidCallback showNoteBubble({
   required BuildContext context,
   required Offset anchor,
   String initialNote = '',
@@ -24,8 +26,11 @@ void showNoteBubble({
 }) {
   late final OverlayEntry entry;
   final OverlayState overlay = Overlay.of(context, rootOverlay: true);
+  bool closed = false;
 
   void close() {
+    if (closed) return;
+    closed = true;
     if (entry.mounted) entry.remove();
   }
 
@@ -35,14 +40,18 @@ void showNoteBubble({
       final double screenH = MediaQuery.sizeOf(overlayContext).height;
       final double bubbleW =
           (280.0).clamp(0.0, (screenW - 32).clamp(0.0, 280.0));
+      final double minTop = MediaQuery.paddingOf(overlayContext).top + 8;
+      // 键盘弹出时可视底边上移：气泡必须落在键盘上方，不被遮挡
+      final double visibleH =
+          screenH - MediaQuery.viewInsetsOf(overlayContext).bottom;
+      final double maxTop =
+          (visibleH - 260).clamp(minTop, screenH);
       // 垂直：参照点上方空间足够则弹上方（间距 10），否则下方
-      final bool openUp = anchor.dy > screenH * 0.45;
+      final bool openUp = anchor.dy > visibleH * 0.45;
       final double left =
           ((anchor.dx - bubbleW / 2)).clamp(16.0, screenW - bubbleW - 16);
-      final double top = openUp
-          ? (anchor.dy - 10 - 260).clamp(
-              MediaQuery.paddingOf(overlayContext).top + 8, double.infinity)
-          : (anchor.dy + 10).clamp(0, screenH - 300);
+      final double top = (openUp ? anchor.dy - 10 - 260 : anchor.dy + 10)
+          .clamp(minTop, maxTop);
       return Stack(
         children: [
           Positioned.fill(
@@ -70,6 +79,7 @@ void showNoteBubble({
     },
   );
   overlay.insert(entry);
+  return close;
 }
 
 class _NoteBubble extends StatefulWidget {
@@ -241,7 +251,9 @@ class _NoteBubbleState extends State<_NoteBubble>
 
 /// 点正文尾随标记后的回看气泡：标题按类型 + 引文块 + 批注正文 +
 /// [删除][问 AI]（AI 批注为 [按批注重写]）。
-void showMarkBubble({
+///
+/// 返回可重复调用的关闭句柄（调用方在页面 dispose 时摘除，防跨页面残留）。
+VoidCallback showMarkBubble({
   required BuildContext context,
   required Offset anchor,
   required ReaderMark mark,
@@ -251,8 +263,11 @@ void showMarkBubble({
 }) {
   late final OverlayEntry entry;
   final OverlayState overlay = Overlay.of(context, rootOverlay: true);
+  bool closed = false;
 
   void close() {
+    if (closed) return;
+    closed = true;
     if (entry.mounted) entry.remove();
   }
 
@@ -262,13 +277,15 @@ void showMarkBubble({
       final double screenH = MediaQuery.sizeOf(overlayContext).height;
       final double bubbleW =
           (280.0).clamp(0.0, (screenW - 32).clamp(0.0, 280.0));
-      final bool openUp = anchor.dy > screenH * 0.45;
+      final double minTop = MediaQuery.paddingOf(overlayContext).top + 8;
+      final double visibleH =
+          screenH - MediaQuery.viewInsetsOf(overlayContext).bottom;
+      final double maxTop = (visibleH - 240).clamp(minTop, screenH);
+      final bool openUp = anchor.dy > visibleH * 0.45;
       final double left =
           ((anchor.dx - bubbleW / 2)).clamp(16.0, screenW - bubbleW - 16);
-      final double top = openUp
-          ? (anchor.dy - 10 - 240).clamp(
-              MediaQuery.paddingOf(overlayContext).top + 8, double.infinity)
-          : (anchor.dy + 10).clamp(0, screenH - 280);
+      final double top = (openUp ? anchor.dy - 10 - 240 : anchor.dy + 10)
+          .clamp(minTop, maxTop);
       return Stack(
         children: [
           Positioned.fill(
@@ -303,6 +320,7 @@ void showMarkBubble({
     },
   );
   overlay.insert(entry);
+  return close;
 }
 
 class _MarkReviewBubble extends StatelessWidget {
@@ -358,6 +376,8 @@ class _MarkReviewBubble extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 84),
               child: Text(
                 '"${mark.selectedText}"',
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
                 style: AppTypography.bodyProse.copyWith(
                     fontSize: 12.5, height: 1.65, color: c.ink),
               ),
@@ -366,6 +386,8 @@ class _MarkReviewBubble extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 mark.note,
+                maxLines: 6,
+                overflow: TextOverflow.ellipsis,
                 style: AppTypography.bodyProse.copyWith(
                     fontSize: 14, height: 1.7, color: c.ink),
               ),

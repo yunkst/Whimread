@@ -85,8 +85,23 @@ void main() {
     expect(content, contains('model=deepseek-chat'));
     expect(content, contains('FAIL'));
     expect(content, contains('error=HTTP 401'));
-    expect(content, contains('request: {"model":"deepseek-chat"}'));
-    expect(content, contains('response: {"choices":[]}'));
+    // 默认不导出请求/响应正文（含用户小说/AI 生成内容）
+    expect(content, isNot(contains('request: {"model":"deepseek-chat"}')));
+    expect(content, isNot(contains('response: {"choices":[]}')));
+    expect(content, contains('request: <已省略'));
+    expect(content, contains('response: <已省略'));
+
+    // 显式调试开关开启时才包含正文
+    final withBodies = BugReportService.buildReportContent(
+      version: '1.0.0+1',
+      platform: 'android',
+      generatedAt: DateTime(2026, 12, 20),
+      logs: const [],
+      llmRecords: [record],
+      includeLlmBodies: true,
+    );
+    expect(withBodies, contains('request: {"model":"deepseek-chat"}'));
+    expect(withBodies, contains('response: {"choices":[]}'));
   });
 
   test('空日志 / 空 LLM 记录 → 占位（无）', () {

@@ -288,7 +288,9 @@ class ChapterRepository extends BaseRepository
 
   /// 删除小说的所有缓存章节
   ///
-  /// 同时清理内存缓存、版本历史和段落标注，防止"幻读"
+  /// 仅删除 `chapter_cache` 正文缓存与内存缓存。划词标注、想法、书签、
+  /// 段落标注与章节版本属于用户个人数据，不随「清除缓存」删除
+  /// （2026-12-23 质量审计：此前会静默永久删除批注/书签/版本历史）。
   @override
   Future<int> deleteCachedChapters(String novelUrl) {
     return guard(
@@ -306,21 +308,11 @@ class ChapterRepository extends BaseRepository
           _removeFromMemoryCache(row['chapterUrl'] as String);
         }
 
-        // 级联删除版本历史 → 段落标注 → 缓存行：收进单事务，避免中途
-        // 失败留下「缓存删了但版本/标注残留」的半删态。注意
-        // deleteVersionsByNovel 靠 chapter_cache JOIN 找章节 URL，必须
-        // 严格先于缓存行删除执行——顺序耦合由同事务内的语句顺序保证。
-        final deleted = await db.transaction<int>((txn) async {
-          await _versionRepo.deleteVersionsByNovel(novelUrl, executor: txn);
-          await _annotationRepo?.deleteByNovel(novelUrl, executor: txn);
-          await _readerMarkRepo?.deleteByNovel(novelUrl, executor: txn);
-          await _readerBookmarkRepo?.deleteByNovel(novelUrl, executor: txn);
-          return txn.delete(
-            'chapter_cache',
-            where: 'novelUrl = ?',
-            whereArgs: [novelUrl],
-          );
-        });
+        final deleted = await db.delete(
+          'chapter_cache',
+          where: 'novelUrl = ?',
+          whereArgs: [novelUrl],
+        );
         LoggerService.instance.i(
           '删除小说所有缓存章节: novelUrl=$novelUrl count=$deleted',
           category: LogCategory.database,
@@ -419,7 +411,7 @@ class ChapterRepository extends BaseRepository
       DatabaseExecutor executor, String novelUrl) async {
     final chapters = await executor.query(
       'novel_chapters',
-      columns: ['id'],
+      columns: ['id', 'chapterUrl'],
       where: 'novelUrl = ?',
       whereArgs: [novelUrl],
       orderBy: 'chapterIndex ASC',
@@ -427,11 +419,32 @@ class ChapterRepository extends BaseRepository
 
     final batch = executor.batch();
     for (var i = 0; i < chapters.length; i++) {
+      final chapterUrl = chapters[i]['chapterUrl'] as String;
       batch.update(
         'novel_chapters',
         {'chapterIndex': i},
         where: 'id = ?',
         whereArgs: [chapters[i]['id']],
+      );
+      // 同步章节缓存/批注/书签里的 chapterIndex 快照，避免删章后
+      // 「书签·笔记」列表的章序号与 chapterIndex 排序漂移。
+      batch.update(
+        'chapter_cache',
+        {'chapterIndex': i},
+        where: 'chapterUrl = ?',
+        whereArgs: [chapterUrl],
+      );
+      batch.update(
+        'reader_marks',
+        {'chapterIndex': i},
+        where: 'chapterUrl = ?',
+        whereArgs: [chapterUrl],
+      );
+      batch.update(
+        'reader_bookmarks',
+        {'chapterIndex': i},
+        where: 'chapterUrl = ?',
+        whereArgs: [chapterUrl],
       );
     }
     await batch.commit(noResult: true);
@@ -553,15 +566,36 @@ class ChapterRepository extends BaseRepository
       String novelUrl, List<Chapter> chapters) async {
     final db = await database;
 
-    // 使用事务批量更新章节索引（用 batch 减少事务内 IO 开销）
+    // 使用事务批量更新章节索引（用 batch 减少事务内 IO 开销）。
+    // 同步 chapter_cache / reader_marks / reader_bookmarks 的 chapterIndex
+    // 快照，避免重排后书签·笔记的章序号错位。
     await db.transaction((txn) async {
       final batch = txn.batch();
       for (var i = 0; i < chapters.length; i++) {
+        final url = chapters[i].url;
         batch.update(
           'novel_chapters',
           {'chapterIndex': i},
           where: 'novelUrl = ? AND chapterUrl = ?',
-          whereArgs: [novelUrl, chapters[i].url],
+          whereArgs: [novelUrl, url],
+        );
+        batch.update(
+          'chapter_cache',
+          {'chapterIndex': i},
+          where: 'novelUrl = ? AND chapterUrl = ?',
+          whereArgs: [novelUrl, url],
+        );
+        batch.update(
+          'reader_marks',
+          {'chapterIndex': i},
+          where: 'novelUrl = ? AND chapterUrl = ?',
+          whereArgs: [novelUrl, url],
+        );
+        batch.update(
+          'reader_bookmarks',
+          {'chapterIndex': i},
+          where: 'novelUrl = ? AND chapterUrl = ?',
+          whereArgs: [novelUrl, url],
         );
       }
       await batch.commit(noResult: true);
@@ -827,15 +861,21 @@ class ChapterRepository extends BaseRepository
       () async {
         final db = await database;
         await db.transaction((txn) async {
+          // 先清理该章关联的个人数据，避免留下孤儿行（2026-12-23 审计）。
+          await _versionRepo.deleteByChapter(chapterUrl, executor: txn);
+          await _annotationRepo?.deleteByChapter(chapterUrl, executor: txn);
+          await _readerMarkRepo?.deleteByChapter(chapterUrl, executor: txn);
+          await _readerBookmarkRepo?.deleteForChapter(novelUrl, chapterUrl,
+              executor: txn);
           await txn.delete(
             'novel_chapters',
-            where: 'chapterUrl = ?',
-            whereArgs: [chapterUrl],
+            where: 'novelUrl = ? AND chapterUrl = ?',
+            whereArgs: [novelUrl, chapterUrl],
           );
           await txn.delete(
             'chapter_cache',
-            where: 'chapterUrl = ?',
-            whereArgs: [chapterUrl],
+            where: 'novelUrl = ? AND chapterUrl = ?',
+            whereArgs: [novelUrl, chapterUrl],
           );
 
           // 重排必须在 delete 之后查，避免包含已删行

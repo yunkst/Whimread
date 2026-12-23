@@ -149,6 +149,38 @@ class ReaderAppBar extends StatelessWidget implements PreferredSizeWidget {
           tooltip: '更多功能',
           onSelected: onMenuAction,
           itemBuilder: (context) => [
+            // UI 2.0 滚动模式保留入口：目录/书签、伴读（原来只在分页底栏）。
+            const PopupMenuItem(
+              value: 'toc',
+              child: Row(
+                children: [
+                  Icon(Icons.format_list_bulleted_rounded, size: 18),
+                  SizedBox(width: 12),
+                  Text('目录与书签'),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'toggle_bookmark',
+              child: Row(
+                children: [
+                  const Icon(Icons.bookmark_border_rounded, size: 18),
+                  const SizedBox(width: 12),
+                  const Text('添加 / 移除书签'),
+                ],
+              ),
+            ),
+            const PopupMenuItem(
+              value: 'companion',
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, size: 18),
+                  SizedBox(width: 12),
+                  Text('伴读'),
+                ],
+              ),
+            ),
+            const PopupMenuDivider(),
             const PopupMenuItem(
               value: 'refresh',
               child: Row(

@@ -65,6 +65,23 @@ class ChapterVersionRepository extends BaseRepository
   }
 
   @override
+  Future<int> deleteByChapter(String chapterUrl,
+      {DatabaseExecutor? executor}) async {
+    final db = executor ?? await database;
+    final affected = await db.delete(
+      _table,
+      where: 'chapterUrl = ?',
+      whereArgs: [chapterUrl],
+    );
+    LoggerService.instance.d(
+      '删除章节所有版本: chapterUrl=$chapterUrl count=$affected',
+      category: LogCategory.database,
+      tags: ['chapter_version', 'delete_by_chapter'],
+    );
+    return affected;
+  }
+
+  @override
   Future<int> deleteVersionsByNovel(String novelUrl,
       {DatabaseExecutor? executor}) async {
     final db = executor ?? await database;

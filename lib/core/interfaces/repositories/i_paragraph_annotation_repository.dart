@@ -19,8 +19,8 @@ abstract class IParagraphAnnotationRepository {
   /// 删除指定标注，返回受影响行数
   Future<int> delete(int id);
 
-  /// 删除指定章节的所有标注（章节缓存删除时级联清理）
-  Future<int> deleteByChapter(String chapterUrl);
+  /// 删除指定章节的所有标注（删除章节时级联清理；支持事务执行器）
+  Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor});
 
   /// 删除指定小说所有章节的标注（小说删除时级联清理）
   Future<int> deleteByNovel(String novelUrl, {DatabaseExecutor? executor});

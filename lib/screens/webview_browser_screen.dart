@@ -140,9 +140,11 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
     return PopScope(
       // 找书网页态：系统返回先回找书落地页；网页有历史时再优先 WebView 后退。
       // 非找书场景保留原 active 门控，避免 IndexedStack 隐藏页抢返回键。
-      canPop: widget.onExit != null ? false : !widget.active,
+      // 隐藏页（active=false）一律放行，不得拦截其他 Tab 的系统返回。
+      canPop: !widget.active,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (!widget.active) return;
         if (widget.onExit != null) {
           bool canBack;
           try {

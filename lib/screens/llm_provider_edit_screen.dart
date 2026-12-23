@@ -148,14 +148,9 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
       ToastUtils.showError('请填写 API 地址');
       return;
     }
-    try {
-      final uri = Uri.parse(url);
-      if (!uri.hasScheme || uri.host.isEmpty) {
-        ToastUtils.showError('API 地址格式不正确（需以 https:// 开头）');
-        return;
-      }
-    } catch (_) {
-      ToastUtils.showError('API 地址格式不正确');
+    if (!LlmProviderConfig.isAllowedBaseUrl(url)) {
+      ToastUtils.showError(
+          'API 地址格式不正确（需以 https:// 开头；本机地址可用 http://localhost / 127.0.0.1）');
       return;
     }
     if (key.isEmpty) {

@@ -6,11 +6,14 @@
 /// 流式气泡、历史、模型选择、停止/重试与回滚能力不退化。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/agent_scenario_provider.dart';
+import '../../core/providers/database_providers.dart';
 import '../../core/providers/reading_context_providers.dart';
 import '../../core/providers/scenario_sessions_provider.dart';
 import '../../core/theme/app_colors.dart';
@@ -116,15 +119,21 @@ void showCompanionPanel(
     return;
   }
 
+  // 全屏入口避让键盘：modal bottom sheet 本身不消费 viewInsets，
+  // 否则输入框/发送按钮被键盘遮住（审计 2026-12-23）。
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x2E000000),
-    builder: (context) => CompanionPanelSheet(
-      initialDraft: initialDraft,
-      initialFull: true,
+    builder: (sheetContext) => Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+      child: CompanionPanelSheet(
+        initialDraft: initialDraft,
+        initialFull: true,
+      ),
     ),
   ).then((_) => clearQuote());
 }
@@ -164,6 +173,30 @@ class CompanionPanelSheetState extends ConsumerState<CompanionPanelSheet> {
         (ref.read(readingContextProvider).quote?.isNotEmpty ?? false);
     if (widget.initialDraft != null) {
       _inputController.text = widget.initialDraft!;
+    }
+    // 伴读固定绑定 writing 场景，并同步会话的工作小说到当前阅读上下文：
+    // 阅读器内嵌半屏入口此前不走 showCompanionPanel，残留 webview_extract/
+    // annotation_rewrite 场景会串台；且只写 readingContext 不 selectNovel
+    // 会导致上下文显示 B 书而工具目标仍是 A 书/空。
+    _bindCompanionContext();
+  }
+
+  Future<void> _bindCompanionContext() async {
+    ref.read(currentAgentScenarioProvider.notifier).state = ScenarioIds.writing;
+    // 没有会话（测试/未初始化）时不做 DB 查询，避免无谓的数据库初始化。
+    final session = ref.read(currentSessionProvider);
+    if (session == null) return;
+    final ctx = ref.read(readingContextProvider);
+    final url = ctx.novelUrl;
+    if (url == null || url.isEmpty) return;
+    try {
+      final novel =
+          await ref.read(novelRepositoryProvider).getNovelByUrl(url);
+      final id = novel?.id;
+      if (id == null) return;
+      await session.selectNovel(id);
+    } catch (_) {
+      // 上下文同步失败不阻断伴读对话；用户仍可手动在头部选书。
     }
   }
 
@@ -284,6 +317,7 @@ class CompanionPanelSheetState extends ConsumerState<CompanionPanelSheet> {
           AgentChatHeader(
             titleOverride:
                 reading.hasContext ? '伴读 · ${reading.novelTitle}' : '伴读',
+            lockScenario: true,
             isFullscreen: _isFullscreen,
             onToggleFullscreen: _toggleSize,
             onClose: _close,

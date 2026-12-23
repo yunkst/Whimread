@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -36,6 +37,7 @@ import 'character_list_screen.dart';
 import 'outline_screen.dart';
 import 'insert_chapter_screen.dart';
 import 'side_story_list_screen.dart';
+import 'text_game/text_game_play_screen.dart';
 import '../core/providers/reading_context_providers.dart';
 
 /// 作品页（UI 2.0 P3 · design/ui-redesign-v4 02 作品屏）
@@ -75,9 +77,36 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   /// 各章节批注数（chapterUrl → 数量；章节行角标数据源）
   Map<String, int> _markCounts = const {};
 
+  /// 本书 bookshelf.id（互动页签按 sourceNovelId 过滤用）；
+  /// 入口 Novel 未带 id 时按 URL 回查补齐。
+  int? _novelId;
+
+  /// 根 ProviderContainer：deactivate 清理阅读上下文时避免跨 dispose 使用 ref
+  ProviderContainer? _container;
+
+  Future<void> _resolveNovelId() async {
+    if (_novelId != null) return;
+    if (widget.novel.id != null) {
+      _novelId = widget.novel.id;
+      return;
+    }
+    try {
+      final novel = await ref
+          .read(novelRepositoryProvider)
+          .getNovelByUrl(widget.novel.url);
+      if (mounted && novel?.id != null) {
+        setState(() => _novelId = novel!.id);
+      }
+    } catch (_) {
+      // 查不到 id 时互动页签保持空态，不影响其余功能
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _novelId = widget.novel.id;
+    unawaited(_resolveNovelId());
     // 设置当前阅读上下文
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(readingContextProvider.notifier).state = ReadingContext(
@@ -104,10 +133,19 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     // 解法:Future.microtask 把修改推到 build 阶段之后 + mounted 兜底,
     // widget 已 dispose 时跳过(ref 已失效)。读取 mounted 不经过 ref,
     // 不会触发 _assertNotDisposed。
-    Future.microtask(() {
-      if (!mounted) return;
-      ref.read(readingContextProvider.notifier).state = const ReadingContext();
-    });
+    // 用 build 期捕获的 ProviderContainer：微任务执行时 State 往往已
+    // unmount（mounted==false），旧实现直接 return 导致清理从不生效。
+    final container = _container;
+    if (container != null) {
+      Future.microtask(() {
+        try {
+          container.read(readingContextProvider.notifier).state =
+              const ReadingContext();
+        } catch (_) {
+          // 根容器已销毁（应用退出）时忽略
+        }
+      });
+    }
     super.deactivate();
   }
 
@@ -140,6 +178,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _container ??= ProviderScope.containerOf(context, listen: false);
     // 预加载进度监听：直接放在 build 中，由 Riverpod 自动管理 listener 生命周期，
     // 不再使用手写 _hasSetupListener 标志位。
     _listenPreloadProgressInBuild();
@@ -217,9 +256,12 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     final novel = widget.novel;
     final bool isOriginal = novel.url.startsWith('custom://');
     final int total = state.chapters.length;
-    final int lastRead = novel.lastReadChapterIndex ?? -1;
-    final double percent =
-        total > 0 && lastRead >= 0 ? (lastRead / total).clamp(0.0, 1.0) : 0.0;
+    // 以目录 provider 的最新进度为准（阅读返回后 reloadLastReadChapter
+    // 只更新 state；此前读 widget.novel 旧快照导致 hero 进度/按钮不更新）。
+    final int lastRead = state.lastReadChapterIndex;
+    final double percent = total > 0 && lastRead >= 0
+        ? ((lastRead + 1) / total).clamp(0.0, 1.0)
+        : 0.0;
 
     final String primaryLabel;
     if (lastRead < 0) {
@@ -349,10 +391,14 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                         _continueReadingFromBookPage(state.chapters, lastRead),
                     borderRadius: BorderRadius.circular(999),
                     child: Container(
-                      height: 44,
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
                       alignment: Alignment.center,
                       child: Text(
                         primaryLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -777,9 +823,12 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   Widget _buildInteractionsTab() {
     final c = context.appColors;
     final gamesState = ref.watch(textGamesProvider);
+    final int? novelId = _novelId ?? widget.novel.id;
     final mine = gamesState.games
         .where((g) =>
-            g.sourceNovelId != null && g.sourceNovelId == widget.novel.id)
+            novelId != null &&
+            g.sourceNovelId != null &&
+            g.sourceNovelId == novelId)
         .toList();
     if (mine.isEmpty) {
       return Center(
@@ -801,35 +850,54 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       itemCount: mine.length,
       itemBuilder: (context, index) {
         final g = mine[index];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Material(
             color: c.surface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.line),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.videogame_asset_outlined, size: 22, color: c.accent2),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: g.id == null
+                  ? null
+                  : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              TextGamePlayScreen(gameId: g.id!),
+                        ),
+                      ),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: c.line),
+                ),
+                child: Row(
                   children: [
-                    Text(g.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: c.ink)),
-                    Text('文字游戏 · 到「文字游戏」页继续',
-                        style: TextStyle(fontSize: 12, color: c.inkSoft)),
+                    Icon(Icons.videogame_asset_outlined,
+                        size: 22, color: c.accent2),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(g.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.ink)),
+                          Text('文字游戏 · 点击继续游玩',
+                              style: TextStyle(fontSize: 12, color: c.inkSoft)),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right, size: 20, color: c.inkSoft),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         );
       },
@@ -1259,13 +1327,35 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     return state.chapters.sublist(startIndex, endIndex);
   }
 
-  /// 切换书架状态
+  /// 切换书架状态（移出走统一级联 + 二次确认；加入走 toggleBookshelf）
   Future<void> _handleToggleBookshelf(ChapterList notifier) async {
+    final state = ref.read(chapterListProvider(widget.novel));
     try {
-      await notifier.toggleBookshelf();
-      if (mounted) {
-        final newState = ref.read(chapterListProvider(widget.novel));
-        ToastUtils.show(newState.isInBookshelf ? '已添加到书架' : '已从书架移除');
+      if (state.isInBookshelf) {
+        final mutation = ref.read(bookshelfMutationProvider.notifier);
+        final boundGames = await mutation.boundGames(widget.novel);
+        if (!mounted) return;
+        final confirmed = await ConfirmDialog.show(
+          context,
+          title: '移出书架',
+          message: boundGames.isEmpty
+              ? '把《${widget.novel.title}》移出书架吗？\n已缓存的章节会保留，'
+                  '之后可重新添加。'
+              : '《${widget.novel.title}》被 ${boundGames.length} 个文字游戏绑定'
+                  '（共享其角色卡），移除后将一并删除这些游戏及其剧情记录，'
+                  '已缓存的章节会保留。\n确定移出吗？',
+          confirmText: '移出书架',
+        );
+        if (confirmed != true) return;
+        await mutation.removeNovelCascade(widget.novel);
+        if (mounted) {
+          ToastUtils.showInfo('已从书架移除');
+          // 同步目录 state.isInBookshelf（作品页 ⋯ 菜单文案依赖）
+          await notifier.refreshBookshelfStatus();
+        }
+      } else {
+        await notifier.toggleBookshelf();
+        if (mounted) ToastUtils.show('已添加到书架');
       }
     } catch (e) {
       if (mounted) {

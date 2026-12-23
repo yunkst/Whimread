@@ -144,6 +144,14 @@ class GithubReleaseService {
           .toList();
       if (candidates.isEmpty) return null;
       sumsAsset = candidates.first;
+      if (!_isTrustedUpdateUrl(sumsAsset.browserDownloadUrl)) {
+        LoggerService.instance.w(
+          'SHA256SUMS 地址不受信任: ${sumsAsset.browserDownloadUrl}',
+          category: LogCategory.network,
+          tags: ['update', 'github', 'checksum', 'untrusted'],
+        );
+        return null;
+      }
 
       final response = await _dio.get<String>(
         sumsAsset.browserDownloadUrl,
@@ -155,7 +163,9 @@ class GithubReleaseService {
       final result = <String, String>{};
       for (final line in text.split('\n')) {
         final parts = line.trim().split(RegExp(r'\s+'));
-        if (parts.length >= 2 && parts.first.isNotEmpty) {
+        if (parts.length >= 2 &&
+            parts.first.isNotEmpty &&
+            RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(parts.first)) {
           result[parts.last] = parts.first.toLowerCase();
         }
       }
@@ -178,6 +188,27 @@ class GithubReleaseService {
   /// 不匹配时删除文件并返回 false（写入应用私有目录，无需存储权限）
   /// [onProgress] 进度回调 0.0-1.0
   /// [onStatus] 状态文本回调
+  /// 更新链路 URL 白名单：仅允许 https + GitHub 官方/资源域名。
+  static bool _isTrustedUpdateUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery) {
+      return false;
+    }
+    const hosts = {
+      'github.com',
+      'objects.githubusercontent.com',
+      'release-assets.githubusercontent.com',
+    };
+    return hosts.contains(uri.host.toLowerCase());
+  }
+
+  /// 文件名清洗：版本号来自远端 tag，禁止路径分隔符/.. 注入。
+  static String _safeFileName(String name) =>
+      name.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+
   Future<bool> downloadApk({
     required String downloadUrl,
     required String fileName,
@@ -188,14 +219,37 @@ class GithubReleaseService {
     try {
       onStatus?.call('准备下载...');
 
-      // 获取下载目录（应用私有目录，Android 上无需任何存储权限）
-      final directory = await getApplicationDocumentsDirectory();
+      // 校验信息缺失 / URL 不受信任时 fail-closed，不下载未校验的 APK。
+      if (expectedSha256 == null ||
+          !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(expectedSha256)) {
+        LoggerService.instance.e(
+          'APK 下载缺少有效 SHA256 校验值，已拒绝下载',
+          category: LogCategory.network,
+          tags: ['update', 'download', 'checksum', 'missing'],
+        );
+        onStatus?.call('缺少安装包校验信息，已取消更新');
+        return false;
+      }
+      if (!_isTrustedUpdateUrl(downloadUrl)) {
+        LoggerService.instance.e(
+          'APK 下载地址不受信任，已拒绝下载: $downloadUrl',
+          category: LogCategory.network,
+          tags: ['update', 'download', 'untrusted'],
+        );
+        onStatus?.call('更新下载地址不安全，已取消更新');
+        return false;
+      }
+      final safeFileName = _safeFileName(fileName);
+
+      // 获取下载目录（应用私有支持目录 filesDir/updates，Android 无需存储
+      // 权限，且与 FileProvider files-path 白名单一致）
+      final directory = await getApplicationSupportDirectory();
       final updatesDir = Directory('${directory.path}/updates');
       if (!await updatesDir.exists()) {
         await updatesDir.create(recursive: true);
       }
 
-      final filePath = '${updatesDir.path}/$fileName';
+      final filePath = '${updatesDir.path}/$safeFileName';
 
       // 如果已存在同名文件，先删除
       final existingFile = File(filePath);
@@ -226,23 +280,20 @@ class GithubReleaseService {
       );
 
       onStatus?.call('校验安装包...');
-      if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-        // 流式计算（APK 数十 MB，避免整文件读进内存）
-        final digest =
-            await sha256.bind(File(filePath).openRead()).first;
-        if (digest.toString().toLowerCase() !=
-            expectedSha256.toLowerCase()) {
-          try {
-            await File(filePath).delete();
-          } catch (_) {}
-          LoggerService.instance.e(
-            'APK SHA256 校验失败，已删除: expected=$expectedSha256 actual=$digest',
-            category: LogCategory.network,
-            tags: ['update', 'download', 'checksum', 'error'],
-          );
-          onStatus?.call('安装包校验失败，已放弃安装');
-          return false;
-        }
+      // 流式计算（APK 数十 MB，避免整文件读进内存）
+      final digest = await sha256.bind(File(filePath).openRead()).first;
+      if (digest.toString().toLowerCase() !=
+          expectedSha256.toLowerCase()) {
+        try {
+          await File(filePath).delete();
+        } catch (_) {}
+        LoggerService.instance.e(
+          'APK SHA256 校验失败，已删除: expected=$expectedSha256 actual=$digest',
+          category: LogCategory.network,
+          tags: ['update', 'download', 'checksum', 'error'],
+        );
+        onStatus?.call('安装包校验失败，已放弃安装');
+        return false;
       }
 
       onStatus?.call('下载完成');

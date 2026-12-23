@@ -67,12 +67,16 @@ class BugReportService {
   }
 
   /// 纯函数组装报告内容（便于单测）。
+  ///
+  /// [includeLlmBodies] 默认 false：LLM 请求/响应体可能含用户小说正文与
+  /// AI 生成内容，报告会被引导分享给开发者，默认只保留元信息摘要。
   static String buildReportContent({
     required String version,
     required String platform,
     required DateTime generatedAt,
     required List<LogEntry> logs,
     required List<LlmCallRecord> llmRecords,
+    bool includeLlmBodies = false,
   }) {
     final buffer = StringBuffer();
     buffer.writeln('=== Whimread 问题报告 ===');
@@ -103,8 +107,19 @@ class BugReportService {
         '${r.durationMs != null ? " ${r.durationMs}ms" : ""}'
         '${r.errorMessage != null ? " error=${r.errorMessage}" : ""} ---',
       );
-      buffer.writeln('request: ${r.requestBody}');
-      if (r.responseBody != null) buffer.writeln('response: ${r.responseBody}');
+      if (includeLlmBodies) {
+        buffer.writeln('request: ${r.requestBody}');
+        if (r.responseBody != null) buffer.writeln('response: ${r.responseBody}');
+      } else {
+        buffer.writeln(
+          'request: <已省略 ${r.requestBody.length} 字符，含用户内容>',
+        );
+        if (r.responseBody != null) {
+          buffer.writeln(
+            'response: <已省略 ${r.responseBody!.length} 字符，含生成内容>',
+          );
+        }
+      }
     }
     if (llmRecords.isEmpty) buffer.writeln('（无）');
 

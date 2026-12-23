@@ -22,6 +22,7 @@ import 'services/logger_service.dart';
 import 'services/llm_logger/llm_logger.dart';
 import 'services/native_crash_reporter.dart' show NativeCrashReporter;
 import 'services/novel_agent/agent_scenario.dart';
+import 'services/novel_agent/tool_confirmation.dart';
 import 'services/startup_prompts_runner.dart';
 import 'widgets/app_update_dialog.dart';
 import 'widgets/startup_splash.dart';
@@ -38,6 +39,49 @@ final _seenErrorSignatures = <int>{};
 /// 应用标题（用于 MaterialApp.title，在任务切换器/窗口标题上展示）。
 /// 遵循项目规则：UI 文案中文、品牌名「随心阅读」。
 const String kAppTitle = '随心阅读';
+
+/// 根 Navigator key：供无 BuildContext 的 Agent 工具确认弹窗定位宿主。
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+/// 高风险 Agent 工具（删除章节/角色等）的人工确认对话框。
+/// 未注册/取不到 Navigator 时 fail-closed 拒绝执行。
+Future<bool> _confirmDestructiveTool(
+  String toolName,
+  Map<String, dynamic> arguments,
+) async {
+  final navState = appNavigatorKey.currentState;
+  final context = navState?.overlay?.context;
+  if (context == null) return false;
+  final summary = <String>[];
+  arguments.forEach((k, v) {
+    if (summary.length >= 3) return;
+    final s = '$v';
+    summary.add('$k: ${s.length > 80 ? '${s.substring(0, 80)}…' : s}');
+  });
+  final approved = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('确认${ToolConfirmation.displayName(toolName)}？'),
+      content: Text(
+        'AI 请求执行高风险操作，可能不可恢复。\n'
+        '${summary.isEmpty ? '' : '\n${summary.join('\n')}\n'}'
+        '\n是否允许执行？',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('拒绝'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('允许执行'),
+        ),
+      ],
+    ),
+  );
+  return approved == true;
+}
 
 /// 启动期对账：进程被杀遗留的 downloading 行归位为 failed（可重试）。
 /// 异步执行，失败仅记日志，不阻塞启动。
@@ -168,6 +212,9 @@ void main() async {
     return true;
   };
 
+  // 高风险 Agent 工具执行前必须人工确认（提示注入防线）
+  ToolConfirmation.handler = _confirmDestructiveTool;
+
   // 捕获未处理的异步错误
   runZonedGuarded(() async {
     // 直连供应商模式：客户端不再依赖任何内置后端服务（无设备注册/额度/日志上报）
@@ -239,6 +286,7 @@ class NovelReaderApp extends ConsumerWidget {
         ToastUtils.setThemeColors(isLight ? AppColors.light : AppColors.dark);
         return MaterialApp(
           title: kAppTitle,
+          navigatorKey: appNavigatorKey,
           theme: themeState.getLightTheme(),
           darkTheme: themeState.getDarkTheme(),
           themeMode: themeState.flutterThemeMode,

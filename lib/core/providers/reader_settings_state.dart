@@ -113,19 +113,23 @@ class ReaderSettingsStateNotifier extends _$ReaderSettingsStateNotifier {
   // ========== UI 2.0：按书记忆 ==========
 
   /// 本书设置整份生效并持久化（Aa 面板每一步「即改即见」都走这里）
+  ///
+  /// 先同步更新内存 state 再异步落盘：快速连点 A+/A- 时 UI 立即跟手，
+  /// 且持久化由 [ReaderSettingsService] 按调用顺序串行执行，避免旧请求
+  /// 晚完成覆盖新值（此前连点后字号可能跳回中间值）。
   Future<void> setForNovel(String novelUrl, ReaderDisplaySettings next) async {
     final service = ReaderSettingsService.instance;
     final ReaderDisplaySettings sanitized = next.sanitized();
-    await service.saveNovelSettings(novelUrl, sanitized);
-
     final current = state.value;
-    if (current == null) return;
-    state = AsyncData(current.copyWith(
-      perNovel: {
-        ...current.perNovel,
-        novelUrl: sanitized,
-      },
-    ));
+    if (current != null) {
+      state = AsyncData(current.copyWith(
+        perNovel: {
+          ...current.perNovel,
+          novelUrl: sanitized,
+        },
+      ));
+    }
+    await service.saveNovelSettings(novelUrl, sanitized);
   }
 
   /// 恢复默认：删除本书覆盖，回落全局默认

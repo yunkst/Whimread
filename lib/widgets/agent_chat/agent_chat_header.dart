@@ -19,6 +19,9 @@ import 'active_model_chip.dart';
 class AgentChatHeader extends ConsumerWidget {
   /// 自定义标题（伴读面板显示「伴读 · 书名」，null 沿用场景名）
   final String? titleOverride;
+
+  /// 锁定场景（伴读面板固定 writing，隐藏场景切换项避免串台）
+  final bool lockScenario;
   final VoidCallback? onHistory;
   final VoidCallback? onNewSession;
   final VoidCallback? onPickModel;
@@ -29,6 +32,7 @@ class AgentChatHeader extends ConsumerWidget {
   const AgentChatHeader({
     super.key,
     this.titleOverride,
+    this.lockScenario = false,
     this.onHistory,
     this.onNewSession,
     this.onPickModel,
@@ -76,7 +80,11 @@ class AgentChatHeader extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              _ScenarioMenu(onPickModel: onPickModel, onHistory: onHistory),
+              _ScenarioMenu(
+                onPickModel: onPickModel,
+                onHistory: onHistory,
+                lockScenario: lockScenario,
+              ),
               IconButton(
                 tooltip: isFullscreen ? '退出全屏' : '全屏',
                 icon: Icon(
@@ -122,7 +130,12 @@ class AgentChatHeader extends ConsumerWidget {
 class _ScenarioMenu extends ConsumerWidget {
   final VoidCallback? onPickModel;
   final VoidCallback? onHistory;
-  const _ScenarioMenu({this.onPickModel, this.onHistory});
+  final bool lockScenario;
+  const _ScenarioMenu({
+    this.onPickModel,
+    this.onHistory,
+    this.lockScenario = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -157,20 +170,24 @@ class _ScenarioMenu extends ConsumerWidget {
         ref.read(scenarioSessionsProvider.notifier).get(value);
       },
       itemBuilder: (_) => [
-        // showInChatMenu=false 的场景（text_game 有专属游玩页）不在菜单出现
-        for (final s in AgentScenarioFactory.availableScenarios
-            .where((s) => s.showInChatMenu))
-          PopupMenuItem(
-            value: s.id,
-            child: Row(children: [
-              Icon(AgentIcons.quill, size: 16, color: colors.chatButtonPrimary),
-              const SizedBox(width: 8),
-              Expanded(child: Text(s.displayName)),
-              if (s.id == currentId)
-                Icon(Icons.check, size: 16, color: colors.chatButtonPrimary),
-            ]),
-          ),
-        const PopupMenuDivider(),
+        // 伴读面板锁定 writing 场景：不展示场景切换项，防串到 webview_extract
+        // / annotation_rewrite 等会话。
+        if (!lockScenario) ...[
+          // showInChatMenu=false 的场景（text_game 有专属游玩页）不在菜单出现
+          for (final s in AgentScenarioFactory.availableScenarios
+              .where((s) => s.showInChatMenu))
+            PopupMenuItem(
+              value: s.id,
+              child: Row(children: [
+                Icon(AgentIcons.quill, size: 16, color: colors.chatButtonPrimary),
+                const SizedBox(width: 8),
+                Expanded(child: Text(s.displayName)),
+                if (s.id == currentId)
+                  Icon(Icons.check, size: 16, color: colors.chatButtonPrimary),
+              ]),
+            ),
+          const PopupMenuDivider(),
+        ],
         const PopupMenuItem(value: 'model', child: Text('选择模型')),
         const PopupMenuItem(value: 'manage_providers', child: Text('管理供应商')),
         const PopupMenuItem(value: 'history', child: Text('会话历史')),

@@ -83,8 +83,12 @@ class MainActivity : FlutterActivity() {
 
     private fun installApk(filePath: String): Boolean {
         return try {
-            val file = File(filePath)
-            if (!file.exists()) {
+            // 只允许安装应用私有 updates 目录下的 APK（防任意路径 URI 授权）
+            val updatesDir = File(filesDir, "updates").canonicalFile
+            val file = File(filePath).canonicalFile
+            if (!file.exists() ||
+                !file.path.startsWith(updatesDir.path + File.separator) ||
+                !file.name.endsWith(".apk")) {
                 return false
             }
 

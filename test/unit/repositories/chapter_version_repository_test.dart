@@ -129,7 +129,7 @@ void main() {
   // ============================================================
 
 group('ChapterRepository 级联删除', () {
-    test('deleteCachedChapters 应级联删除版本', () async {
+    test('deleteCachedChapters 只清正文缓存，保留章节版本历史', () async {
       await chapterRepo.cacheChapter(
         'novel1',
         Chapter(title: '章节1', url: 'url1'),
@@ -145,8 +145,8 @@ group('ChapterRepository 级联删除', () {
 
       await chapterRepo.deleteCachedChapters('novel1');
 
-      expect(await versionRepo.getVersions('url1'), isEmpty);
-      expect(await versionRepo.getVersions('url2'), isEmpty);
+      expect(await versionRepo.getVersions('url1'), isNotEmpty);
+      expect(await versionRepo.getVersions('url2'), isNotEmpty);
     });
   });
 }

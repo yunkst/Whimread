@@ -112,6 +112,9 @@ class ReaderPageView extends StatefulWidget {
 
   final ReaderPageViewController? controller;
 
+  /// 入场锚点已实际应用（供父层消费/清空一次性锚点与决定恢复提示）。
+  final VoidCallback? onInitialAnchorApplied;
+
   const ReaderPageView({
     super.key,
     required this.rawParagraphs,
@@ -120,6 +123,7 @@ class ReaderPageView extends StatefulWidget {
     required this.pageInsets,
     required this.chapterKey,
     this.initialAnchor,
+    this.onInitialAnchorApplied,
     this.onPagesReady,
     this.onPageSettled,
     this.onCenterTap,
@@ -196,6 +200,12 @@ class _ReaderPageViewState extends State<ReaderPageView>
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
+    } else if (!_anchorApplied &&
+        widget.initialAnchor != old.initialAnchor &&
+        widget.initialAnchor?.chapterUrl == widget.chapterKey) {
+      // 入场锚点异步晚于首帧到达：强制重排以应用锚点（此前 key 相同
+      // 直接 return，锚点永不生效且可能后续重排突然跳回旧位置）。
+      _layoutKey = null;
     }
   }
 
@@ -213,14 +223,25 @@ class _ReaderPageViewState extends State<ReaderPageView>
 
   void _relayout() {
     if (_viewport == Size.zero) return;
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    // 正文内容也进 key：按标注重写/AI 局部替换后内容变化但排版参数/尺寸
+    // 不变时必须重排（此前 key 不变直接 return，分页仍显示旧正文）。
+    final String contentKey =
+        '${widget.rawParagraphs.length}:${Object.hashAll(widget.rawParagraphs)}';
     final String key =
         '${widget.chapterKey}|${widget.settings.layoutKey}|'
-        '${_contentSize.width.round()}x${_contentSize.height.round()}';
+        '${_contentSize.width.round()}x${_contentSize.height.round()}|'
+        '$textScaler|$contentKey';
     if (key == _layoutKey) return;
     // 同章判定必须在重排前做（_lastLayoutChapterKey 随后更新）：
     // 字号排版变化、以及键盘/系统栏隐显引起的视口高度变化都走这里，
     // 验收缺陷「翻页后呼出菜单即回跳页首」就是后者触发的。
     final bool sameChapter = _lastLayoutChapterKey == widget.chapterKey;
+    // 旧排版的当前页首锚点必须在覆盖 _pages 之前捕获，否则“保持页首行”
+    // 会退化成保持页码（字号变化时跳到别的正文位置）。
+    final (int, int)? oldPos = sameChapter && _pages.isNotEmpty
+        ? ReaderPaginator.positionForPage(_pages, _page)
+        : null;
     _lastLayoutChapterKey = widget.chapterKey;
     _layoutKey = key;
 
@@ -233,11 +254,12 @@ class _ReaderPageViewState extends State<ReaderPageView>
     _pages = ReaderPaginator.layout(ReaderPaginationInput(
       paragraphs: _display,
       style: ParagraphMetrics.pageBodyStyle(settings: widget.settings),
-      textScaler: MediaQuery.textScalerOf(context),
+      textScaler: textScaler,
       contentSize: _contentSize,
     ));
 
     int page = 0;
+    bool anchorJustApplied = false;
     if (!_anchorApplied &&
         widget.initialAnchor != null &&
         widget.initialAnchor!.chapterUrl == widget.chapterKey &&
@@ -251,22 +273,45 @@ class _ReaderPageViewState extends State<ReaderPageView>
               _pages, anchor.paragraphIndex, offset) ??
           0;
       _anchorApplied = true;
-    } else if (sameChapter && _pages.isNotEmpty) {
-      // 同章重排：保持当前页首行（含视口高度变化），绝不回页 0
-      final int keep = _page.clamp(0, _pages.length - 1);
-      final (int, int)? pos = ReaderPaginator.positionForPage(_pages, keep);
-      page = pos == null
-          ? keep
-          : (ReaderPaginator.pageForPosition(_pages, pos.$1, pos.$2) ?? keep);
+      anchorJustApplied = true;
+    } else if (oldPos != null && _pages.isNotEmpty) {
+      // 同章重排：按旧页首的（段号, 段内偏移）在新排版中重新定位。
+      page = _nearestPageForPosition(oldPos.$1, oldPos.$2);
     }
     _page = page.clamp(0, _pages.length - 1);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (anchorJustApplied) widget.onInitialAnchorApplied?.call();
       widget.onPagesReady?.call(_pages.length);
       // 首次排版（build 期不能直接回调父层）→ 帧末补发落定
       if (_settlePending) _fireSettled();
     });
+  }
+
+  /// 旧页首在新排版中的落页：优先选择「页首位置最接近旧页首」的页
+  /// （包含页起点可能远早于旧页首，例如视口变高后旧页首被吸收进新第 0 页；
+  /// 此时下一页页首更接近原阅读位置）。
+  int _nearestPageForPosition(int paragraphIndex, int charOffset) {
+    final int fallback = _page.clamp(0, _pages.length - 1);
+    final int? containing =
+        ReaderPaginator.pageForPosition(_pages, paragraphIndex, charOffset);
+    if (containing == null) return fallback;
+    final pos = ReaderPaginator.positionForPage(_pages, containing);
+    if (pos == null) return containing;
+    if (pos.$1 == paragraphIndex && pos.$2 == charOffset) return containing;
+    final int next = containing + 1;
+    if (next < _pages.length) {
+      final np = ReaderPaginator.positionForPage(_pages, next);
+      if (np != null && np.$1 == paragraphIndex) {
+        final int dNext = (np.$2 - charOffset).abs();
+        final int dCur = pos.$1 == paragraphIndex
+            ? (charOffset - pos.$2).abs()
+            : 1 << 30;
+        if (dNext < dCur) return next;
+      }
+    }
+    return containing;
   }
 
   // ─── 锚点 ─────────────────────────────────────────────────────
@@ -590,12 +635,12 @@ class _ReaderPageViewState extends State<ReaderPageView>
       }
     }
 
+    // 页边距由外层 GestureDetector 下的 Padding(pageInsets) 统一应用；
+    // 这里不能再 Padding 一次（此前双重应用导致实际内容区比 _contentSize
+    // 小一圈，每页底部文字被 ClipRect 裁掉）。
     Widget layer = Container(
       color: widget.palette.bgColor,
-      child: Padding(
-        padding: widget.pageInsets,
-        child: _buildPageContent(pageIndex),
-      ),
+      child: _buildPageContent(pageIndex),
     );
 
     if (dx != 0) {

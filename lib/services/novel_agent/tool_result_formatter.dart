@@ -140,11 +140,21 @@ class ToolResultFormatter {
   String _hardClamp(String encoded, int budget) {
     if (encoded.length <= budget) return encoded;
 
-    int depth = 0;
+    // 用括号栈记录每层 { / [，闭合时必须按逆序补对应 `}`/`]`——
+    // 旧实现统一补 `}`，`{"items":[{...}]}` 这类嵌套数组会被补成非法 JSON。
+    final List<String> stack = <String>[];
     bool inString = false;
     bool escaped = false;
     int bestEnd = -1;
-    int bestDepth = 0;
+    String bestClosers = '';
+
+    String closersOf(List<String> open) {
+      final b = StringBuffer();
+      for (int i = open.length - 1; i >= 0; i--) {
+        b.write(open[i] == '{' ? '}' : ']');
+      }
+      return b.toString();
+    }
 
     for (int i = 0; i < budget; i++) {
       final ch = encoded[i];
@@ -162,31 +172,35 @@ class ToolResultFormatter {
       }
       if (inString) continue;
 
-      if (ch == '{' || ch == '[') depth++;
-      if (ch == '}' || ch == ']') {
-        depth--;
+      if (ch == '{' || ch == '[') {
+        stack.add(ch);
+      } else if (ch == '}' || ch == ']') {
+        if (stack.isNotEmpty) stack.removeLast();
         bestEnd = i + 1;
-        bestDepth = depth;
+        bestClosers = closersOf(stack);
       } else if (ch == ',') {
         bestEnd = i;
-        bestDepth = depth;
+        bestClosers = closersOf(stack);
       }
     }
 
     // 1) Prefer: truncate at structural char outside string
     if (bestEnd > 0) {
-      final cut = encoded.substring(0, bestEnd);
-      final closing = bestDepth > 0 ? '}' * bestDepth : '';
-      return '$cut$closing';
+      final candidate = '${encoded.substring(0, bestEnd)}$bestClosers';
+      try {
+        jsonDecode(candidate);
+        return candidate;
+      } catch (_) {
+        // 极少数前缀仍非法（理论上不应发生）：走安全兜底
+      }
     }
 
     // 2) Fallback: budget is entirely inside a string literal (single huge field).
     //    Hand-rolling escape / surrogate boundary checks is error-prone, so let
     //    jsonDecode itself be the judge: probe from budget downward, first point
     //    that decodes cleanly wins. Rare path; perf acceptable.
-    if (depth <= 0) return '{}';
-    final closing = '}' * depth;
-    final close = '"$closing';
+    if (stack.isEmpty) return '{}';
+    final close = '"${closersOf(stack)}';
     for (int tryK = budget - close.length; tryK > 0; tryK--) {
       // skip UTF-16 low surrogate to avoid splitting surrogate pairs
       if ((encoded.codeUnitAt(tryK) & 0xFC00) == 0xDC00) continue;

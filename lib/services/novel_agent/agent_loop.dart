@@ -39,6 +39,7 @@ import '../dsl_engine/retry_signals.dart';
 import 'agent_event.dart';
 import 'agent_scenario.dart';
 import 'context_compactor.dart';
+import 'tool_confirmation.dart';
 import 'tool_result_formatter.dart';
 
 /// 不可重试 HTTP 错误 → UI 分型（决定错误条动作）
@@ -1069,35 +1070,51 @@ class AgentLoop {
     // ToolExecutor 路径已有内部兜底，这里对直接实现 executeTool 的
     // 场景补齐同一约定，使「场景只需写业务」成为循环层强约束。
     String rawResult;
-    try {
-      rawResult = await _scenario.executeTool(
-        call.name,
-        call.arguments,
-        onProgress: (n) {
-          if (!firstProgressEmitted) {
-            firstProgressEmitted = true;
-            lastEmittedChars = n;
-            emit(ToolProgressEvent(call.id, n));
-          } else if (n - lastEmittedChars >= progressThreshold) {
-            lastEmittedChars = n;
-            emit(ToolProgressEvent(call.id, n));
-          }
-        },
-        toolCallId: call.id, // 任务 7 透传父 toolCallId，供 dispatch_subagent 用
-      );
-    } catch (e, stack) {
-      // 取消语义不走兜底：保持向上传播由回合级取消检查处理
-      if (cancellationToken?.isCancelled == true) rethrow;
-      LoggerService.instance.e(
-        '工具执行异常转 error JSON: ${call.name}, $e',
-        stackTrace: stack.toString(),
+    // 破坏性工具强制人工确认（提示注入防线）：未获批准不执行，
+    // 以 user_denied 错误结果返回给 LLM，避免静默删章/删角色。
+    final bool approved =
+        await ToolConfirmation.request(call.name, call.arguments);
+    if (!approved) {
+      LoggerService.instance.w(
+        '高风险工具被用户拒绝: ${call.name} (scenario=${_scenario.id})',
         category: LogCategory.ai,
-        tags: ['agent', 'tool', call.name, 'execution_failed', _scenario.id],
+        tags: ['agent', 'tool', call.name, 'user_denied', _scenario.id],
       );
       rawResult = jsonEncode(<String, dynamic>{
-        'error': 'execution_failed',
-        'message': '工具 ${call.name} 执行异常: $e',
+        'error': 'user_denied',
+        'message': '用户拒绝执行高风险操作：${ToolConfirmation.displayName(call.name)}',
       });
+    } else {
+      try {
+        rawResult = await _scenario.executeTool(
+          call.name,
+          call.arguments,
+          onProgress: (n) {
+            if (!firstProgressEmitted) {
+              firstProgressEmitted = true;
+              lastEmittedChars = n;
+              emit(ToolProgressEvent(call.id, n));
+            } else if (n - lastEmittedChars >= progressThreshold) {
+              lastEmittedChars = n;
+              emit(ToolProgressEvent(call.id, n));
+            }
+          },
+          toolCallId: call.id, // 任务 7 透传父 toolCallId，供 dispatch_subagent 用
+        );
+      } catch (e, stack) {
+        // 取消语义不走兜底：保持向上传播由回合级取消检查处理
+        if (cancellationToken?.isCancelled == true) rethrow;
+        LoggerService.instance.e(
+          '工具执行异常转 error JSON: ${call.name}, $e',
+          stackTrace: stack.toString(),
+          category: LogCategory.ai,
+          tags: ['agent', 'tool', call.name, 'execution_failed', _scenario.id],
+        );
+        rawResult = jsonEncode(<String, dynamic>{
+          'error': 'execution_failed',
+          'message': '工具 ${call.name} 执行异常: $e',
+        });
+      }
     }
 
     // 工具结果格式化：截断逻辑委托给 ToolResultFormatter。

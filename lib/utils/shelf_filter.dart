@@ -47,14 +47,22 @@ String? novelSiteHost(String url) {
   return host.isEmpty ? null : host;
 }
 
-/// 是否有阅读记录（章节索引 > 0）
+/// 是否有阅读记录。
+///
+/// bookshelf.lastReadChapter 列默认 0，无法单靠索引区分「从未打开」与
+/// 「只读了第 1 章」：优先用 lastReadTime（null = 从未阅读）判定；兼容
+/// 未填充 lastReadTime 的旧数据/测试夹具，回退到章节索引 > 0。
 bool hasReadingRecord(Novel novel) =>
-    novel.lastReadChapterIndex != null && novel.lastReadChapterIndex! > 0;
+    novel.lastReadTime != null ||
+    (novel.lastReadChapterIndex != null && novel.lastReadChapterIndex! > 0);
 
-/// 阅读进度（0~1）：需要章节总数；无记录或无总数 = 0
+/// 阅读进度（0~1）：读到第 N 章（0 基 index）即该章已开始，
+/// 进度 = (index + 1) / 章节总数，读到最后一章 = 100%（可进入「读完」）。
+/// 无记录或无总数 = 0。
 double readPercent(Novel novel, int totalChapters) {
   if (!hasReadingRecord(novel) || totalChapters <= 0) return 0;
-  final v = novel.lastReadChapterIndex! / totalChapters;
+  final int idx = novel.lastReadChapterIndex ?? 0;
+  final v = (idx + 1) / totalChapters;
   return v.clamp(0.0, 1.0);
 }
 

@@ -5,18 +5,26 @@ on:
     branches: [main, master]
     paths:
       - 'lib/**'
+      - 'test/**'
       - 'android/**'
       - 'ios/**'
+      - 'tool/**'
       - 'pubspec.yaml'
-      - '.github/workflows/flutter-ci.yml'
+      - 'analysis_options.yaml'
+      - 'dart_test.yaml'
+      - '.github/workflows/**'
   pull_request:
     branches: [main, master]
     paths:
       - 'lib/**'
+      - 'test/**'
       - 'android/**'
       - 'ios/**'
+      - 'tool/**'
       - 'pubspec.yaml'
-      - '.github/workflows/flutter-ci.yml'
+      - 'analysis_options.yaml'
+      - 'dart_test.yaml'
+      - '.github/workflows/**'
 
 jobs:
   analyze-and-test:

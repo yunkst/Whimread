@@ -47,6 +47,19 @@ void main() {
       final r = sentenceRangeAt(text, 3)!;
       expect(text.substring(r.start, r.end), '欲言又止……');
     });
+
+    test('段尾连续句末符/闭合引号：落点在末尾仍能选中最后一句', () {
+      const text = '他说：“走吧。”';
+      final r = sentenceRangeAt(text, text.length)!;
+      expect(r, isNotNull);
+      expect(text.substring(r.start, r.end), text);
+      const ellipsis = '欲言又止……';
+      final r2 = sentenceRangeAt(ellipsis, ellipsis.length)!;
+      expect(ellipsis.substring(r2.start, r2.end), ellipsis);
+      const mixed = '真的吗？！';
+      final r3 = sentenceRangeAt(mixed, mixed.length)!;
+      expect(mixed.substring(r3.start, r3.end), mixed);
+    });
   });
 
   group('落点压在句末符之后', () {

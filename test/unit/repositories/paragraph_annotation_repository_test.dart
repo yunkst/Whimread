@@ -106,7 +106,7 @@ void main() {
     expect(preview.endsWith('…'), isTrue);
   });
 
-  test('ChapterRepository.deleteCachedChapters 级联清理小说标注', () async {
+  test('ChapterRepository.deleteCachedChapters 只清正文缓存，保留个人标注', () async {
     await chapterRepo.cacheChapter(
         novelUrl, Chapter(title: '章节', url: chapterUrl), '正文');
     await chapterRepo.cacheChapter(novelUrl,
@@ -116,10 +116,11 @@ void main() {
 
     await chapterRepo.deleteCachedChapters(novelUrl);
 
-    expect(await repo.getForChapter(chapterUrl), isEmpty);
+    expect(await chapterRepo.getCachedChapter(chapterUrl), isNull);
+    expect(await repo.getForChapter(chapterUrl), hasLength(1));
     expect(
       await repo.getForChapter('https://example.com/book/1/chapter/2'),
-      isEmpty,
+      hasLength(1),
     );
   });
 }
@@ -136,6 +137,11 @@ class _NoopVersionRepo implements IChapterVersionRepository {
 
   @override
   Future<int> deleteVersion(int id) async => 0;
+
+  @override
+  Future<int> deleteByChapter(String chapterUrl,
+        {DatabaseExecutor? executor}) async =>
+      0;
 
   @override
   Future<int> deleteVersionsByNovel(String novelUrl,

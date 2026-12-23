@@ -174,12 +174,7 @@ class LlmLogger {
     bool isSuccess = true,
     String? errorMessage,
   }) {
-    // 截断超大响应
-    final truncatedBody = responseBody.length > _maxResponseLength
-        ? '${responseBody.substring(0, _maxResponseLength)}...(truncated at $_maxResponseLength bytes)'
-        : responseBody;
-
-    // 尝试提取 token 统计
+    // 尝试提取 token 统计（从原始响应解析，不落盘原文）
     int? promptTokens, completionTokens, totalTokens;
     try {
       final json = jsonDecode(responseBody) as Map<String, dynamic>;
@@ -197,6 +192,17 @@ class LlmLogger {
         stackTrace: st.toString(),
       );
     }
+
+    // 响应正文可能含小说正文/AI 生成内容/供应商回显的请求内容：
+    // 不落盘原文，只存长度/用量摘要（问题报告也就不再外泄用户内容）。
+    final String truncatedBody = jsonEncode({
+      '_redacted': '响应正文不落盘（含用户/生成内容）',
+      'bytes': responseBody.length,
+      'truncated': responseBody.length > _maxResponseLength,
+      if (promptTokens != null) 'prompt_tokens': promptTokens,
+      if (completionTokens != null) 'completion_tokens': completionTokens,
+      if (totalTokens != null) 'total_tokens': totalTokens,
+    });
 
     // 从缓存中找到原始请求记录，合并写入完整记录
     final cachedIndex = _recentCache.indexWhere((r) => r.id == id);

@@ -193,6 +193,44 @@ void main() {
     expect(a.layoutKey == c.layoutKey, isTrue); // 背景不影响排版
   });
 
+  test('极端小页高（键盘/分屏）不死循环：每页至少推进内容', () {
+    // 页高 < 2*行高 + padding：此前 availForText < minSplitPx 且当前页为空时
+    // pushPage() 后 remaining 不变 → 无限添加空页卡死 UI isolate。
+    final pages = paginateChapter(
+      rawParagraphs: ['风' * 200],
+      settings: settings,
+      contentSize: const Size(300, 30),
+    );
+    // 至少 1 页且切片覆盖全文（不丢字），调用能正常返回
+    expect(pages, isNotEmpty);
+    final consumed = <int>[];
+    for (final p in pages) {
+      for (final s in p.slices) {
+        consumed.add(s.end - s.start);
+      }
+    }
+    expect(consumed.fold<int>(0, (a, b) => a + b), 200);
+  });
+
+  test('textScaler 放大后分页行高同源（页数不减少、不溢出）', () {
+    final styled = paginateChapter(
+      rawParagraphs: ['风' * 600],
+      settings: settings,
+      contentSize: box,
+      textScaler: const TextScaler.linear(2.0),
+    );
+    final normal = paginateChapter(
+      rawParagraphs: ['风' * 600],
+      settings: settings,
+      contentSize: box,
+    );
+    expect(styled.length, greaterThan(normal.length));
+    expect(
+      styled.expand((p) => p.slices).fold<int>(0, (a, s) => a + s.end - s.start),
+      600,
+    );
+  });
+
   test('真实样本：五段短章 240 高小视口下成多页且每页行数不超界', () {
     final paragraphs = List<String>.generate(
         5, (i) => '第${i + 1}段。${'墨色在纸上洇开，灯笼的光落在江面上。' * 8}');

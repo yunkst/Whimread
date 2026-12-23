@@ -29,9 +29,9 @@ class FindBookSite {
       {'name': name, if (badge != null) 'badge': badge, 'url': url};
 
   factory FindBookSite.fromJson(Map<String, dynamic> json) => FindBookSite(
-        name: json['name'] as String? ?? '',
-        badge: json['badge'] as String?,
-        url: json['url'] as String? ?? '',
+        name: json['name']?.toString() ?? '',
+        badge: json['badge']?.toString(),
+        url: json['url']?.toString() ?? '',
       );
 
   @override
@@ -63,11 +63,16 @@ class FindBookRecent {
         'visitedAt': visitedAtMs,
       };
 
-  factory FindBookRecent.fromJson(Map<String, dynamic> json) => FindBookRecent(
-        title: json['title'] as String? ?? '',
-        url: json['url'] as String? ?? '',
-        visitedAtMs: json['visitedAt'] as int? ?? 0,
-      );
+  factory FindBookRecent.fromJson(Map<String, dynamic> json) {
+    final rawVisited = json['visitedAt'];
+    return FindBookRecent(
+      title: json['title']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      visitedAtMs: rawVisited is num
+          ? rawVisited.toInt()
+          : int.tryParse('$rawVisited') ?? 0,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -96,54 +101,92 @@ const int _kRecentLimit = 20;
 class FindBookPrefs {
   final PreferencesService _prefs;
 
-  const FindBookPrefs(this._prefs);
+  FindBookPrefs(this._prefs);
+
+  /// 写队列：最近访问会在 WebView 每次 onLoadStop 时写入，并发读-改-写
+  /// 会丢更新；所有写操作串行执行。
+  Future<void> _writeQueue = Future<void>.value();
+
+  Future<void> _enqueue(Future<void> Function() op) {
+    final next = _writeQueue.then((_) => op());
+    _writeQueue = next.catchError((_) {});
+    return next;
+  }
 
   Future<List<FindBookSite>> loadSites() async {
     final raw = await _prefs.getString(_kSitesKey);
     if (raw.isEmpty) return kDefaultFindBookSites;
     try {
-      final list = jsonDecode(raw) as List<dynamic>;
-      return list
-          .map((e) => FindBookSite.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return kDefaultFindBookSites;
+      final out = <FindBookSite>[];
+      for (final e in decoded) {
+        if (e is! Map) continue;
+        try {
+          final site = FindBookSite.fromJson(Map<String, dynamic>.from(e));
+          if (site.name.isEmpty || site.url.isEmpty) continue;
+          out.add(site);
+        } catch (_) {
+          // 单条坏数据只跳过该条
+        }
+      }
+      return out;
     } catch (_) {
       return kDefaultFindBookSites;
     }
   }
 
-  Future<void> saveSites(List<FindBookSite> sites) async {
-    await _prefs.setString(
-        _kSitesKey, jsonEncode(sites.map((s) => s.toJson()).toList()));
+  Future<void> saveSites(List<FindBookSite> sites) {
+    final encoded = jsonEncode(sites.map((s) => s.toJson()).toList());
+    return _enqueue(() => _prefs.setString(_kSitesKey, encoded));
   }
 
   Future<List<FindBookRecent>> loadRecent() async {
     final raw = await _prefs.getString(_kRecentKey);
     if (raw.isEmpty) return const <FindBookRecent>[];
     try {
-      final list = jsonDecode(raw) as List<dynamic>;
-      return list
-          .map((e) => FindBookRecent.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <FindBookRecent>[];
+      final out = <FindBookRecent>[];
+      for (final e in decoded) {
+        if (e is! Map) continue;
+        try {
+          final item = FindBookRecent.fromJson(Map<String, dynamic>.from(e));
+          if (item.url.isEmpty) continue;
+          out.add(item);
+        } catch (_) {
+          // 单条坏数据只跳过该条
+        }
+      }
+      return out;
     } catch (_) {
       return const <FindBookRecent>[];
     }
   }
 
   /// 同 URL 去重置顶，超限截尾
-  Future<void> pushRecent(FindBookRecent entry) async {
-    final list = (await loadRecent()).toList()
-      ..removeWhere((e) => e.url == entry.url)
-      ..insert(0, entry);
-    if (list.length > _kRecentLimit) {
-      list.removeRange(_kRecentLimit, list.length);
+  Future<void> pushRecent(FindBookRecent entry) {
+    // 只接受 http/https 访问记录，过滤异常 scheme
+    final uri = Uri.tryParse(entry.url);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return Future.value();
     }
-    await _prefs.setString(
-        _kRecentKey, jsonEncode(list.map((e) => e.toJson()).toList()));
+    return _enqueue(() async {
+      final list = (await loadRecent()).toList()
+        ..removeWhere((e) => e.url == entry.url)
+        ..insert(0, entry);
+      if (list.length > _kRecentLimit) {
+        list.removeRange(_kRecentLimit, list.length);
+      }
+      await _prefs.setString(
+          _kRecentKey, jsonEncode(list.map((e) => e.toJson()).toList()));
+    });
   }
 
-  Future<void> clearRecent() async {
-    await _prefs.setString(_kRecentKey, '[]');
-  }
+  Future<void> clearRecent() =>
+      _enqueue(() => _prefs.setString(_kRecentKey, '[]'));
 }
 
 @riverpod

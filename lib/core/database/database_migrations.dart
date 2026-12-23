@@ -691,20 +691,29 @@ class DatabaseMigrations {
         // foreign_keys 由 v31 的 PRAGMA（同连接内已开启）或 _onConfigure 负责开启。
         // 旧表结构不兼容（缺 toolCallsJson/toolCallId/agentMsgIndex，多 segmentsJson/orderIndex），
         // 直接 DROP + CREATE 重建。旧会话消息全部清空，chat_sessions 行保留。
-        await db.execute('DROP TABLE IF EXISTS chat_messages');
-        await db.execute('''
-        CREATE TABLE IF NOT EXISTS chat_messages (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          sessionId INTEGER NOT NULL,
-          role TEXT NOT NULL,
-          content TEXT NOT NULL,
-          toolCallsJson TEXT,
-          toolCallId TEXT,
-          timestamp INTEGER NOT NULL,
-          agentMsgIndex INTEGER NOT NULL,
-          FOREIGN KEY (sessionId) REFERENCES chat_sessions(id) ON DELETE CASCADE
-        )
-      ''');
+        //
+        // repair() 会重放全部 case，必须按表结构判定：新结构已存在时跳过
+        // DROP，否则会把当前版本的用户聊天记录清空（2026-12-23 质量审计确认）。
+        final chatCols = await db.rawQuery('PRAGMA table_info(chat_messages)');
+        final chatHasNewSchema =
+            chatCols.any((c) => c['name'] == 'agentMsgIndex') &&
+                chatCols.any((c) => c['name'] == 'toolCallsJson');
+        if (!chatHasNewSchema) {
+          await db.execute('DROP TABLE IF EXISTS chat_messages');
+          await db.execute('''
+          CREATE TABLE IF NOT EXISTS chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sessionId INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            toolCallsJson TEXT,
+            toolCallId TEXT,
+            timestamp INTEGER NOT NULL,
+            agentMsgIndex INTEGER NOT NULL,
+            FOREIGN KEY (sessionId) REFERENCES chat_sessions(id) ON DELETE CASCADE
+          )
+        ''');
+        }
         // 按 (sessionId, agentMsgIndex ASC) 还原 agent 内部消息顺序。
         // 复用 v31 的索引名 idx_chat_messages_session_order（指向新列 agentMsgIndex），
         // 这样幂等重跑 v1→v32 时，v31 的 _createIndexIfNotExists 查到同名索引已存在而跳过，
@@ -754,25 +763,33 @@ class DatabaseMigrations {
       //   - UNIQUE(source, target, relation_type, start_chapter)
       // characters 加 firstAppearanceChapter(登场章节,0-based,空=§0)。
       case 35:
-        await db.execute('DROP TABLE IF EXISTS character_relationships');
-        await db.execute('''
-        CREATE TABLE character_relationships (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          source_character_id INTEGER NOT NULL,
-          target_character_id INTEGER NOT NULL,
-          relation_type TEXT NOT NULL,
-          strength INTEGER NOT NULL DEFAULT 3,
-          start_chapter INTEGER NOT NULL,
-          end_chapter INTEGER,
-          description TEXT,
-          novel_url TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER,
-          FOREIGN KEY (source_character_id) REFERENCES characters(id) ON DELETE CASCADE,
-          FOREIGN KEY (target_character_id) REFERENCES characters(id) ON DELETE CASCADE,
-          UNIQUE(source_character_id, target_character_id, relation_type, start_chapter)
-        )
-        ''');
+        // 同 v32：repair() 重放时若已是区间模型新结构，跳过 DROP 保留用户关系数据。
+        final relCols =
+            await db.rawQuery('PRAGMA table_info(character_relationships)');
+        final relHasNewSchema =
+            relCols.any((c) => c['name'] == 'relation_type') &&
+                relCols.any((c) => c['name'] == 'start_chapter');
+        if (!relHasNewSchema) {
+          await db.execute('DROP TABLE IF EXISTS character_relationships');
+          await db.execute('''
+          CREATE TABLE character_relationships (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_character_id INTEGER NOT NULL,
+            target_character_id INTEGER NOT NULL,
+            relation_type TEXT NOT NULL,
+            strength INTEGER NOT NULL DEFAULT 3,
+            start_chapter INTEGER NOT NULL,
+            end_chapter INTEGER,
+            description TEXT,
+            novel_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER,
+            FOREIGN KEY (source_character_id) REFERENCES characters(id) ON DELETE CASCADE,
+            FOREIGN KEY (target_character_id) REFERENCES characters(id) ON DELETE CASCADE,
+            UNIQUE(source_character_id, target_character_id, relation_type, start_chapter)
+          )
+          ''');
+        }
         await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_rel_source ON character_relationships(source_character_id)');
         await db.execute(
@@ -1187,6 +1204,15 @@ class DatabaseMigrations {
 
       // ========== 版本 59：划词标注 + 阅读书签（UI 2.0 P2） ==========
       case 59:
+        // repair() 会重放全部迁移：若 reader_marks 在本次迁移前已存在，
+        // 说明 v59 已迁移过，跳过旧 paragraph_annotations 搬运——
+        // 否则用户删除过的旧笔记会被重新插入（旧表保留不删），编辑过的
+        // 笔记还会因字段查重不匹配而重复。
+        final marksExistedBefore = (await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' "
+          "AND name = 'reader_marks'",
+        ))
+            .isNotEmpty;
         // reader_marks：划线/想法/AI 批注三种文字级标注（kind 区分）。
         //   - selStart/selEnd 为 trim 后段落文本内的选区偏移；
         //     0/0 为旧数据哨兵 = 整段级（v44 paragraph_annotations 迁入）
@@ -1231,8 +1257,14 @@ class DatabaseMigrations {
         )
       ''');
 
+        if (marksExistedBefore) {
+          _log('迁移 v58 → v59: reader_marks 已存在（已迁移/repair），'
+              '跳过旧标注搬运');
+          break;
+        }
         // 旧段落标注（v44 整段级）搬入 reader_marks：kind='note'、整段哨兵
-        // （selStart=selEnd=0）。逐行查重保证幂等（repair() 会重跑迁移）；
+        // （selStart=selEnd=0）。仅首次 v58→v59 迁移时执行；repair 重放时
+        // 由上方 marksExistedBefore 短路，避免已删旧笔记复活。
         // 表可能不存在（v44 之前起的存量库跳过建表），先查 sqlite_master。
         final legacyTable = await db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' "
@@ -1292,10 +1324,13 @@ class DatabaseMigrations {
 
   /// 修复数据库：重新执行 v1→currentVersion 所有迁移
   ///
-  /// 非破坏性操作，仅补全缺失的表/列/索引。适用于数据库损坏、缺少表或
-  /// 列的修复场景。因为所有迁移都是幂等的，可以安全地重复执行。
+  /// 目标是非破坏性补齐缺失的表/列/索引。适用于数据库损坏、缺少表或列的
+  /// 修复场景。旧版本中 v32/v35 的 DROP 重建与 v59 的旧标注搬运均已加
+  /// 结构/状态守卫：当前 schema 已就位时直接跳过，不会清空聊天记录/人物
+  /// 关系，也不会让已删除的旧笔记复活（2026-12-23 审计修复）。
   /// 例外：v51 会 DROP 死表（chat_scenes/prompt_history/prompt_tag_history）
-  /// 并归一 media_items 遗留来源——这些表本就无业务数据，重复执行无副作用。
+  /// 并归一 media_items 遗留来源；v54 删除已下线生图后端行——重复执行无
+  /// 业务数据副作用。
   static Future<void> repair(Database db) async {
     _log('开始数据库修复（检查并补全缺失的表/列/索引）...');
     await upgrade(db, 1, currentVersion);

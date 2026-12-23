@@ -34,6 +34,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 手工 workflow_dispatch 时默认检出主分支 HEAD，必须显式检出目标
+          # tag；推送 tag 时 github.ref 即该 tag。
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Verify tag matches pubspec version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          TAG="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          git rev-parse "refs/tags/$TAG" >/dev/null 2>&1 || {
+            echo "❌ tag $TAG 不存在"; exit 1;
+          }
+          VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          BASE="${VERSION%%+*}"
+          if [ "$TAG" != "v$BASE" ]; then
+            echo "❌ tag $TAG 与 pubspec version $BASE 不一致"; exit 1;
+          fi
+          echo "✅ tag=$TAG version=$VERSION"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2.18.0
@@ -77,6 +98,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0  # 生成 changelog 需要完整历史
 
       - name: Resolve tag
@@ -242,7 +264,11 @@ jobs:
       - name: Compute SHA256 checksums
         working-directory: ./build/app/outputs/flutter-apk
         run: |
+          for f in app-arm64-v8a-release.apk app-armeabi-v7a-release.apk app-x86_64-release.apk; do
+            test -s "$f" || { echo "❌ 缺少构建产物: $f"; exit 1; }
+          done
           sha256sum app-*-release.apk > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           echo "===== SHA256SUMS.txt ====="
           cat SHA256SUMS.txt
 

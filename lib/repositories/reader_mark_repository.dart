@@ -48,48 +48,52 @@ class ReaderMarkRepository extends BaseRepository
       'reader_mark.upsert',
       () async {
         final db = await database;
-        // 同章同段同选区同类型 → 视为同一条（更新 note/文本），否则新增
-        final existing = await db.query(
-          _table,
-          where: 'chapterUrl = ? AND paragraphIndex = ? AND '
-              'selStart = ? AND selEnd = ? AND kind = ?',
-          whereArgs: [
-            mark.chapterUrl,
-            mark.paragraphIndex,
-            mark.selStart,
-            mark.selEnd,
-            mark.kind.code,
-          ],
-          limit: 1,
-        );
-        if (existing.isNotEmpty) {
-          final id = existing.first['id'] as int;
-          await db.update(
+        // 查重 + 更新/插入收进单事务，避免并发 upsert 在无 UNIQUE 约束的
+        // 表上插入重复行（同章同段同选区同类型只应有一条）。
+        final id = await db.transaction<int>((txn) async {
+          final existing = await txn.query(
             _table,
-            {
-              'selectedText': mark.selectedText,
-              'note': mark.note,
-              'chapterIndex': mark.chapterIndex,
-              'updatedAt': mark.updatedAt,
-            },
-            where: 'id = ?',
-            whereArgs: [id],
+            where: 'chapterUrl = ? AND paragraphIndex = ? AND '
+                'selStart = ? AND selEnd = ? AND kind = ?',
+            whereArgs: [
+              mark.chapterUrl,
+              mark.paragraphIndex,
+              mark.selStart,
+              mark.selEnd,
+              mark.kind.code,
+            ],
+            limit: 1,
           );
+          if (existing.isNotEmpty) {
+            final id = existing.first['id'] as int;
+            await txn.update(
+              _table,
+              {
+                'selectedText': mark.selectedText,
+                'note': mark.note,
+                'chapterIndex': mark.chapterIndex,
+                'updatedAt': mark.updatedAt,
+              },
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+            LoggerService.instance.d(
+              '更新划词标注: id=$id chapterUrl=${mark.chapterUrl} '
+              'index=${mark.paragraphIndex} kind=${mark.kind.code}',
+              category: LogCategory.database,
+              tags: ['reader_mark', 'upsert'],
+            );
+            return id;
+          }
+          final insertedId = await txn.insert(_table, mark.toMap());
           LoggerService.instance.d(
-            '更新划词标注: id=$id chapterUrl=${mark.chapterUrl} '
+            '新增划词标注: id=$insertedId chapterUrl=${mark.chapterUrl} '
             'index=${mark.paragraphIndex} kind=${mark.kind.code}',
             category: LogCategory.database,
             tags: ['reader_mark', 'upsert'],
           );
-          return id;
-        }
-        final id = await db.insert(_table, mark.toMap());
-        LoggerService.instance.d(
-          '新增划词标注: id=$id chapterUrl=${mark.chapterUrl} '
-          'index=${mark.paragraphIndex} kind=${mark.kind.code}',
-          category: LogCategory.database,
-          tags: ['reader_mark', 'upsert'],
-        );
+          return insertedId;
+        });
         return id;
       },
       message: (e) => '保存划词标注失败: $e',
@@ -132,9 +136,9 @@ class ReaderMarkRepository extends BaseRepository
   }
 
   @override
-  Future<int> deleteByChapter(String chapterUrl) {
+  Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor}) {
     return guard('reader_mark.deleteByChapter', () async {
-      final db = await database;
+      final db = executor ?? await database;
       final affected = await db.delete(
         _table,
         where: 'chapterUrl = ?',

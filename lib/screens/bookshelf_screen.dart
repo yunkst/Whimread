@@ -26,14 +26,10 @@ import '../core/providers/bookshelf_mutation_provider.dart';
 import '../core/providers/continue_reading_providers.dart';
 import '../core/providers/database_providers.dart';
 import '../core/providers/reading_context_providers.dart';
-import '../core/providers/scenario_sessions_provider.dart';
-import '../core/providers/side_story_mutation_provider.dart';
 import '../core/providers/service_providers.dart';
-import '../core/providers/text_game_providers.dart';
 import '../core/providers/webview_providers.dart';
 import '../models/text_game.dart';
 import '../widgets/agent_chat/companion_panel.dart';
-import '../services/novel_agent/agent_scenario.dart' show ScenarioIds;
 import '../dialogs/novel_edit_dialog.dart';
 import '../models/site_script.dart';
 import '../widgets/site_bookshelf_refresh_sheet.dart';
@@ -81,10 +77,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
     // 文字游戏绑定检查：游戏共享该小说的角色卡，小说移除前先一并删游戏
     var boundGames = <TextGame>[];
     try {
-      final all = await ref.read(textGameRepositoryProvider).listAll();
-      boundGames = all
-          .where((g) => g.sourceNovelId != null && g.sourceNovelId == novel.id)
-          .toList();
+      boundGames =
+          await ref.read(bookshelfMutationProvider.notifier).boundGames(novel);
     } catch (_) {
       // 列表读取失败不阻断删除主流程（届时游戏成为残局，可手动删除）
     }
@@ -102,32 +96,11 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
 
     if (confirmed == true) {
       try {
-        // 先删绑定的游戏（级联删剧情会话），再移除小说
-        if (boundGames.isNotEmpty) {
-          // 若其中有正在推进剧情的局，先中断该回合
-          final session = ref
-              .read(scenarioSessionsProvider.notifier)
-              .getIfExists(ScenarioIds.textGame);
-          if (session != null &&
-              boundGames.any((g) => g.chatSessionId == session.sessionId)) {
-            await session.cancel();
-          }
-          final gameRepo = ref.read(textGameRepositoryProvider);
-          for (final g in boundGames) {
-            await gameRepo.delete(g.id!);
-          }
-          ref.invalidate(textGamesProvider);
-        }
-        // 级联删除该书挂载的全部番外（含番外的番外）——番外入口随宿主小说
-        // 消失，保留只会成为孤儿数据。宿主自身的章节/缓存不受影响。
-        await ref
-            .read(sideStoryMutationProvider.notifier)
-            .deleteSideStoriesOfNovel(novel.url);
-        // 从数据库中删除小说（这会删除bookshelf表中的记录）
-        // 写路径经 BookshelfMutationNotifier，自动 invalidate bookshelfNovelsProvider
+        // 统一走完整级联路径（取消进行中游戏会话 → 删绑定游戏 → 删番外树
+        // → 移除小说行），书架页与作品页共用，避免两条路径行为不一致。
         await ref
             .read(bookshelfMutationProvider.notifier)
-            .removeNovel(novel.url);
+            .removeNovelCascade(novel);
         if (mounted) {
           ToastUtils.showSuccess('已移出书架', context: context);
         }
@@ -511,11 +484,13 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
               sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   mainAxisSpacing: 20,
                   crossAxisSpacing: 14,
-                  childAspectRatio: 0.52,
+                  // 固定宽高比会把文字区压扁（360dp 两行书名/大字体必溢出）；
+                  // 按列宽 + 系统字体缩放动态算卡片总高。
+                  mainAxisExtent: _shelfGridCardExtent(context),
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
@@ -895,6 +870,20 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
     return novels.length;
   }
 
+  /// 三列网格卡总高：封面 3:4 + 两行书名 + 作者 + 间距 + 进度条，
+  /// 随列宽与 textScaler 自适应（防窄屏/大字体溢出）。
+  double _shelfGridCardExtent(BuildContext context) {
+    final double screenW = MediaQuery.sizeOf(context).width;
+    const double horizontalPadding = 40.0;
+    const double crossSpacing = 14.0;
+    final double cardW =
+        ((screenW - horizontalPadding - crossSpacing * 2) / 3).clamp(60.0, 200.0);
+    final double scale = MediaQuery.textScalerOf(context).scale(1.0);
+    final double titleH = 13.5 * 1.3 * 2 * scale;
+    final double authorH = 11.5 * 1.25 * scale;
+    return (cardW * 4 / 3 + 6 + titleH + 2 + authorH + 6 + 2 + 6).ceilToDouble();
+  }
+
   String _sourceLabel(Novel novel) =>
       novel.url.startsWith('custom://') ? '原创' : _hostOf(novel.url);
 
@@ -934,8 +923,11 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
     );
   }
 
-  /// 去掉章节标题的「第 N 章　」前缀（续读卡眉行）
+  /// 去掉章节标题的「第 N 章　」前缀（续读卡眉行；兼容中文数字章节）
   static String _stripChapterPrefix(String title) {
-    return title.replaceFirst(RegExp(r'^第\s*\d+\s*[章回节]\s*'), '').trim();
+    return title
+        .replaceFirst(
+            RegExp(r'^第\s*[0-9一二三四五六七八九十百千零两]+\s*[章回节]\s*'), '')
+        .trim();
   }
 }

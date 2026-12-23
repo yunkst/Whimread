@@ -20,11 +20,15 @@ import '../../models/reader_mark.dart';
 class TocJump {
   final int chapterIndex;
 
+  /// 目标章节 URL（章删改/重排后按 URL 反查当前索引，防旧 index 跳错/越界）
+  final String? chapterUrl;
+
   /// 章内段落序号（null = 仅跳章；书签/标注条目带值）
   final int? paragraphIndex;
   final double? ratio;
 
-  const TocJump(this.chapterIndex, {this.paragraphIndex, this.ratio});
+  const TocJump(this.chapterIndex,
+      {this.chapterUrl, this.paragraphIndex, this.ratio});
 }
 
 /// 弹出目录抽屉；返回跳转目标（null = 直接关闭）
@@ -85,6 +89,15 @@ class _MarkEntry {
   bool get isBookmark => bookmark != null;
   int get chapterIndex =>
       isBookmark ? bookmark!.chapterIndex : mark!.chapterIndex;
+  String get chapterUrl =>
+      isBookmark ? bookmark!.chapterUrl : mark!.chapterUrl;
+
+  /// 按当前章节列表（chapterUrl）解析最新索引；找不到回退持久化旧值。
+  int resolvedIndex(List<Chapter> chapters) {
+    final i = chapters.indexWhere((c) => c.url == chapterUrl);
+    return i >= 0 ? i : chapterIndex;
+  }
+
   int get paragraphIndex =>
       isBookmark ? bookmark!.paragraphIndex : mark!.paragraphIndex;
 
@@ -334,17 +347,19 @@ class _ReaderTocDrawerState extends State<ReaderTocDrawer> {
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       itemCount: entries.length,
       itemBuilder: (context, index) {
+        final entry = entries[index];
+        final resolved = entry.resolvedIndex(widget.chapters);
         return _MarkRow(
           palette: palette,
-          entry: entries[index],
+          entry: entry,
+          chapterNumber: resolved + 1,
           onTap: () => Navigator.of(context).pop(TocJump(
-            entries[index].chapterIndex,
-            paragraphIndex: entries[index].paragraphIndex,
-            ratio: entries[index].isBookmark
-                ? entries[index].bookmark!.ratio
-                : 0,
+            resolved,
+            chapterUrl: entry.chapterUrl,
+            paragraphIndex: entry.paragraphIndex,
+            ratio: entry.isBookmark ? entry.bookmark!.ratio : 0,
           )),
-          onLongPress: () => _confirmDelete(entries[index]),
+          onLongPress: () => _confirmDelete(entry),
         );
       },
     );
@@ -434,12 +449,14 @@ class _TocRow extends StatelessWidget {
 class _MarkRow extends StatelessWidget {
   final ReaderBackground palette;
   final _MarkEntry entry;
+  final int chapterNumber;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
   const _MarkRow({
     required this.palette,
     required this.entry,
+    required this.chapterNumber,
     required this.onTap,
     required this.onLongPress,
   });
@@ -505,7 +522,7 @@ class _MarkRow extends StatelessWidget {
                         : inkDim,
                   ),
                   const SizedBox(width: 4),
-                  Text('第 ${entry.chapterIndex + 1} 章',
+                  Text('第 $chapterNumber 章',
                       style: TextStyle(fontSize: 11, color: inkDim)),
                 ],
               ),

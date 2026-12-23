@@ -27,6 +27,9 @@ abstract class IChapterVersionRepository {
   /// 返回受影响行数
   Future<int> deleteVersion(int id);
 
+  /// 删除指定章节的所有版本（删除章节时级联清理；支持事务执行器）
+  Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor});
+
   /// 删除指定小说所有章节的版本（级联删除用）
   ///
   /// [novelUrl] 小说URL

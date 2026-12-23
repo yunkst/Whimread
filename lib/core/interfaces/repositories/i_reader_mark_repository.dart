@@ -22,8 +22,8 @@ abstract class IReaderMarkRepository {
   Future<int> delete(int id);
 
   /// 删除指定章节的所有划词标注（按批注重写成功后整章清理；
-  /// 章节缓存删除时级联清理）
-  Future<int> deleteByChapter(String chapterUrl);
+  /// 删除章节时级联清理；支持事务执行器）
+  Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor});
 
   /// 删除指定小说所有划词标注（小说删除时级联清理）
   Future<int> deleteByNovel(String novelUrl, {DatabaseExecutor? executor});

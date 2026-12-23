@@ -54,12 +54,16 @@ Future<void> showBookshelfMenu({
               children: [
                 Icon(icon, size: 18, color: color),
                 const SizedBox(width: 12),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: color,
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: color,
+                    ),
                   ),
                 ),
               ],
@@ -77,7 +81,8 @@ Future<void> showBookshelfMenu({
           child: Container(
             width: 290,
             padding: const EdgeInsets.all(16),
-            child: Column(
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -129,6 +134,7 @@ Future<void> showBookshelfMenu({
                   item(Icons.hide_image_outlined, '删除封面', onRemoveCover),
                 item(Icons.delete_outline, '移出书架', onRemove, danger: true),
               ],
+              ),
             ),
           ),
         ),

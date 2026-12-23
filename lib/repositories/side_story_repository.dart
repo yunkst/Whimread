@@ -256,6 +256,17 @@ class SideStoryRepository extends BaseRepository {
               where: 'novelUrl = ?',
               whereArgs: [url],
             );
+            // v59 划词标注/阅读书签也按 novelUrl 级联清理，避免孤儿行。
+            await txn.delete(
+              'reader_marks',
+              where: 'novelUrl = ?',
+              whereArgs: [url],
+            );
+            await txn.delete(
+              'reader_bookmarks',
+              where: 'novelUrl = ?',
+              whereArgs: [url],
+            );
             // 双重保险：isSideStory=1 才删 bookshelf 行
             deletedCount += await txn.delete(
               'bookshelf',

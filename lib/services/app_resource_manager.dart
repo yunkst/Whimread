@@ -33,6 +33,26 @@ import 'verified_downloader.dart';
 // manifest 模型
 // ============================================================
 
+/// 资源 id 白名单字符集（同时用于目录名，杜绝 `../` 路径穿越）。
+bool _isSafeResourceId(String id) =>
+    RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(id);
+
+/// 资源文件名：单层文件名，无路径分隔符/`..`。
+bool _isSafeResourceFileName(String name) =>
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$').hasMatch(name) &&
+    !name.contains('..');
+
+/// 资源 URL 白名单：正式环境仅 https + COS 源站域名；测试允许 loopback http。
+bool _isAllowedResourceUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.userInfo.isNotEmpty) return false;
+  if (uri.scheme == 'https') return uri.host == 'cos.dazhi.site';
+  if (uri.scheme == 'http') {
+    return uri.host == '127.0.0.1' || uri.host == 'localhost';
+  }
+  return false;
+}
+
 /// manifest 中单个资源条目（一组文件 + 版本号）
 class DynamicResourceSpec {
   final String id;
@@ -45,14 +65,19 @@ class DynamicResourceSpec {
     required this.files,
   });
 
-  factory DynamicResourceSpec.fromJson(Map<String, dynamic> j) =>
-      DynamicResourceSpec(
-        id: j['id'] as String,
-        version: j['version'] as String? ?? '',
-        files: (j['files'] as List<dynamic>)
-            .map((e) => DynamicResourceFile.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+  factory DynamicResourceSpec.fromJson(Map<String, dynamic> j) {
+    final id = j['id'] as String;
+    if (!_isSafeResourceId(id)) {
+      throw FormatException('资源 manifest id 非法: $id');
+    }
+    return DynamicResourceSpec(
+      id: id,
+      version: j['version'] as String? ?? '',
+      files: (j['files'] as List<dynamic>)
+          .map((e) => DynamicResourceFile.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
 }
 
 class DynamicResourceFile {
@@ -68,13 +93,30 @@ class DynamicResourceFile {
     required this.size,
   });
 
-  factory DynamicResourceFile.fromJson(Map<String, dynamic> j) =>
-      DynamicResourceFile(
-        name: j['name'] as String,
-        url: j['url'] as String,
-        sha256: j['sha256'] as String,
-        size: (j['size'] as num).toInt(),
-      );
+  factory DynamicResourceFile.fromJson(Map<String, dynamic> j) {
+    final name = j['name'] as String;
+    final url = j['url'] as String;
+    final sha256 = j['sha256'] as String;
+    final size = (j['size'] as num).toInt();
+    if (!_isSafeResourceFileName(name)) {
+      throw FormatException('资源 manifest 文件名非法: $name');
+    }
+    if (!_isAllowedResourceUrl(url)) {
+      throw FormatException('资源 manifest URL 不受信任: $url');
+    }
+    if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(sha256)) {
+      throw FormatException('资源 manifest sha256 非法: $name');
+    }
+    if (size < 0) {
+      throw FormatException('资源 manifest size 非法: $name');
+    }
+    return DynamicResourceFile(
+      name: name,
+      url: url,
+      sha256: sha256.toLowerCase(),
+      size: size,
+    );
+  }
 }
 
 class AppResourcesManifest {
@@ -236,10 +278,31 @@ class AppResourceManager {
 
   // ---- 本地目录：<appSupport>/dynamic_resources/<id>/ ----
   Future<Directory> resourceDir(String id) async {
+    if (!_isSafeResourceId(id)) {
+      throw ArgumentError.value(id, 'id', '非法资源 id（可能路径穿越）');
+    }
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/dynamic_resources/$id');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
+  }
+
+  /// 校验资源 spec 的文件名/URL 合法，防止绕过 `fromJson` 直接构造的脏数据。
+  void _validateSpecFiles(DynamicResourceSpec spec) {
+    if (!_isSafeResourceId(spec.id)) {
+      throw FormatException('非法资源 id: ${spec.id}');
+    }
+    for (final f in spec.files) {
+      if (!_isSafeResourceFileName(f.name)) {
+        throw FormatException('非法资源文件名: ${f.name}');
+      }
+      if (!_isAllowedResourceUrl(f.url)) {
+        throw FormatException('不受信任的资源 URL: ${f.url}');
+      }
+      if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(f.sha256)) {
+        throw FormatException('非法资源 sha256: ${f.name}');
+      }
+    }
   }
 
   Future<File> _metaFile(String id) async =>
@@ -249,6 +312,7 @@ class AppResourceManager {
   /// 就绪判定：所有文件存在 + sha256 匹配 spec（meta 版本号仅作日志参考，
   /// sha256 是唯一事实来源——模型/字体文件被用户清理后能自动重下）。
   Future<Map<String, String>?> localReadyFiles(DynamicResourceSpec spec) async {
+    _validateSpecFiles(spec);
     final dir = await resourceDir(spec.id);
     final paths = <String, String>{};
     for (final f in spec.files) {
@@ -266,6 +330,7 @@ class AppResourceManager {
     DynamicResourceSpec spec, {
     void Function(int received, int total)? onProgress,
   }) async {
+    _validateSpecFiles(spec);
     final ready = await localReadyFiles(spec);
     if (ready != null) {
       LoggerService.instance.i(
