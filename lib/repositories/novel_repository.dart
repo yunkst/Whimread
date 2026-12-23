@@ -406,6 +406,21 @@ class NovelRepository extends BaseRepository
     return -1;
   }
 
+  @override
+  Future<Map<String, int>> getLastReadTimes() async {
+    final db = await database;
+    final maps = await db.query(
+      'bookshelf',
+      columns: ['url', 'lastReadTime'],
+      where: 'lastReadTime IS NOT NULL',
+    );
+    return {
+      for (final m in maps)
+        if (m['url'] != null && m['lastReadTime'] != null)
+          m['url'] as String: m['lastReadTime'] as int,
+    };
+  }
+
   /// 根据 URL 查找小说（用于 Agent 重写结果跳转阅读器）
   @override
   Future<Novel?> getNovelByUrl(String novelUrl) async {

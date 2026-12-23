@@ -91,6 +91,8 @@ class _FakeNovelRepository implements INovelRepository {
 
   @override
   Future<int> getLastReadChapter(String novelUrl) => throw UnimplementedError();
+  @override
+  Future<Map<String, int>> getLastReadTimes() => throw UnimplementedError();
 
   @override
   Future<Novel?> getNovelByUrl(String novelUrl) => throw UnimplementedError();

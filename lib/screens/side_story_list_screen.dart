@@ -21,7 +21,7 @@ import '../core/theme/app_typography.dart';
 import '../models/chapter.dart';
 import '../models/novel.dart';
 import '../models/side_story_summary.dart';
-import '../screens/chapter_list_screen_riverpod.dart';
+import '../screens/book_page_screen.dart';
 import '../utils/error_helper.dart';
 import '../utils/toast_utils.dart';
 import '../widgets/common/confirm_dialog.dart';
@@ -408,7 +408,7 @@ class _SideStoryCard extends StatelessWidget {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => ChapterListScreenRiverpod(novel: novel),
+              builder: (_) => BookPageScreen(novel: novel),
             ),
           );
         },

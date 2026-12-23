@@ -71,6 +71,10 @@ abstract class INovelRepository {
   /// 调用方需用 `< 0` 判定无记录。
   Future<int> getLastReadChapter(String novelUrl);
 
+  /// 全部小说的最近阅读时间（novelUrl → lastReadTime 毫秒；
+  /// 书架「最近阅读」排序与续读卡选书用）
+  Future<Map<String, int>> getLastReadTimes();
+
   /// 根据 URL 查找小说
   ///
   /// [novelUrl] 小说 URL（唯一标识）

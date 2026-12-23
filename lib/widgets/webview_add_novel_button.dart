@@ -10,7 +10,7 @@
 ///     - 小说不在书架 → 插入 bookshelf 表
 ///     - 小说已在书架 → **静默更新章节**（不额外提示）
 ///     - 章节写入 novel_chapters 表
-///     - 跳转到 [ChapterListScreenRiverpod]
+///     - 跳转到 [BookPageScreen]
 ///
 /// ## 复用
 ///
@@ -37,7 +37,7 @@ import '../models/chapter.dart';
 import '../models/site_script.dart';
 import '../services/logger_service.dart';
 import '../services/novel_agent/scenarios/webview_js_executor.dart';
-import '../screens/chapter_list_screen_riverpod.dart';
+import '../screens/book_page_screen.dart';
 import '../utils/toast_utils.dart';
 import 'add_novel_preview_sheet.dart';
 import 'agent_chat/fab_launch_request_builder.dart';
@@ -400,7 +400,7 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
   void _navigateToChapterList(BuildContext context, Novel novel) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ChapterListScreenRiverpod(novel: novel),
+        builder: (_) => BookPageScreen(novel: novel),
       ),
     );
   }

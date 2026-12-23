@@ -11,17 +11,22 @@ import '../services/image_picker_service.dart';
 import '../services/media/media_proxy.dart';
 import '../services/media/media_types.dart';
 import '../utils/error_helper.dart';
-import '../widgets/bookshelf_selector.dart';
+import '../utils/shelf_filter.dart';
+import '../widgets/bookshelf/bookshelf_long_press_menu.dart';
+import '../widgets/bookshelf/continue_reading_card.dart';
+import '../widgets/bookshelf/shelf_grid_card.dart';
+import '../widgets/bookshelf/shelf_list_row.dart';
 import '../widgets/common/common_widgets.dart';
-import '../widgets/empty_states/empty_bookshelf.dart';
-import '../widgets/novel/novel_cover.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
-import '../screens/chapter_list_screen_riverpod.dart';
+import '../screens/book_page_screen.dart';
 import '../screens/reader_screen.dart';
 import '../core/providers/bookshelf_providers.dart';
 import '../core/providers/bookshelf_mutation_provider.dart';
+import '../core/providers/continue_reading_providers.dart';
 import '../core/providers/database_providers.dart';
+import '../core/providers/reading_context_providers.dart';
+import '../widgets/agent_chat/agent_chat_launcher_entry.dart';
 import '../core/providers/scenario_sessions_provider.dart';
 import '../core/providers/side_story_mutation_provider.dart';
 import '../core/providers/service_providers.dart';
@@ -33,6 +38,10 @@ import '../dialogs/novel_edit_dialog.dart';
 import '../models/site_script.dart';
 import '../widgets/site_bookshelf_refresh_sheet.dart';
 
+/// 「全部」书架（无 const 构造时保证 family key 实例稳定）
+const Bookshelf _allShelf =
+    Bookshelf(kind: BookshelfKind.all, name: '全部');
+
 class BookshelfScreen extends ConsumerStatefulWidget {
   const BookshelfScreen({super.key});
 
@@ -40,80 +49,20 @@ class BookshelfScreen extends ConsumerStatefulWidget {
   ConsumerState<BookshelfScreen> createState() => _BookshelfScreenState();
 }
 
-class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
-    with SingleTickerProviderStateMixin {
-  /// 卡片滑动位移（逻辑像素，带符号）：0 = 当前卡片居中；<0 向左拖（去下一个
-  /// 书架），>0 向右拖（回上一个）。拖拽跟手累加（钳制在 ±视口宽），松手后由
-  /// settle 动画驱动归零。
-  ///
-  /// 位移即"滚动位置"：提交切换时先把当前书架替换为新书架，再把位移重定位
-  /// 到新当前卡片的连续位置（offset + dir*宽），视觉无跳变，快速连续滑动
-  /// 逐次成立。
-  final ValueNotifier<double> _dragOffset = ValueNotifier(0);
+class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
+  bool _searchActive = false;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
 
-  /// 卡片滑动区宽度（LayoutBuilder 测得），用于位移↔进度换算与边界阻尼
-  double _viewportWidth = 0;
-
-  /// 是否处于拖动 / settle 过程中（决定是否构建相邻书架的侧卡片，
-  /// 闲置时不订阅相邻书架 provider）
-  bool _swiping = false;
-
-  /// 松手后的 settle 动画（回弹归零或提交后滑入归零）
-  late final AnimationController _settleController;
-  late final CurvedAnimation _settleCurve;
-  Tween<double>? _settleTween;
-
-  /// 提交路径中 setBookshelf 会触发 [_onCurrentShelfChanged]，
-  /// 此标记避免把自己的提交误判为外部切换而归零位移
-  bool _commitInProgress = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _settleController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 300),
-    );
-    _settleCurve = CurvedAnimation(
-      parent: _settleController,
-      curve: Curves.easeOutCubic,
-    );
-    _settleController.addListener(_onSettleTick);
-    _settleController.addStatusListener(_onSettleStatus);
-    // 监听外部书架切换（Tab 点击 / Agent 指令）：终止进行中的滑动视觉直接归位。
-    // 订阅随 ConsumerState 卸载自动关闭。
-    ref.listenManual(currentBookshelfProvider, _onCurrentShelfChanged);
-  }
+  ShelfFilter _filter = ShelfFilter.defaultFilter;
+  ShelfSort _sort = ShelfSort.recent;
+  bool _gridView = true;
 
   @override
   void dispose() {
-    _settleController
-      ..removeListener(_onSettleTick)
-      ..removeStatusListener(_onSettleStatus)
-      ..dispose();
-    _dragOffset.dispose();
+    _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
-  }
-
-  void _onSettleTick() {
-    final tween = _settleTween;
-    if (tween != null) {
-      _dragOffset.value = tween.evaluate(_settleCurve);
-    }
-  }
-
-  void _onSettleStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted && _swiping) {
-      setState(() => _swiping = false);
-    }
-  }
-
-  /// 外部路径切换书架（非卡片滑动提交）：停掉动画，位移直接归位
-  void _onCurrentShelfChanged(Bookshelf? previous, Bookshelf next) {
-    if (_commitInProgress || !mounted) return;
-    _settleController.stop();
-    if (_dragOffset.value != 0) _dragOffset.value = 0;
-    if (_swiping) setState(() => _swiping = false);
   }
 
   /// 弹出「刷新网站书架」域名选择 sheet
@@ -142,13 +91,14 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
     }
     final confirmed = await ConfirmDialog.show(
       context,
-      title: '确认删除',
+      title: '移出书架',
       message: boundGames.isEmpty
-          ? '确定要从书架移除《${novel.title}》吗？'
+          ? '把《${novel.title}》移出书架吗？\n已缓存的章节会保留，'
+              '之后可重新添加。'
           : '《${novel.title}》被 ${boundGames.length} 个文字游戏绑定'
-              '（共享其角色卡），移除后将一并删除这些游戏及其剧情记录。\n'
-              '确定删除吗？',
-      confirmText: '删除',
+              '（共享其角色卡），移除后将一并删除这些游戏及其剧情记录，'
+              '已缓存的章节会保留。\n确定移出吗？',
+      confirmText: '移出书架',
     );
 
     if (confirmed == true) {
@@ -180,7 +130,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
             .read(bookshelfMutationProvider.notifier)
             .removeNovel(novel.url);
         if (mounted) {
-          ToastUtils.showSuccess('已从书架移除', context: context);
+          ToastUtils.showSuccess('已移出书架', context: context);
         }
       } catch (e, stackTrace) {
         if (!mounted) return;
@@ -310,34 +260,22 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
         error: e,
         stackTrace: stackTrace,
         category: LogCategory.database,
-        tags: ['bookshelf', 'cover', 'remove', 'failed'],
+        tags: ['bookshelf', 'cover', 'remove'],
       );
     }
   }
 
-  /// 继续阅读 - 直接打开上次阅读的章节
-  ///
-  /// [novel] 要阅读的小说
+  /// 点书即读：直接打开上次阅读的章节（无记录 → 第一章）
   Future<void> _continueReading(Novel novel) async {
     try {
-      // 1. 从数据库重新查询最新的阅读进度(修复缓存问题)
-      // 不使用缓存的novel.lastReadChapterIndex,而是从数据库实时查询
       final novelRepository = ref.read(novelRepositoryProvider);
       final lastChapterIndex =
           await novelRepository.getLastReadChapter(novel.url);
 
-      if (lastChapterIndex < 0) {
-        if (mounted) {
-          ToastUtils.showWarning('暂无阅读记录', context: context);
-        }
-        return;
-      }
-
-      // 2. 使用 ChapterLoader 加载章节列表
+      // 使用 ChapterLoader 加载章节列表
       final chapterLoader = ref.read(chapterLoaderProvider);
       final chapters = await chapterLoader.loadChapters(novel.url);
 
-      // 3. 检查章节列表
       if (chapters.isEmpty) {
         if (mounted) {
           ToastUtils.showWarning('章节列表为空', context: context);
@@ -345,32 +283,21 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
         return;
       }
 
-      // 4. 验证索引是否越界
-      if (lastChapterIndex >= chapters.length) {
+      // 无阅读记录 → 从第一章开始（点书即读语义）
+      int index = lastChapterIndex;
+      if (index < 0) index = 0;
+
+      if (index >= chapters.length) {
         if (mounted) {
           ToastUtils.showWarning(
             '上次阅读的章节不存在，已跳转到第一章',
             context: context,
           );
         }
-        // 跳转到第一章
-        if (mounted) {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => ReaderScreen(
-                novel: novel,
-                chapter: chapters.first,
-                chapters: chapters,
-              ),
-            ),
-          );
-        }
-        return;
+        index = 0;
       }
 
-      // 5. 直接打开阅读器
-      final targetChapter = chapters[lastChapterIndex];
+      final targetChapter = chapters[index];
       if (mounted) {
         await Navigator.push(
           context,
@@ -396,271 +323,319 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
     }
   }
 
-  /// 显示小说操作菜单（编辑/封面/移除）
-  ///
-  /// 新设计：书架分类由"小说来源"派生（URL 前缀），
-  /// 不再提供"移动到书架/复制到书架/加入书架"等分类调整入口。
-  void _showNovelMenu(Novel novel) {
-    showModalBottomSheet(
+  /// 长按菜单（居中弹层，按频率分组）
+  void _showBookshelfMenu(Novel novel, int totalChapters) {
+    showBookshelfMenu(
       context: context,
-      showDragHandle: true,
-      builder: (sheetCtx) {
-        final colors = sheetCtx.appColors;
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '《${novel.title}》',
-                    style: AppTypography.novelTitle.copyWith(
-                      fontSize: 16,
-                      color: colors.ink,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              ListTile(
-                leading: Icon(Icons.edit_outlined, color: colors.info),
-                title: const Text('编辑书名'),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  _editNovelTitle(novel);
-                },
-              ),
-              ListTile(
-                leading: Icon(Icons.image_outlined, color: colors.info),
-                title: const Text('设置封面'),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  // 事件回调内显式 unawaited：上传期间避免重复进入菜单触发并发写 coverMediaId
-                  unawaited(_setNovelCover(novel));
-                },
-              ),
-              if (novel.coverMediaId != null)
-                ListTile(
-                  leading: Icon(Icons.hide_image_outlined,
-                      color: colors.chatHintText),
-                  title: const Text('删除封面'),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    _removeNovelCover(novel);
-                  },
-                ),
-              ListTile(
-                leading: Icon(Icons.delete_outline, color: colors.error),
-                title: const Text('从书架移除'),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  _removeFromBookshelf(novel);
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
+      novel: novel,
+      percent: readPercent(novel, totalChapters),
+      onContinue: () => _continueReading(novel),
+      onOpenBookPage: () => _openBookPage(novel),
+      onCompanion: () {
+        // 伴读这本书：写入该书的阅读上下文再拉起伴读对话
+        ref.read(readingContextProvider.notifier).state = ReadingContext(
+          novelTitle: novel.title,
+          novelUrl: novel.url,
+        );
+        AgentChatLauncherEntry.open(
+          context,
+          scenarioId: ScenarioIds.writing,
         );
       },
+      onEditTitle: () => _editNovelTitle(novel),
+      onSetCover: () async => _setNovelCover(novel),
+      onRemoveCover: () => _removeNovelCover(novel),
+      onRemove: () => _removeFromBookshelf(novel),
     );
   }
 
-    /// 滑动跟手累加（钳制在 ±视口宽，避免越界过量；中断 settle 后从当前位移续跟手）
-  void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    if (_settleController.isAnimating) {
-      // 中断 settle：保持当前位移值继续跟手（统一模型下无需归零再重定）
-      _settleController.stop();
-    }
-    if (_viewportWidth <= 0) return;
-    final next = (_dragOffset.value + details.delta.dx)
-        .clamp(-_viewportWidth, _viewportWidth);
-    if (next == _dragOffset.value) return;
-    _dragOffset.value = next;
-    if (!_swiping) setState(() => _swiping = true);
-  }
-
-  /// 手势被系统打断（如返回手势接管）→ 回弹归位
-  void _onHorizontalDragCancel() {
-    if (_dragOffset.value != 0) {
-      _animateSettleTo(0);
-    } else if (_swiping) {
-      setState(() => _swiping = false);
-    }
-  }
-
-  /// 左右滑动切换书架（卡片式过渡）
-  ///
-  /// 阈值：累计位移 ≥64px 或释放速度 ≥350px/s（互补覆盖慢拖与快甩）。
-  ///
-  /// 与翻页手势同向：向左滑（offset<0）进入下一个书架，向右滑回上一个。
-  ///
-  /// 命中后**立即**调用 `setBookshelf` 把当前书架换成目标，再把位移重定位到
-  /// 新当前卡片的连续位置（offset + dir*宽），由 settle 动画驱动它滑入归零；
-  /// 旧卡片作为侧卡片自然滑出。模型与分页器一致，快速连续滑动也逐次成立。
-  ///
-  /// 越界（已在边界书架）或 Tab 列表未就绪则回弹归位。
-  void _handleHorizontalDragEnd(double velocity) {
-    final offset = _dragOffset.value;
-    const minDistance = 64.0;
-    const minVelocity = 350.0;
-    final int? dir;
-    if (offset < -minDistance || velocity < -minVelocity) {
-      dir = 1;
-    } else if (offset > minDistance || velocity > minVelocity) {
-      dir = -1;
-    } else {
-      dir = null;
-    }
-    if (dir == null) {
-      if (offset != 0) _animateSettleTo(0);
-      return;
-    }
-
-    final shelves = ref.read(bookshelfShelvesProvider).valueOrNull;
-    if (shelves == null || shelves.isEmpty || _viewportWidth <= 0) {
-      if (offset != 0) _animateSettleTo(0);
-      return;
-    }
-    final index = shelves.indexOf(ref.read(currentBookshelfProvider));
-    if (index < 0) {
-      if (offset != 0) _animateSettleTo(0);
-      return;
-    }
-    final target = (index + dir).clamp(0, shelves.length - 1);
-    if (target == index) {
-      // 边界书架：没有相邻卡片可切入，回弹
-      if (offset != 0) _animateSettleTo(0);
-      return;
-    }
-
-    // 提交 + 位移重定位（统一模型：位移即滚动位置，连续无缝）
-    _commitInProgress = true;
-    _dragOffset.value = offset + dir * _viewportWidth;
-    ref.read(currentBookshelfProvider.notifier).setBookshelf(shelves[target]);
-    _commitInProgress = false;
-    _animateSettleTo(0);
-  }
-
-  /// 启动 settle 动画，从当前位移滑向 [target]
-  void _animateSettleTo(double target) {
-    _settleTween = Tween<double>(begin: _dragOffset.value, end: target);
-    _settleController.forward(from: 0);
-  }
-
-  /// 边界阻尼：朝没有相邻书架的方向拖动时施加橡皮筋阻力
-  ///
-  /// display 是 raw 的纯函数（settle 动画只动 raw），回弹过程自然连续。
-  double _displayOffset(
-    double raw, {
-    required bool hasPrev,
-    required bool hasNext,
-  }) {
-    if (raw > 0 && !hasPrev) return _resist(raw);
-    if (raw < 0 && !hasNext) return _resist(raw);
-    return raw;
-  }
-
-  /// 橡皮筋阻尼：位移折 25%，并软钳制在 ±18% 视口宽
-  double _resist(double raw) {
-    final cap = _viewportWidth * 0.18;
-    return (raw * 0.25).clamp(-cap, cap);
+  /// 作品页（书籍详情 · 目录 · 人物）
+  void _openBookPage(Novel novel) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => BookPageScreen(novel: novel),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final shelves = ref.watch(bookshelfShelvesProvider).valueOrNull;
-    final currentShelf = ref.watch(currentBookshelfProvider);
     final theme = Theme.of(context);
-    final currentIdx = shelves?.indexOf(currentShelf) ?? -1;
-    final hasPrev = currentIdx > 0;
-    final hasNext =
-        shelves != null && currentIdx >= 0 && currentIdx < shelves.length - 1;
+    final c = context.appColors;
+    final allNovels =
+        ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
+            const <Novel>[];
+    final lastReadTimes =
+        ref.watch(shelfLastReadTimesProvider).valueOrNull ?? const <String, int>{};
+    final totals = _totalsMap();
+    final shelves =
+        ref.watch(bookshelfShelvesProvider).valueOrNull ?? const <Bookshelf>[];
 
-    // 卡片内容在 build 期构造一次（滑动 tick 只重算变换，不重建内容子树；
-    // 相邻书架内容仅在滑动过程构造，闲置时不订阅其 provider）
-    final currentContent = _ShelfContent(
-      shelf: currentShelf,
-      onTapNovel: (novel) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChapterListScreenRiverpod(novel: novel),
-          ),
-        );
-      },
-      onContinue: _continueReading,
-      onMenu: _showNovelMenu,
+    // 统计副标：N 本 · 在读 n · 原创 n
+    final int readingCount = allNovels
+        .where((n) => matchesShelfFilter(
+            n, const ShelfFilter.reading(), totals[n.url] ?? 0))
+        .length;
+    final int originalCount =
+        allNovels.where((n) => n.url.startsWith('custom://')).length;
+
+    final String query = _searchController.text;
+    final bool searching = _searchActive;
+    final List<Novel> visible = applyShelfView(
+      novels: allNovels,
+      filter: searching ? const ShelfFilter.all() : _filter,
+      sort: _sort,
+      query: query,
+      lastReadTimes: lastReadTimes,
+      totals: totals,
     );
-    Widget? prevContent;
-    Widget? nextContent;
-    if (_swiping && shelves != null && currentIdx >= 0) {
-      if (currentIdx > 0) {
-        prevContent = IgnorePointer(
-          child: _ShelfContent(
-            shelf: shelves[currentIdx - 1],
-            onTapNovel: (novel) {},
-            onContinue: (_) {},
-            onMenu: (_) {},
-          ),
-        );
-      }
-      if (currentIdx < shelves.length - 1) {
-        nextContent = IgnorePointer(
-          child: _ShelfContent(
-            shelf: shelves[currentIdx + 1],
-            onTapNovel: (novel) {},
-            onContinue: (_) {},
-            onMenu: (_) {},
-          ),
-        );
-      }
-    }
 
     return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 72,
-        titleSpacing: 20,
-        title: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '我的书架',
-                    style: AppTypography.shelfTitle.copyWith(
-                      color: theme.colorScheme.onSurface,
-                    ),
+      backgroundColor: theme.colorScheme.surface,
+      body: SafeArea(
+        bottom: false,
+        child: searching
+            ? _buildSearchBody(visible, query)
+            : _buildBody(allNovels, visible, shelves, totals, lastReadTimes,
+                readingCount, originalCount, c, theme),
+      ),
+    );
+  }
+
+  Map<String, int> _totalsMap() {
+    final stats =
+        ref.watch(shelfCacheStatsProvider(_allShelf)).valueOrNull;
+    return stats == null
+        ? const <String, int>{}
+        : stats.map((url, s) => MapEntry(url, s.total));
+  }
+
+  /// 搜索态：搜索条 + 过滤结果列表
+  Widget _buildSearchBody(List<Novel> visible, String query) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildSearchBar(theme),
+        Expanded(
+          child: visible.isEmpty
+              ? _emptyView(
+                  title: '没有找到「${query.trim()}」',
+                  subtitle: '换个关键词，或去找书看看。',
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+                  itemCount: visible.length,
+                  itemBuilder: (context, index) {
+                    final novel = visible[index];
+                    return ShelfListRow(
+                      novel: novel,
+                      totalChapters: _totalsMap()[novel.url] ?? 0,
+                      sourceLabel: _sourceLabel(novel),
+                      onTap: () => _continueReading(novel),
+                      onMenu: () =>
+                          _showBookshelfMenu(novel, _totalsMap()[novel.url] ?? 0),
+                      onOpenBookPage: () => _openBookPage(novel),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 常规态：页头 + 续读卡 + 筛选 chips + 双视图
+  Widget _buildBody(
+    List<Novel> allNovels,
+    List<Novel> visible,
+    List<Bookshelf> shelves,
+    Map<String, int> totals,
+    Map<String, int> lastReadTimes,
+    int readingCount,
+    int originalCount,
+    AppColors c,
+    ThemeData theme,
+  ) {
+    final bool showHero = _filter.kind == ShelfFilterKind.all &&
+        _searchController.text.trim().isEmpty;
+    final siteShelves = shelves.where((s) => s.isSiteShelf).toList();
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(shelfNovelsProvider);
+        ref.invalidate(shelfCacheStatsProvider);
+        ref.invalidate(onlineNovelsProvider);
+        ref.invalidate(shelfLastReadTimesProvider);
+        ref.invalidate(continueReadingInfoProvider);
+      },
+      child: CustomScrollView(
+        slivers: [
+          // 页头
+          SliverToBoxAdapter(child: _buildHeader(c, theme)),
+          // 搜索条（常驻入口：点搜索钮激活）
+          SliverToBoxAdapter(child: _buildSearchBar(theme)),
+          // 续读卡（仅全部筛选 + 无搜索词）
+          if (showHero)
+            SliverToBoxAdapter(
+              child: ref.watch(continueReadingInfoProvider).when(
+                    loading: () => const SizedBox(height: 120),
+                    error: (_, __) => const SizedBox.shrink(),
+                    data: (info) => info == null
+                        ? const SizedBox(height: 8)
+                        : ContinueReadingCard(
+                            data: ContinueReadingCardData(
+                              novel: info.novel,
+                              chapterIndex: info.chapterIndex,
+                              chapterName:
+                                  _stripChapterPrefix(info.chapter.title),
+                              lastLine: info.lastLine,
+                              percent: info.percent,
+                              totalChapters: info.totalChapters,
+                            ),
+                            onRead: () =>
+                                _continueReading(info.novel),
+                            onOpenBookPage: () =>
+                                _openBookPage(info.novel),
+                          ),
                   ),
-                  Text(
-                    'Midnight Library',
-                    style: AppTypography.metaItalic.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
+            ),
+          // 筛选 chips + 排序
+          SliverToBoxAdapter(
+            child: _buildChips(allNovels, totals, siteShelves, c, theme),
+          ),
+          // 书列
+          if (visible.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _emptyView(
+                title: _searchController.text.trim().isEmpty
+                    ? '该筛选下暂无书目'
+                    : '没有找到「${_searchController.text.trim()}」',
+                subtitle: '换个筛选，或去站点找找。',
+              ),
+            )
+          else if (_gridView)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
+              sliver: SliverGrid(
+                gridDelegate:
+                    const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 20,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: 0.52,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final novel = visible[index];
+                    return ShelfGridCard(
+                      novel: novel,
+                      totalChapters: totals[novel.url] ?? 0,
+                      onTap: () => _continueReading(novel),
+                      onMenu: () => _showBookshelfMenu(
+                          novel, totals[novel.url] ?? 0),
+                    );
+                  },
+                  childCount: visible.length,
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final novel = visible[index];
+                    return ShelfListRow(
+                      novel: novel,
+                      totalChapters: totals[novel.url] ?? 0,
+                      sourceLabel: _sourceLabel(novel),
+                      onTap: () => _continueReading(novel),
+                      onMenu: () => _showBookshelfMenu(
+                          novel, totals[novel.url] ?? 0),
+                      onOpenBookPage: () => _openBookPage(novel),
+                    );
+                  },
+                  childCount: visible.length,
+                ),
               ),
             ),
-          ],
-        ),
-        actions: [
+        ],
+      ),
+    );
+  }
+
+  /// 页头：标题 + 统计 + 视图切换/搜索/云同步
+  Widget _buildHeader(AppColors c, ThemeData theme) {
+    final allNovels =
+        ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
+            const <Novel>[];
+    final readingCount = allNovels
+        .where((n) => matchesShelfFilter(
+            n, const ShelfFilter.reading(), _totalsMap()[n.url] ?? 0))
+        .length;
+    final originalCount =
+        allNovels.where((n) => n.url.startsWith('custom://')).length;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 18, 16, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '书架',
+                  style: AppTypography.display
+                      .copyWith(color: c.ink),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${allNovels.length} 本 · 在读 $readingCount · 原创 $originalCount',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12.5, color: c.inkSoft),
+                ),
+              ],
+            ),
+          ),
+          // 双视图切换
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line),
+            ),
+            padding: const EdgeInsets.all(3),
+            child: Row(
+              children: [
+                _viewToggle(
+                  icon: Icons.grid_view_rounded,
+                  selected: _gridView,
+                  c: c,
+                  onTap: () => setState(() => _gridView = true),
+                ),
+                _viewToggle(
+                  icon: Icons.view_list_rounded,
+                  selected: !_gridView,
+                  c: c,
+                  onTap: () => setState(() => _gridView = false),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
           IconButton(
-            icon: const Icon(Icons.search),
+            icon: Icon(Icons.search, size: 22, color: c.ink),
             tooltip: '搜索',
             onPressed: () {
-              // 搜索入口暂沿用浏览器；后续可接入书架内搜索
-              ToastUtils.showInfo('在浏览器中搜索并加入书架', context: context);
+              setState(() => _searchActive = true);
+              _searchFocus.requestFocus();
             },
           ),
           // 刷新网站书架：仅当任一域名有 bookshelf_js 缓存脚本时显示
-          // （脚本存在性感知由 siteScriptListProvider 同步加载所有 SiteScript，
-          // 此处仅读取 .valueOrNull 避免在 widget build 阶段主动 await DB，
-          // 减少 widget 测试的 pending-Timer 风险）。
           Consumer(
             builder: (context, ref, _) {
               final scripts =
@@ -669,603 +644,297 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen>
                   scripts.any((SiteScript s) => s.hasBookshelfJs);
               if (!hasBookshelfScript) return const SizedBox.shrink();
               return IconButton(
-                icon: const Icon(Icons.cloud_sync_outlined),
+                icon: Icon(Icons.cloud_sync_outlined,
+                    size: 22, color: c.ink),
                 tooltip: '刷新网站书架',
                 onPressed: () => _showRefreshSheet(context),
               );
             },
           ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: Column(
-        children: [
-          // 书架分类切换（顶部 TabBar，单步直达）
-          const BookshelfTabBar(),
-          // 书架内容（卡片式过渡：左右滑动切换到相邻书架，
-          // 跟手位移 + 缩放 + 阴影 + 侧卡片压暗呈现卡片堆叠景深）
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                _viewportWidth = constraints.maxWidth;
-                return GestureDetector(
-                  // 只听水平拖拽：纵向滚动 / 下拉刷新由内层组件接管，互不抢占；
-                  // opaque 让空态视图的空白间隙也能响应滑动（deferToChild 会漏）
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragUpdate: _onHorizontalDragUpdate,
-                  onHorizontalDragEnd: (details) =>
-                      _handleHorizontalDragEnd(details.primaryVelocity ?? 0),
-                  onHorizontalDragCancel: _onHorizontalDragCancel,
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _dragOffset,
-                    builder: (context, rawOffset, _) {
-                      final width = _viewportWidth;
-                      final display = _displayOffset(
-                        rawOffset,
-                        hasPrev: hasPrev,
-                        hasNext: hasNext,
-                      );
-
-                      final cards = <Widget>[];
-
-                      // 相邻书架侧卡片（仅滑动过程存在，越出视口即不渲染）
-                      if (_swiping &&
-                          shelves != null &&
-                          currentIdx >= 0 &&
-                          width > 0) {
-                        for (final neighbor in [currentIdx - 1, currentIdx + 1]) {
-                          if (neighbor < 0 || neighbor >= shelves.length) {
-                            continue;
-                          }
-                          final x = display + (neighbor - currentIdx) * width;
-                          if (x.abs() > width * 1.05) continue;
-                          final sideShelfDistance =
-                              (x.abs() / width).clamp(0.0, 1.0);
-                          cards.add(
-                            _ShelfCard(
-                              content: neighbor == currentIdx - 1
-                                  ? prevContent!
-                                  : nextContent!,
-                              x: x,
-                              viewportWidth: width,
-                              dim: sideShelfDistance * 0.22,
-                            ),
-                          );
-                        }
-                      }
-
-                      // 当前书架卡片（最上层，永远渲染）
-                      cards.add(
-                        _ShelfCard(
-                          content: currentContent,
-                          x: display,
-                          viewportWidth: width,
-                          dim: 0,
-                        ),
-                      );
-
-                      return Stack(fit: StackFit.expand, children: cards);
-                    },
-                  ),
-                );
-              },
-            ),
-          ),
         ],
       ),
     );
   }
-}
 
-/// 单个书架的内容（小说网格 / 空态 / 错误态 / 元信息条）
-///
-/// 直接订阅 [shelfNovelsProvider] / [shelfCacheStatsProvider]（按书架分桶 · keepAlive），
-/// 因此相邻书架的卡片可以在滑动开始时就用已缓存的数据渲染，
-/// 提交切换时无需等待重新加载。
-class _ShelfContent extends ConsumerWidget {
-  const _ShelfContent({
-    required this.shelf,
-    required this.onTapNovel,
-    required this.onContinue,
-    required this.onMenu,
-  });
-
-  final Bookshelf shelf;
-  final ValueChanged<Novel> onTapNovel;
-  final ValueChanged<Novel> onContinue;
-  final ValueChanged<Novel> onMenu;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final novelsAsync = ref.watch(shelfNovelsProvider(shelf));
-    final cacheStats = ref.watch(shelfCacheStatsProvider(shelf)).valueOrNull;
-    final colors = context.appColors;
-
-    return novelsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, stack) => Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: colors.error),
-            const SizedBox(height: 16),
-            Text('加载失败: $error'),
-          ],
+  Widget _viewToggle({
+    required IconData icon,
+    required bool selected,
+    required AppColors c,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 34,
+        height: 26,
+        decoration: BoxDecoration(
+          color: selected ? c.ink : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
         ),
-      ),
-      data: (bookshelf) {
-        if (bookshelf.isEmpty) {
-          return const EmptyBookshelfView();
-        }
-
-        final totalCached = cacheStats?.values.fold<int>(
-              0,
-              (s, v) => s + v.cached,
-            ) ??
-            0;
-        final totalChapters = cacheStats?.values.fold<int>(
-              0,
-              (s, v) => s + v.total,
-            ) ??
-            0;
-
-        return RefreshIndicator(
-          onRefresh: () async {
-            // 按书架 family · keepAlive，整体 invalidate 让所有书架数据同步刷新
-            ref.invalidate(shelfNovelsProvider);
-            ref.invalidate(shelfCacheStatsProvider);
-            ref.invalidate(onlineNovelsProvider);
-          },
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: _ShelfMetaBar(
-                  count: bookshelf.length,
-                  cached: totalCached,
-                  total: totalChapters,
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                sliver: SliverGrid(
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    childAspectRatio: 0.58,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final novel = bookshelf[index];
-                      final stats = cacheStats?[novel.url];
-                      final total = stats?.total ?? 0;
-                      final cached = stats?.cached ?? 0;
-                      return _NovelCard(
-                        novel: novel,
-                        totalChapters: total,
-                        cachedChapters: cached,
-                        onTap: () => onTapNovel(novel),
-                        onContinue: () => onContinue(novel),
-                        onMenu: () => onMenu(novel),
-                      );
-                    },
-                    childCount: bookshelf.length,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// 书架卡片容器：圆角纸面 + 阴影随离中心距离加深 + 侧卡片压暗
-///
-/// 位置与缩放由 BookshelfScreen 的 Stack + Transform.translate/scale 计算，
-/// 本组件只根据 [x] / [viewportWidth] 算出卡片自身的距离（用于阴影/压暗）
-/// 并渲染圆角纸面容器。
-class _ShelfCard extends StatelessWidget {
-  const _ShelfCard({
-    required this.content,
-    required this.x,
-    required this.viewportWidth,
-    required this.dim,
-  });
-
-  final Widget content;
-  final double x;
-  final double viewportWidth;
-
-  /// 侧卡片压暗强度（0 = 当前卡片不压暗）
-  final double dim;
-
-  @override
-  Widget build(BuildContext context) {
-    final distance =
-        viewportWidth > 0 ? (x.abs() / viewportWidth).clamp(0.0, 1.0) : 0.0;
-    final colors = context.appColors;
-    return Transform.translate(
-      offset: Offset(x, 0),
-      child: Transform.scale(
-        // 离中心越远越缩小，营造卡片堆叠景深
-        scale: 1 - 0.05 * distance,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-          clipBehavior: Clip.antiAlias,
-          foregroundDecoration: dim > 0.005
-              ? BoxDecoration(
-                  color: Colors.black.withValues(alpha: dim),
-                  borderRadius: BorderRadius.circular(20),
-                )
-              : null,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: colors.divider.withValues(alpha: 0.55)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08 + 0.20 * distance),
-                blurRadius: 10 + 22 * distance,
-                offset: Offset(0, 3 + 8 * distance),
-              ),
-            ],
-          ),
-          child: content,
+        alignment: Alignment.center,
+        child: Icon(
+          icon,
+          size: 16,
+          color: selected ? c.surface : c.inkSoft,
         ),
       ),
     );
   }
-}
 
-/// 书架元信息条 · 馆藏数 / 缓存进度
-class _ShelfMetaBar extends StatelessWidget {
-  const _ShelfMetaBar({
-    required this.count,
-    required this.cached,
-    required this.total,
-  });
-
-  final int count;
-  final int cached;
-  final int total;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final theme = Theme.of(context);
+  /// 搜索条（搜索态显示输入框 + 取消；非搜索态显示为可点条）
+  Widget _buildSearchBar(ThemeData theme) {
+    final c = context.appColors;
+    final bool searching = _searchActive;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      padding: const EdgeInsets.fromLTRB(22, 12, 22, 4),
       child: Row(
         children: [
-          _MetaChip(
-            icon: Icons.menu_book_outlined,
-            label: '馆藏',
-            value: '$count',
-            color: colors.agentAccent,
+          Expanded(
+            child: searching
+                ? TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    style: TextStyle(fontSize: 14, color: c.ink),
+                    decoration: InputDecoration(
+                      hintText: '搜索书名或作者',
+                      hintStyle: TextStyle(
+                          fontSize: 14, color: c.inkSoft),
+                      prefixIcon:
+                          Icon(Icons.search, size: 18, color: c.inkSoft),
+                      contentPadding: EdgeInsets.zero,
+                      filled: true,
+                      fillColor: c.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: c.line),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: c.line),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: c.line2),
+                      ),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  )
+                : InkWell(
+                    onTap: () {
+                      setState(() => _searchActive = true);
+                      _searchFocus.requestFocus();
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      height: 40,
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search,
+                              size: 18, color: c.inkSoft),
+                          const SizedBox(width: 8),
+                          Text('搜索书名或作者',
+                              style: TextStyle(
+                                  fontSize: 14, color: c.inkSoft)),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
-          const SizedBox(width: 14),
-          _MetaChip(
-            icon: Icons.cloud_download_outlined,
-            label: '已缓存',
-            value: total > 0 ? '$cached / $total' : '—',
-            color: colors.success,
-          ),
-          const Spacer(),
-          Text(
-            '长按管理',
-            style: AppTypography.metaItalic.copyWith(
-              fontSize: 11,
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+          if (searching) ...[
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: () {
+                _searchController.clear();
+                setState(() => _searchActive = false);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text('取消',
+                    style: TextStyle(
+                        fontSize: 15, color: c.agentAccent)),
+              ),
             ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 筛选 chips + 行尾排序 chip
+  Widget _buildChips(
+    List<Novel> allNovels,
+    Map<String, int> totals,
+    List<Bookshelf> siteShelves,
+    AppColors c,
+    ThemeData theme,
+  ) {
+    Widget chip(
+      String label,
+      int count,
+      bool selected,
+      VoidCallback onTap, {
+      IconData? icon,
+    }) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          decoration: BoxDecoration(
+            color: selected ? c.ink : c.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+                color: selected ? c.ink : c.line),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon,
+                    size: 14,
+                    color: selected ? c.surface : c.inkSoft),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: selected ? c.surface : c.ink,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: selected
+                      ? c.surface.withValues(alpha: 0.75)
+                      : c.inkSoft,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    int countFor(ShelfFilter filter) => allNovels
+        .where((n) => matchesShelfFilter(n, filter, totals[n.url] ?? 0))
+        .length;
+
+    final List<Widget> chips = [
+      chip('全部', allNovels.length,
+          _filter.kind == ShelfFilterKind.all, () {
+        setState(() => _filter = const ShelfFilter.all());
+      }),
+      chip('原创', countFor(const ShelfFilter.original()),
+          _filter.kind == ShelfFilterKind.original, () {
+        setState(() => _filter = const ShelfFilter.original());
+      }),
+      chip('在读', countFor(const ShelfFilter.reading()),
+          _filter.kind == ShelfFilterKind.reading, () {
+        setState(() => _filter = const ShelfFilter.reading());
+      }),
+      chip('读完', countFor(const ShelfFilter.finished()),
+          _filter.kind == ShelfFilterKind.finished, () {
+        setState(() => _filter = const ShelfFilter.finished());
+      }),
+      // 动态站点 chips（保留多站点分架能力）
+      for (final shelf in siteShelves)
+        chip(
+          shelf.name,
+          countFor(ShelfFilter.site(shelf.domain)),
+          _filter.kind == ShelfFilterKind.site &&
+              _filter.siteHost == shelf.domain,
+          () => setState(
+              () => _filter = ShelfFilter.site(shelf.domain!)),
+        ),
+      const Spacer(),
+      // 排序 chip
+      chip(
+        _sort == ShelfSort.recent ? '最近阅读' : '书名',
+        visibleCountForSort(allNovels, totals),
+        false,
+        () => setState(() => _sort =
+            _sort == ShelfSort.recent ? ShelfSort.title : ShelfSort.recent),
+        icon: Icons.swap_vert_rounded,
+      ),
+    ];
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(22, 14, 16, 12),
+      child: Row(
+        children: [
+          for (final chipWidget in chips)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: chipWidget,
+            ),
+        ],
+      ),
+    );
+  }
+
+  int visibleCountForSort(
+      List<Novel> novels, Map<String, int> totals) {
+    return novels.length;
+  }
+
+  String _sourceLabel(Novel novel) =>
+      novel.url.startsWith('custom://') ? '原创' : _hostOf(novel.url);
+
+  String _hostOf(String url) {
+    final uri = Uri.tryParse(url);
+    return (uri == null || uri.host.isEmpty) ? '站点' : uri.host;
+  }
+
+  /// 空态（图标 + 标题 + 说明）
+  Widget _emptyView({required String title, required String subtitle}) {
+    final c = context.appColors;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: c.line),
+            ),
+            alignment: Alignment.center,
+            child: Icon(Icons.menu_book_outlined,
+                size: 38, color: c.agentAccent),
+          ),
+          const SizedBox(height: 14),
+          Text(title,
+              style: AppTypography.head.copyWith(color: c.ink)),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            style: TextStyle(fontSize: 12.5, color: c.inkSoft),
           ),
         ],
       ),
     );
   }
-}
 
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: color),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          value,
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontWeight: FontWeight.bold,
-            color: theme.colorScheme.onSurface,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// 小说卡片 · 封面网格单元
-class _NovelCard extends StatelessWidget {
-  const _NovelCard({
-    required this.novel,
-    required this.totalChapters,
-    required this.cachedChapters,
-    required this.onTap,
-    required this.onContinue,
-    required this.onMenu,
-  });
-
-  final Novel novel;
-  final int totalChapters;
-  final int cachedChapters;
-  final VoidCallback onTap;
-  final VoidCallback onContinue;
-  final VoidCallback onMenu;
-
-  bool get _hasReadingRecord =>
-      novel.lastReadChapterIndex != null && novel.lastReadChapterIndex! > 0;
-
-  double get _readPercent {
-    if (!_hasReadingRecord || totalChapters <= 0) return 0.0;
-    final v = novel.lastReadChapterIndex! / totalChapters;
-    if (v < 0) return 0.0;
-    if (v > 1) return 1.0;
-    return v;
-  }
-
-  double get _cachePercent {
-    if (totalChapters <= 0) return 0.0;
-    final v = cachedChapters / totalChapters;
-    if (v < 0) return 0.0;
-    if (v > 1) return 1.0;
-    return v;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final theme = Theme.of(context);
-    final isOriginal = novel.url.startsWith('custom://');
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onMenu,
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 封面 · 外层 InkWell 已处理 onLongPress，此处不重复绑定
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: NovelCover(
-                        novel: novel,
-                        isReading: _hasReadingRecord,
-                        isOriginal: isOriginal,
-                      ),
-                    ),
-                    // 右上 · 更多操作（封面内浮层固定黑白：封面恒为深色渐变，不随主题变）
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: GestureDetector(
-                        onTap: onMenu,
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.more_horiz,
-                            size: 14,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              // 标题
-              Text(
-                novel.title,
-                style: AppTypography.novelTitle.copyWith(
-                  color: theme.colorScheme.onSurface,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 2),
-              // 作者
-              Text(
-                novel.author,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontStyle: FontStyle.italic,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 6),
-              // 双进度：阅读 + 缓存
-              if (totalChapters > 0)
-                _DualProgress(
-                  readPercent: _readPercent,
-                  cachePercent: _cachePercent,
-                )
-              else
-                Text(
-                  '未获取章节',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.chatHintText,
-                    fontSize: 11,
-                  ),
-                ),
-              // 继续阅读按钮
-              if (_hasReadingRecord) ...[
-                const SizedBox(height: 8),
-                _ContinueButton(onPressed: onContinue),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 双进度条 · 阅读进度（琥珀）+ 缓存进度（苔绿）
-class _DualProgress extends StatelessWidget {
-  const _DualProgress({
-    required this.readPercent,
-    required this.cachePercent,
-  });
-
-  final double readPercent;
-  final double cachePercent;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final theme = Theme.of(context);
-    final trackColor = theme.colorScheme.onSurface.withValues(alpha: 0.08);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 阅读进度
-        Row(
-          children: [
-            Text(
-              '读',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 10,
-                color: colors.agentAccent,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: readPercent,
-                  minHeight: 3,
-                  backgroundColor: trackColor,
-                  valueColor: AlwaysStoppedAnimation(colors.agentAccent),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${(readPercent * 100).round()}%',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 10,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        // 缓存进度
-        Row(
-          children: [
-            Text(
-              '缓',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 10,
-                color: colors.success,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: cachePercent,
-                  minHeight: 3,
-                  backgroundColor: trackColor,
-                  valueColor: AlwaysStoppedAnimation(colors.success),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${(cachePercent * 100).round()}%',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 10,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// 继续阅读按钮
-class _ContinueButton extends StatelessWidget {
-  const _ContinueButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    return SizedBox(
-      height: 28,
-      child: OutlinedButton.icon(
-        onPressed: onPressed,
-        icon: Icon(Icons.menu_book, size: 14, color: colors.agentAccent),
-        label: Text(
-          '继续阅读',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: colors.agentAccent,
-          ),
-        ),
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          minimumSize: Size.zero,
-          side: BorderSide(color: colors.agentAccent.withValues(alpha: 0.5)),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(6),
-          ),
-        ),
-      ),
-    );
+  /// 去掉章节标题的「第 N 章　」前缀（续读卡眉行）
+  static String _stripChapterPrefix(String title) {
+    return title.replaceFirst(RegExp(r'^第\s*\d+\s*[章回节]\s*'), '').trim();
   }
 }

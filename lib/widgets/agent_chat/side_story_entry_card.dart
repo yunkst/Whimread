@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/database_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
-import '../../screens/chapter_list_screen_riverpod.dart';
+import '../../screens/book_page_screen.dart';
 import '../../services/logger_service.dart';
 import '../../utils/toast_utils.dart';
 
@@ -78,7 +78,7 @@ class _SideStoryEntryCardState extends ConsumerState<SideStoryEntryCard> {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ChapterListScreenRiverpod(novel: novel),
+          builder: (_) => BookPageScreen(novel: novel),
         ),
       );
     } catch (e, st) {
