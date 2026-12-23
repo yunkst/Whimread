@@ -23,7 +23,6 @@ import 'services/llm_logger/llm_logger.dart';
 import 'services/native_crash_reporter.dart' show NativeCrashReporter;
 import 'services/novel_agent/agent_scenario.dart';
 import 'services/startup_prompts_runner.dart';
-import 'widgets/agent_chat/agent_floating_button.dart';
 import 'widgets/app_update_dialog.dart';
 import 'widgets/startup_splash.dart';
 
@@ -354,8 +353,7 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
   @override
   void initState() {
     super.initState();
-    unawaited(
-        ref.read(resourceBootstrapNotifierProvider.notifier).bootstrap());
+    unawaited(ref.read(resourceBootstrapNotifierProvider.notifier).bootstrap());
   }
 
   @override
@@ -395,8 +393,8 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
       children: [
         const Positioned.fill(child: AppStartupSplash()),
         FadeTransition(
-          opacity: CurvedAnimation(
-              parent: _revealController, curve: Curves.easeOut),
+          opacity:
+              CurvedAnimation(parent: _revealController, curve: Curves.easeOut),
           child: widget.child,
         ),
       ],
@@ -420,13 +418,12 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver {
+class _HomePageState extends ConsumerState<HomePage>
+    with WidgetsBindingObserver {
   void _onItemTapped(int index, WidgetRef ref) {
     // NavigationBar 回调的是位置 → 映射回枚举；Tab 身份与顺序都在
     // HomeTab 枚举里（core/navigation/home_tab.dart）。
-    ref
-        .read(homeTabNotifierProvider.notifier)
-        .switchTo(HomeTab.values[index]);
+    ref.read(homeTabNotifierProvider.notifier).switchTo(HomeTab.values[index]);
   }
 
   @override
@@ -589,19 +586,10 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     // children 与 destinations 均按 HomeTab.values 顺序生成（见
     // screens/home_tab_pages.dart），顺序天然一致。
     return Scaffold(
-      body: AgentFloatingShell(
-        // 共享 FAB 的场景随当前 Tab 显式声明（issue #23）：
-        // 从阅读页 pop 回浏览器 Tab 不会触发 _onItemTapped，读全局残留值
-        // 会在浏览器 Tab 误开写作助手；Tab 切换经 setState 重建时同步更新。
-        scenarioId: currentTab == HomeTab.browser
-            ? ScenarioIds.webviewExtract
-            : ScenarioIds.writing,
-        // 文字游戏 Tab 不展示聊天 FAB（游玩页与管理页有自己的入口）
-        showFloatingButton: currentTab != HomeTab.textGame,
-        child: IndexedStack(
-          index: currentTab.index,
-          children: buildHomeTabPages(current: currentTab),
-        ),
+      // UI 2.0 P4：全局 AI 悬浮球退役，伴读入口归口到阅读器/书架/作品页。
+      body: IndexedStack(
+        index: currentTab.index,
+        children: buildHomeTabPages(current: currentTab),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: currentTab.index,

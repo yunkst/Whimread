@@ -17,7 +17,7 @@ import 'package:novel_app/screens/bookshelf_screen.dart';
 import 'package:novel_app/screens/home_tab_pages.dart';
 import 'package:novel_app/screens/settings_screen.dart';
 import 'package:novel_app/screens/text_game/text_game_home_screen.dart';
-import 'package:novel_app/screens/webview_browser_screen.dart';
+import 'package:novel_app/screens/find_book_screen.dart';
 
 void main() {
   group('HomeTab 枚举（单一真相源）', () {
@@ -50,18 +50,16 @@ void main() {
       expect(homeTabPages[HomeTab.textGame]!(active: true),
           isA<TextGameHomeScreen>());
       expect(
-          homeTabPages[HomeTab.browser]!(active: true), isA<WebViewBrowserScreen>());
-      expect(homeTabPages[HomeTab.settings]!(active: true),
-          isA<SettingsScreen>());
+          homeTabPages[HomeTab.browser]!(active: true), isA<FindBookScreen>());
+      expect(
+          homeTabPages[HomeTab.settings]!(active: true), isA<SettingsScreen>());
     });
 
-    test('browser builder 把 active 透传给 WebViewBrowserScreen', () {
-      final visible =
-          homeTabPages[HomeTab.browser]!(active: true) as WebViewBrowserScreen;
-      final offstage =
-          homeTabPages[HomeTab.browser]!(active: false) as WebViewBrowserScreen;
-      expect(visible.active, isTrue);
-      expect(offstage.active, isFalse);
+    test('browser builder 返回找书落地页（网页态由页面内部管理）', () {
+      expect(
+          homeTabPages[HomeTab.browser]!(active: true), isA<FindBookScreen>());
+      expect(
+          homeTabPages[HomeTab.browser]!(active: false), isA<FindBookScreen>());
     });
   });
 
@@ -70,19 +68,9 @@ void main() {
       final pages = buildHomeTabPages(current: HomeTab.textGame);
       expect(
         pages.map((w) => w.runtimeType).toList(),
-        [BookshelfScreen, WebViewBrowserScreen, TextGameHomeScreen, SettingsScreen],
+        [BookshelfScreen, FindBookScreen, TextGameHomeScreen, SettingsScreen],
       );
-      // 找书（原浏览器）在枚举中排第 2（index 1），当前选中的是文字游戏 →
-      // 找书页必须拿到 active = false（曾因错位导致浏览器返回手势
-      // 在错误页生效）
-      expect(
-          (pages[HomeTab.browser.index] as WebViewBrowserScreen).active, isFalse);
-      final browserVisible =
-          buildHomeTabPages(current: HomeTab.browser) as List;
-      expect(
-          (browserVisible[HomeTab.browser.index] as WebViewBrowserScreen)
-              .active,
-          isTrue);
+      expect(pages[HomeTab.browser.index], isA<FindBookScreen>());
     });
 
     test('导航栏目的地顺序与枚举文案一致', () {
@@ -104,7 +92,9 @@ void main() {
         expect(destinations[i].label, HomeTab.values[i].label);
         expect(
           pages[i].runtimeType.toString(),
-          homeTabPages[HomeTab.values[i]]!(active: false).runtimeType.toString(),
+          homeTabPages[HomeTab.values[i]]!(active: false)
+              .runtimeType
+              .toString(),
         );
       }
     });

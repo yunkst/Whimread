@@ -19,10 +19,9 @@ import '../services/image_picker_service.dart';
 import '../services/media/media_proxy.dart';
 import '../services/media/media_types.dart';
 import '../widgets/novel/novel_cover.dart';
-import '../widgets/agent_chat/agent_chat_launcher_entry.dart';
+import '../widgets/agent_chat/companion_panel.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
-import '../services/novel_agent/agent_scenario.dart'; // ScenarioIds：FAB 显式声明 writing 场景
 import '../widgets/chapter_list/chapter_list_item.dart';
 import '../widgets/chapter_list/reorderable_chapter_item.dart';
 import '../widgets/chapter_list/empty_chapters_view.dart';
@@ -154,9 +153,10 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     _sideStoryCounts = sideStoryCountsAsync.valueOrNull ?? const {};
 
     // 本章批注角标数据源（P2 划词标注，写路径 bump 信号自动重查）
-    _markCounts =
-        ref.watch(readerMarkCountByChapterProvider(widget.novel.url)).valueOrNull ??
-            const {};
+    _markCounts = ref
+            .watch(readerMarkCountByChapterProvider(widget.novel.url))
+            .valueOrNull ??
+        const {};
 
     // 首次加载完成时，自动滚动到上次阅读位置（通过 ref.listen 副作用驱动，
     // 不在 build 体内直接写 _hasScrolledToLastRead + 调度 postFrameCallback）
@@ -373,10 +373,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                       novelTitle: novel.title,
                       novelUrl: novel.url,
                     );
-                    AgentChatLauncherEntry.open(
-                      context,
-                      scenarioId: ScenarioIds.writing,
-                    );
+                    showCompanionPanel(context);
                   },
                   customBorder: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(999)),

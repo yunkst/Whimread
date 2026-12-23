@@ -26,21 +26,20 @@ import '../core/providers/bookshelf_mutation_provider.dart';
 import '../core/providers/continue_reading_providers.dart';
 import '../core/providers/database_providers.dart';
 import '../core/providers/reading_context_providers.dart';
-import '../widgets/agent_chat/agent_chat_launcher_entry.dart';
 import '../core/providers/scenario_sessions_provider.dart';
 import '../core/providers/side_story_mutation_provider.dart';
 import '../core/providers/service_providers.dart';
 import '../core/providers/text_game_providers.dart';
 import '../core/providers/webview_providers.dart';
 import '../models/text_game.dart';
+import '../widgets/agent_chat/companion_panel.dart';
 import '../services/novel_agent/agent_scenario.dart' show ScenarioIds;
 import '../dialogs/novel_edit_dialog.dart';
 import '../models/site_script.dart';
 import '../widgets/site_bookshelf_refresh_sheet.dart';
 
 /// 「全部」书架（无 const 构造时保证 family key 实例稳定）
-const Bookshelf _allShelf =
-    Bookshelf(kind: BookshelfKind.all, name: '全部');
+const Bookshelf _allShelf = Bookshelf(kind: BookshelfKind.all, name: '全部');
 
 class BookshelfScreen extends ConsumerStatefulWidget {
   const BookshelfScreen({super.key});
@@ -337,10 +336,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
           novelTitle: novel.title,
           novelUrl: novel.url,
         );
-        AgentChatLauncherEntry.open(
-          context,
-          scenarioId: ScenarioIds.writing,
-        );
+        showCompanionPanel(context);
       },
       onEditTitle: () => _editNovelTitle(novel),
       onSetCover: () async => _setNovelCover(novel),
@@ -363,11 +359,10 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = context.appColors;
-    final allNovels =
-        ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
-            const <Novel>[];
-    final lastReadTimes =
-        ref.watch(shelfLastReadTimesProvider).valueOrNull ?? const <String, int>{};
+    final allNovels = ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
+        const <Novel>[];
+    final lastReadTimes = ref.watch(shelfLastReadTimesProvider).valueOrNull ??
+        const <String, int>{};
     final totals = _totalsMap();
     final shelves =
         ref.watch(bookshelfShelvesProvider).valueOrNull ?? const <Bookshelf>[];
@@ -404,8 +399,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
   }
 
   Map<String, int> _totalsMap() {
-    final stats =
-        ref.watch(shelfCacheStatsProvider(_allShelf)).valueOrNull;
+    final stats = ref.watch(shelfCacheStatsProvider(_allShelf)).valueOrNull;
     return stats == null
         ? const <String, int>{}
         : stats.map((url, s) => MapEntry(url, s.total));
@@ -434,8 +428,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                       totalChapters: _totalsMap()[novel.url] ?? 0,
                       sourceLabel: _sourceLabel(novel),
                       onTap: () => _continueReading(novel),
-                      onMenu: () =>
-                          _showBookshelfMenu(novel, _totalsMap()[novel.url] ?? 0),
+                      onMenu: () => _showBookshelfMenu(
+                          novel, _totalsMap()[novel.url] ?? 0),
                       onOpenBookPage: () => _openBookPage(novel),
                     );
                   },
@@ -493,10 +487,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                               percent: info.percent,
                               totalChapters: info.totalChapters,
                             ),
-                            onRead: () =>
-                                _continueReading(info.novel),
-                            onOpenBookPage: () =>
-                                _openBookPage(info.novel),
+                            onRead: () => _continueReading(info.novel),
+                            onOpenBookPage: () => _openBookPage(info.novel),
                           ),
                   ),
             ),
@@ -519,8 +511,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
               sliver: SliverGrid(
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   mainAxisSpacing: 20,
                   crossAxisSpacing: 14,
@@ -533,8 +524,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                       novel: novel,
                       totalChapters: totals[novel.url] ?? 0,
                       onTap: () => _continueReading(novel),
-                      onMenu: () => _showBookshelfMenu(
-                          novel, totals[novel.url] ?? 0),
+                      onMenu: () =>
+                          _showBookshelfMenu(novel, totals[novel.url] ?? 0),
                     );
                   },
                   childCount: visible.length,
@@ -553,8 +544,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                       totalChapters: totals[novel.url] ?? 0,
                       sourceLabel: _sourceLabel(novel),
                       onTap: () => _continueReading(novel),
-                      onMenu: () => _showBookshelfMenu(
-                          novel, totals[novel.url] ?? 0),
+                      onMenu: () =>
+                          _showBookshelfMenu(novel, totals[novel.url] ?? 0),
                       onOpenBookPage: () => _openBookPage(novel),
                     );
                   },
@@ -569,9 +560,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
 
   /// 页头：标题 + 统计 + 视图切换/搜索/云同步
   Widget _buildHeader(AppColors c, ThemeData theme) {
-    final allNovels =
-        ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
-            const <Novel>[];
+    final allNovels = ref.watch(shelfNovelsProvider(_allShelf)).valueOrNull ??
+        const <Novel>[];
     final readingCount = allNovels
         .where((n) => matchesShelfFilter(
             n, const ShelfFilter.reading(), _totalsMap()[n.url] ?? 0))
@@ -590,16 +580,36 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
               children: [
                 Text(
                   '书架',
-                  style: AppTypography.display
-                      .copyWith(color: c.ink),
+                  style: AppTypography.display.copyWith(color: c.ink),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '${allNovels.length} 本 · 在读 $readingCount · 原创 $originalCount',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      fontSize: 12.5, color: c.inkSoft),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(fontSize: 12.5, color: c.inkSoft),
                 ),
               ],
+            ),
+          ),
+          // 伴读固定入口（P4：取代全局悬浮球）
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: TextButton.icon(
+              onPressed: () => showCompanionPanel(context),
+              icon: Icon(Icons.auto_awesome, size: 15, color: c.agentAccent),
+              label: Text('伴读',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.agentAccent)),
+              style: TextButton.styleFrom(
+                backgroundColor: c.accent2.withValues(alpha: 0.10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: const StadiumBorder(),
+              ),
             ),
           ),
           // 双视图切换
@@ -644,8 +654,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                   scripts.any((SiteScript s) => s.hasBookshelfJs);
               if (!hasBookshelfScript) return const SizedBox.shrink();
               return IconButton(
-                icon: Icon(Icons.cloud_sync_outlined,
-                    size: 22, color: c.ink),
+                icon: Icon(Icons.cloud_sync_outlined, size: 22, color: c.ink),
                 tooltip: '刷新网站书架',
                 onPressed: () => _showRefreshSheet(context),
               );
@@ -698,8 +707,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                     style: TextStyle(fontSize: 14, color: c.ink),
                     decoration: InputDecoration(
                       hintText: '搜索书名或作者',
-                      hintStyle: TextStyle(
-                          fontSize: 14, color: c.inkSoft),
+                      hintStyle: TextStyle(fontSize: 14, color: c.inkSoft),
                       prefixIcon:
                           Icon(Icons.search, size: 18, color: c.inkSoft),
                       contentPadding: EdgeInsets.zero,
@@ -729,8 +737,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       height: 40,
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
                         color: c.surface,
                         borderRadius: BorderRadius.circular(12),
@@ -738,12 +745,10 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.search,
-                              size: 18, color: c.inkSoft),
+                          Icon(Icons.search, size: 18, color: c.inkSoft),
                           const SizedBox(width: 8),
                           Text('搜索书名或作者',
-                              style: TextStyle(
-                                  fontSize: 14, color: c.inkSoft)),
+                              style: TextStyle(fontSize: 14, color: c.inkSoft)),
                         ],
                       ),
                     ),
@@ -759,8 +764,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text('取消',
-                    style: TextStyle(
-                        fontSize: 15, color: c.agentAccent)),
+                    style: TextStyle(fontSize: 15, color: c.agentAccent)),
               ),
             ),
           ],
@@ -793,16 +797,13 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
           decoration: BoxDecoration(
             color: selected ? c.ink : c.surface,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-                color: selected ? c.ink : c.line),
+            border: Border.all(color: selected ? c.ink : c.line),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon,
-                    size: 14,
-                    color: selected ? c.surface : c.inkSoft),
+                Icon(icon, size: 14, color: selected ? c.surface : c.inkSoft),
                 const SizedBox(width: 4),
               ],
               Text(
@@ -818,9 +819,8 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                 '$count',
                 style: TextStyle(
                   fontSize: 11,
-                  color: selected
-                      ? c.surface.withValues(alpha: 0.75)
-                      : c.inkSoft,
+                  color:
+                      selected ? c.surface.withValues(alpha: 0.75) : c.inkSoft,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -835,8 +835,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
         .length;
 
     final List<Widget> chips = [
-      chip('全部', allNovels.length,
-          _filter.kind == ShelfFilterKind.all, () {
+      chip('全部', allNovels.length, _filter.kind == ShelfFilterKind.all, () {
         setState(() => _filter = const ShelfFilter.all());
       }),
       chip('原创', countFor(const ShelfFilter.original()),
@@ -920,12 +919,11 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
               border: Border.all(color: c.line),
             ),
             alignment: Alignment.center,
-            child: Icon(Icons.menu_book_outlined,
-                size: 38, color: c.agentAccent),
+            child:
+                Icon(Icons.menu_book_outlined, size: 38, color: c.agentAccent),
           ),
           const SizedBox(height: 14),
-          Text(title,
-              style: AppTypography.head.copyWith(color: c.ink)),
+          Text(title, style: AppTypography.head.copyWith(color: c.ink)),
           const SizedBox(height: 6),
           Text(
             subtitle,

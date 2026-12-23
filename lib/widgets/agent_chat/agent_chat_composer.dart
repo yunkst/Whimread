@@ -20,6 +20,9 @@ class AgentChatComposer extends ConsumerStatefulWidget {
   /// 外部可选注入：当前是否在选图+上传中（dialog 锁定 + 按钮转圈）。
   final bool isPickingImage;
 
+  /// 输入框提示文案（伴读面板与写作助手区分）
+  final String hintText;
+
   const AgentChatComposer({
     super.key,
     this.onSend,
@@ -29,6 +32,7 @@ class AgentChatComposer extends ConsumerStatefulWidget {
     this.controller,
     this.focusNode,
     this.isPickingImage = false,
+    this.hintText = '和写作助手说点什么…',
   });
 
   @override
@@ -37,10 +41,12 @@ class AgentChatComposer extends ConsumerStatefulWidget {
 
 class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
   // 内部自管理 fallback（向后兼容 Task 7：不传 controller 时自己持有）
-  late final TextEditingController _internalController = TextEditingController();
+  late final TextEditingController _internalController =
+      TextEditingController();
   late final FocusNode _internalFocus = FocusNode();
 
-  TextEditingController get _controller => widget.controller ?? _internalController;
+  TextEditingController get _controller =>
+      widget.controller ?? _internalController;
   FocusNode get _focus => widget.focusNode ?? _internalFocus;
 
   bool _hasText = false;
@@ -100,7 +106,8 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                 child: Stack(
                   children: [
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 80, maxHeight: 80),
+                      constraints:
+                          const BoxConstraints(maxWidth: 80, maxHeight: 80),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: MediaView(
@@ -110,7 +117,8 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                       ),
                     ),
                     Positioned(
-                      top: 0, right: 0,
+                      top: 0,
+                      right: 0,
                       child: GestureDetector(
                         onTap: () => widget.onClearAttachment?.call(null),
                         child: Container(
@@ -119,7 +127,8 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                             color: colors.inkSoft,
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(AgentIcons.close, size: 16, color: colors.agentOnBrand),
+                          child: Icon(AgentIcons.close,
+                              size: 16, color: colors.agentOnBrand),
                         ),
                       ),
                     ),
@@ -146,7 +155,7 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                       minLines: 1,
                       style: TextStyle(fontSize: 13, color: colors.ink),
                       decoration: InputDecoration(
-                        hintText: '和写作助手说点什么…',
+                        hintText: widget.hintText,
                         hintStyle: TextStyle(color: colors.chatHintText),
                         border: InputBorder.none,
                         isDense: true,
@@ -161,7 +170,8 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                   tooltip: '添加图片',
                   icon: Icon(AgentIcons.plus, size: 19),
                   color: colors.inkSoft,
-                  onPressed: widget.isPickingImage ? null : widget.onAttachMedia,
+                  onPressed:
+                      widget.isPickingImage ? null : widget.onAttachMedia,
                 ),
                 const SizedBox(width: 2),
                 _SendButton(
@@ -184,7 +194,9 @@ class _SendButton extends StatelessWidget {
   final bool isSupplementary;
   final VoidCallback onPressed;
   const _SendButton(
-      {required this.enabled, required this.isSupplementary, required this.onPressed});
+      {required this.enabled,
+      required this.isSupplementary,
+      required this.onPressed});
 
   @override
   Widget build(BuildContext context) {

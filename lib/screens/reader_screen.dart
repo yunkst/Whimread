@@ -65,7 +65,8 @@ import '../core/providers/reader_edit_mode_provider.dart';
 import '../core/providers/reader_state_providers.dart'; // 新增：细粒度状态Provider
 import '../core/providers/reading_context_providers.dart';
 import '../widgets/agent_chat/agent_floating_button.dart';
-import '../widgets/agent_chat/agent_chat_launcher_entry.dart'; // 标注重写入口打开对话窗口
+import '../widgets/agent_chat/agent_chat_launcher_entry.dart'; // 按标注重写仍用专用场景弹窗
+import '../widgets/agent_chat/companion_panel.dart';
 import '../widgets/reader/version_history_sheet.dart';
 import '../models/chapter_version.dart';
 import '../models/reader_mark.dart'; // 划词标注（划线/想法/AI 批注）
@@ -99,9 +100,7 @@ class ReaderScreen extends ConsumerStatefulWidget {
 
 // ============ State Fields ============
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
-    with
-        TickerProviderStateMixin,
-        AutoScrollMixin {
+    with TickerProviderStateMixin, AutoScrollMixin {
   final ReaderScrollController _scrollController = ReaderScrollController();
 
   // ========== 新增：ReaderContentController ==========
@@ -149,6 +148,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 划词胶囊菜单句柄（清选区/切章/退出时关闭）
   SelectionMenuHandle? _selectionMenuHandle;
+
+  // UI 2.0 P4：伴读面板直接嵌入阅读器 Stack（不用 root Overlay，
+  // 避免与划词菜单/路由 Overlay 叠层导致输入框被裁）。
+  bool _companionVisible = false;
+  String? _companionDraft;
+  final _companionHeight = ValueNotifier<double>(0.56);
 
   /// 当前章的划词标注列表
   List<ReaderMark> get _currentMarks =>
@@ -199,7 +204,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 有效显示设置（per-novel 覆盖 ⊕ 全局默认；加载未完成回落内置默认）
   ReaderDisplaySettings get _effectiveDisplaySettings =>
-      ref.read(readerSettingsStateNotifierProvider).valueOrNull
+      ref
+          .read(readerSettingsStateNotifierProvider)
+          .valueOrNull
           ?.effective(widget.novel.url) ??
       const ReaderDisplaySettings();
 
@@ -391,6 +398,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _bannerTimer?.cancel();
     // 划词胶囊菜单挂在 root overlay，页面销毁前必须摘除（防泄露）
     _selectionMenuHandle?.dismiss();
+    _companionHeight.dispose();
     // 恢复系统状态栏/导航栏（沉浸模式可能隐藏了它们）
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -853,15 +861,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         final String quote = selected;
         _clearSelection();
         _refreshReadingContext(quote: quote);
-        AgentChatLauncherEntry.open(
+        showCompanionPanel(
           context,
-          scenarioId: ScenarioIds.writing,
+          quote: quote,
           initialDraft: '关于「$quote」：',
         );
       },
       onRewrite: () {
-        _saveSelectionMark(
-            ReaderMarkKind.ai, '已标记：交给 AI 按批注重写这一段。');
+        _saveSelectionMark(ReaderMarkKind.ai, '已标记：交给 AI 按批注重写这一段。');
         ToastUtils.showInfo('已加入本章批注 · 点「伴读」查看', context: context);
       },
     );
@@ -930,8 +937,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _loadBookmarkFor(Chapter chapter) async {
     try {
       final repo = ref.read(readerBookmarkRepositoryProvider);
-      final bm =
-          await repo.getForChapter(widget.novel.url, chapter.url);
+      final bm = await repo.getForChapter(widget.novel.url, chapter.url);
       if (!mounted) return;
       setState(() => _currentChapterBookmark = bm);
     } catch (e, stackTrace) {
@@ -1039,9 +1045,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       },
       onAskAI: (String quote) {
         _refreshReadingContext(quote: quote);
-        AgentChatLauncherEntry.open(
+        showCompanionPanel(
           context,
-          scenarioId: ScenarioIds.writing,
+          quote: quote,
           initialDraft: '关于「$quote」：',
         );
       },
@@ -1062,8 +1068,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (_isRewriteRunning) {
       // 会话存在全局 scenarioSessionsProvider，启动时弹出的对话窗口被关掉后，
       // 点击 FAB 重开仍能看到正在跑的过程；静默 return 会让用户误以为按钮失灵。
-      AgentChatLauncherEntry.open(
-          context, scenarioId: ScenarioIds.annotationRewrite);
+      AgentChatLauncherEntry.open(context,
+          scenarioId: ScenarioIds.annotationRewrite);
       return;
     }
     if (_currentMarks.isEmpty) return;
@@ -1110,7 +1116,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     try {
       // 打开对话窗口（切到 annotation_rewrite 场景），让用户实时看到 agent 工作过程
-      AgentChatLauncherEntry.open(context, scenarioId: ScenarioIds.annotationRewrite);
+      AgentChatLauncherEntry.open(context,
+          scenarioId: ScenarioIds.annotationRewrite);
 
       final session = ref
           .read(scenarioSessionsProvider.notifier)
@@ -1288,7 +1295,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 由 [AgentFloatingShell] 通过 overrideChild 渲染（仅本章节有标注时）。
   /// 角标数量 = `_currentMarks.length`，让用户一眼看到有几条待消化批注。
 
-
   /// 顶部 banner：重写成功后短暂展示，可一键打开版本历史还原
   Widget _buildRewriteBanner(BuildContext context) {
     final theme = Theme.of(context);
@@ -1367,7 +1373,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (mounted) {
           ToastUtils.showSuccess('已恢复默认排版', context: context);
         }
-        return ref.read(readerSettingsStateNotifierProvider).valueOrNull
+        return ref
+                .read(readerSettingsStateNotifierProvider)
+                .valueOrNull
                 ?.effective(widget.novel.url) ??
             const ReaderDisplaySettings();
       },
@@ -1376,7 +1384,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         if (mounted) {
           ToastUtils.showSuccess('已设为默认 · 新书沿用这套设置', context: context);
         }
-        return ref.read(readerSettingsStateNotifierProvider).valueOrNull
+        return ref
+                .read(readerSettingsStateNotifierProvider)
+                .valueOrNull
                 ?.effective(widget.novel.url) ??
             const ReaderDisplaySettings();
       },
@@ -1400,11 +1410,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     try {
       // 走 ChapterMutationNotifier 收口：写库 + bump signal 触发章节列表软刷新
       await ref.read(chapterMutationProvider.notifier).updateChapterContent(
-        _currentChapter.url,
-        _contentController.content,
-        source: 'edit',
-        novelUrl: widget.novel.url,
-      );
+            _currentChapter.url,
+            _contentController.content,
+            source: 'edit',
+            novelUrl: widget.novel.url,
+          );
 
       if (mounted) {
         ToastUtils.showSuccess('章节内容已保存', context: context);
@@ -1438,9 +1448,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final contentState = ref.watch(chapterContentStateNotifierProvider);
 
     // UI 2.0 显示设置（per-novel ⊕ 全局；加载未完成回落内置默认）
-    final ReaderDisplaySettings displaySettings = ref.watch(
-            readerSettingsStateNotifierProvider).valueOrNull
-        ?.effective(widget.novel.url) ??
+    final ReaderDisplaySettings displaySettings = ref
+            .watch(readerSettingsStateNotifierProvider)
+            .valueOrNull
+            ?.effective(widget.novel.url) ??
         const ReaderDisplaySettings();
     final bool isPaged =
         !isEditMode && displaySettings.pageMode != ReaderPageMode.scroll;
@@ -1475,9 +1486,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     // 正文分段：阅读模式 = 全部已拼接章节；编辑模式 = 仅当前章（分页模式不需要）
-    final segments = isPaged
-        ? const <ReaderChapterSegment>[]
-        : _buildSegments(isEditMode);
+    final segments =
+        isPaged ? const <ReaderChapterSegment>[] : _buildSegments(isEditMode);
 
     // 本章番外角标数据：按宿主小说分桶的章 → 番外数映射（番外创建/删除后
     // sideStorySignalProvider bump 自动重查）。用动态 [_currentChapter.url]
@@ -1491,8 +1501,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       // 顶栏不用 Scaffold.appBar 而以悬浮覆盖层呈现（见 _buildBody）：
       // Scaffold.appBar 显隐会推挤 body 导致正文抖动，覆盖层不动正文布局
       // UI 2.0 分页模式：阅读背景独立于 App 主题，Scaffold 底色随背景
-      backgroundColor:
-          isPaged ? displaySettings.background.bgColor : null,
+      backgroundColor: isPaged ? displaySettings.background.bgColor : null,
       body: _buildBody(
         context,
         isEditMode,
@@ -1568,8 +1577,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           isAutoScrolling: isAutoScrolling,
           onSentenceLongPress: (chapterUrl, paragraphIndex, paragraph,
                   charOffset, globalPos) =>
-              _handleSentenceLongPress(chapterUrl, paragraphIndex, paragraph,
-                  charOffset, globalPos),
+              _handleSentenceLongPress(
+                  chapterUrl, paragraphIndex, paragraph, charOffset, globalPos),
           selectionProvider: (chapterUrl, paragraphIndex) {
             final sel = _activeSelection;
             if (sel == null ||
@@ -1616,12 +1625,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         currentIndex != -1 && currentIndex < widget.chapters.length - 1;
 
     // 工具栏可见时，顶部提示避让到工具栏下方
-    final topTipOffset =
-        _isChromeVisible ? _toolbarOverlayHeight + 8 : 8.0;
+    final topTipOffset = _isChromeVisible ? _toolbarOverlayHeight + 8 : 8.0;
     // 底部提示避让到底栏（底栏含安全区）上方
-    final bottomTipOffset = _isChromeVisible
-        ? MediaQuery.paddingOf(context).bottom + 88
-        : 88.0;
+    final bottomTipOffset =
+        _isChromeVisible ? MediaQuery.paddingOf(context).bottom + 88 : 88.0;
 
     return Stack(
       children: [
@@ -1681,9 +1688,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   color: Theme.of(context).colorScheme.surface,
                   boxShadow: [
                     BoxShadow(
-                      color: Theme.of(context)
-                          .shadowColor
-                          .withValues(alpha: 0.1),
+                      color:
+                          Theme.of(context).shadowColor.withValues(alpha: 0.1),
                       blurRadius: 4,
                       offset: const Offset(0, -2),
                     ),
@@ -1697,9 +1703,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         ElevatedButton.icon(
-                          onPressed: hasPrevious
-                              ? _goToPreviousChapter
-                              : null,
+                          onPressed: hasPrevious ? _goToPreviousChapter : null,
                           icon: const Icon(Icons.arrow_back),
                           label: const Text('上一章'),
                         ),
@@ -1708,8 +1712,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           style: const TextStyle(fontSize: 14),
                         ),
                         ElevatedButton.icon(
-                          onPressed:
-                              hasNext ? _goToNextChapter : null,
+                          onPressed: hasNext ? _goToNextChapter : null,
                           icon: const Icon(Icons.arrow_forward),
                           label: const Text('下一章'),
                           style: ElevatedButton.styleFrom(
@@ -1741,8 +1744,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 chapters: widget.chapters,
                 isEditMode: isEditMode,
                 showAnnotationRewrite: hasAnnotations,
-                sideStoryCount:
-                    _sideStoryCounts[_currentChapter.url] ?? 0,
+                sideStoryCount: _sideStoryCounts[_currentChapter.url] ?? 0,
                 onSideStoryTap: _openSideStoryList,
                 onToggleEditMode: () =>
                     ref.read(readerEditModeProvider.notifier).toggle(),
@@ -1843,8 +1845,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             ToastUtils.showInfo('已经是第一章了', context: context);
           }
         },
-        onSentenceLongPress: (int paragraphIndex, int charOffset,
-            Offset globalPos) {
+        onSentenceLongPress:
+            (int paragraphIndex, int charOffset, Offset globalPos) {
           final List<String> paragraphs = _pagedParagraphs(contentState);
           if (paragraphIndex < 0 || paragraphIndex >= paragraphs.length) {
             return;
@@ -1874,82 +1876,116 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final double topTipOffset =
         _isChromeVisible ? MediaQuery.paddingOf(context).top + 60 : 8.0;
 
-    return Stack(
-      children: [
-        Positioned.fill(child: content),
-        // 「已按标注重写」banner（重写成功提示，与滚动模式同款）
-        if (_showRewriteBanner)
+    return PopScope(
+      canPop: !_companionVisible,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _companionVisible) _closeCompanionChat();
+      },
+      child: Stack(
+        children: [
+          Positioned.fill(child: content),
+          // 「已按标注重写」banner（重写成功提示，与滚动模式同款）
+          if (_showRewriteBanner)
+            Positioned(
+              top: topTipOffset,
+              left: 16,
+              right: 16,
+              child: _buildRewriteBanner(context),
+            ),
+          // 沉浸态「伴读」胶囊（替代旧 AI 悬浮球在阅读器内的职责）
+          if (!_isChromeVisible && !contentState.isLoading)
+            Positioned(
+              bottom: MediaQuery.paddingOf(context).bottom + 10,
+              left: 0,
+              right: 0,
+              child: ReaderCompanionPeek(
+                palette: palette,
+                onTap: _openCompanionChat,
+              ),
+            ),
+          // 底栏覆盖层（滑杆 + 目录/日夜/Aa/伴读）
           Positioned(
-            top: topTipOffset,
-            left: 16,
-            right: 16,
-            child: _buildRewriteBanner(context),
-          ),
-        // 沉浸态「伴读」胶囊（替代旧 AI 悬浮球在阅读器内的职责）
-        if (!_isChromeVisible && !contentState.isLoading)
-          Positioned(
-            bottom: MediaQuery.paddingOf(context).bottom + 10,
             left: 0,
             right: 0,
-            child: ReaderCompanionPeek(
-              palette: palette,
-              onTap: _openCompanionChat,
-            ),
-          ),
-        // 底栏覆盖层（滑杆 + 目录/日夜/Aa/伴读）
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: IgnorePointer(
-            ignoring: !_isChromeVisible,
-            child: AnimatedOpacity(
-              opacity: _isChromeVisible ? 1.0 : 0.0,
-              duration: _chromeFadeDuration,
-              child: ReaderBottomBar(
-                currentIndex: currentIndex,
-                totalChapters: widget.chapters.length,
-                palette: palette,
-                onChapterSelected: (int index) {
-                  if (index != _currentChapterIndex &&
-                      index >= 0 &&
-                      index < widget.chapters.length) {
-                    _navigateToChapter(widget.chapters[index]);
-                  }
-                },
-                onToc: () => _openToc(settings),
-                isBookmarked: _currentChapterBookmark != null,
-                onBookmark: _toggleBookmark,
-                onToggleNight: _toggleReaderNight,
-                isDarkBackground: palette.isDark,
-                onSettings: _showReaderSettingsSheet,
-                onCompanion: _openCompanionChat,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !_isChromeVisible,
+              child: AnimatedOpacity(
+                opacity: _isChromeVisible ? 1.0 : 0.0,
+                duration: _chromeFadeDuration,
+                child: ReaderBottomBar(
+                  currentIndex: currentIndex,
+                  totalChapters: widget.chapters.length,
+                  palette: palette,
+                  onChapterSelected: (int index) {
+                    if (index != _currentChapterIndex &&
+                        index >= 0 &&
+                        index < widget.chapters.length) {
+                      _navigateToChapter(widget.chapters[index]);
+                    }
+                  },
+                  onToc: () => _openToc(settings),
+                  isBookmarked: _currentChapterBookmark != null,
+                  onBookmark: _toggleBookmark,
+                  onToggleNight: _toggleReaderNight,
+                  isDarkBackground: palette.isDark,
+                  onSettings: _showReaderSettingsSheet,
+                  onCompanion: _openCompanionChat,
+                ),
               ),
             ),
           ),
-        ),
-        // 顶栏覆盖层（返回 / 章名 / 更多）
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            ignoring: !_isChromeVisible,
-            child: AnimatedOpacity(
-              opacity: _isChromeVisible ? 1.0 : 0.0,
-              duration: _chromeFadeDuration,
-              child: ReaderTopBar(
-                palette: palette,
-                chapterTitle: _currentChapter.title,
-                bookTitle: widget.novel.title,
-                chapterPercent: _pagedChapterPercent,
-                onBack: () => Navigator.of(context).maybePop(),
-                onMore: _showReaderMenu,
+          // 顶栏覆盖层（返回 / 章名 / 更多）
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              ignoring: !_isChromeVisible,
+              child: AnimatedOpacity(
+                opacity: _isChromeVisible ? 1.0 : 0.0,
+                duration: _chromeFadeDuration,
+                child: ReaderTopBar(
+                  palette: palette,
+                  chapterTitle: _currentChapter.title,
+                  bookTitle: widget.novel.title,
+                  chapterPercent: _pagedChapterPercent,
+                  onBack: () => Navigator.of(context).maybePop(),
+                  onMore: _showReaderMenu,
+                ),
               ),
             ),
           ),
-        ),
-      ],
+          // 伴读面板：嵌入当前路由的 Stack，半屏不遮挡上方正文；避免 root
+          // Overlay 与划词菜单叠层造成的重复绘制/输入框裁切。
+          if (_companionVisible)
+            Positioned.fill(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _companionHeight,
+                builder: (context, heightFactor, _) => Padding(
+                  padding: EdgeInsets.only(
+                      bottom: MediaQuery.viewInsetsOf(context).bottom),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: SizedBox(
+                      height: MediaQuery.sizeOf(context).height * heightFactor,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: CompanionPanelSheet(
+                          initialDraft: _companionDraft,
+                          initialFull: false,
+                          embedded: true,
+                          embeddedHeight: _companionHeight,
+                          onClose: _closeCompanionChat,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1989,8 +2025,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 目录抽屉 → 跳章
   Future<void> _openToc(ReaderDisplaySettings settings) async {
     _clearSelection();
-    final int index =
-        _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
+    final int index = _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
     // 抽屉打开前查全本书签/标注（书签·笔记页签数据源）
     List<ReaderMark> marks = const [];
     List<ReaderBookmark> bookmarks = const [];
@@ -2035,7 +2070,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         await ref
             .read(readerBookmarkRepositoryProvider)
             .deleteForChapter(widget.novel.url, bookmark.chapterUrl);
-        if (mounted && _currentChapterBookmark?.chapterUrl == bookmark.chapterUrl) {
+        if (mounted &&
+            _currentChapterBookmark?.chapterUrl == bookmark.chapterUrl) {
           setState(() => _currentChapterBookmark = null);
         }
       },
@@ -2085,11 +2121,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _applyPagedSystemChrome(next);
   }
 
-  /// 伴读入口（P4 换伴读面板；P1 沿用现有写作场景对话窗口）
-  void _openCompanionChat() {
-    // 无划词入口：清掉可能残留的引用（划词「问 AI」走 _refreshReadingContext）
+  /// 伴读入口：半屏面板嵌入阅读器 Stack，上方正文保持可交互（UI 2.0 P4）。
+  void _openCompanionChat({String? quote, String? initialDraft}) {
+    _refreshReadingContext(quote: quote);
+    setState(() {
+      _companionDraft = initialDraft;
+      _companionHeight.value = 0.56;
+      _companionVisible = true;
+    });
+  }
+
+  void _closeCompanionChat() {
+    if (!_companionVisible) return;
+    setState(() => _companionVisible = false);
     _refreshReadingContext();
-    AgentChatLauncherEntry.open(context, scenarioId: ScenarioIds.writing);
   }
 
   /// 分页模式「更多」菜单（与顶栏菜单同源动作；按标注重写按条件展示）
@@ -2134,8 +2179,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           // 全文编辑依赖滚动列表：先切滚动模式再进入编辑
           ref
               .read(readerSettingsStateNotifierProvider.notifier)
-              .setForNovel(widget.novel.url,
-                  _effectiveDisplaySettings.copyWith(pageMode: ReaderPageMode.scroll))
+              .setForNovel(
+                  widget.novel.url,
+                  _effectiveDisplaySettings.copyWith(
+                      pageMode: ReaderPageMode.scroll))
               .then((_) {
             if (mounted) {
               ref.read(readerEditModeProvider.notifier).toggle();
@@ -2312,13 +2359,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final blocks = _concat.blocks;
     if (blocks.isEmpty) return const [];
     final currentUrl = _currentChapter.url;
-    final Iterable<ReaderChapterBlock> blocksToShow = isEditMode
-        ? blocks.where((b) => b.chapter.url == currentUrl)
-        : blocks;
+    final Iterable<ReaderChapterBlock> blocksToShow =
+        isEditMode ? blocks.where((b) => b.chapter.url == currentUrl) : blocks;
     return [for (final block in blocksToShow) _buildSegment(block, isEditMode)];
   }
 
-  ReaderChapterSegment _buildSegment(ReaderChapterBlock block, bool isEditMode) {
+  ReaderChapterSegment _buildSegment(
+      ReaderChapterBlock block, bool isEditMode) {
     // 章节起点标记 key（0 高度条目携带，供视口检测/重定位）
     _concat.registerStartKey(block.chapter.url);
 

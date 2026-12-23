@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../core/providers/find_book_providers.dart';
 import '../core/providers/database_providers.dart';
 import '../core/providers/script_presence_provider.dart';
 import '../services/crawler/site_key.dart';
@@ -27,10 +28,21 @@ import '../widgets/webview_import_bookshelf_button.dart';
 /// 浏览器即使不可见（offstage）仍挂载在树上，其 PopScope 也会参与返回键分发。
 /// 因此仅在 active 时拦截系统返回手势，避免在其他 Tab 误触发 WebView 后退。
 class WebViewBrowserScreen extends ConsumerStatefulWidget {
-  const WebViewBrowserScreen({super.key, this.active = true});
+  const WebViewBrowserScreen({
+    super.key,
+    this.active = true,
+    this.initialUrl,
+    this.onExit,
+  });
 
   /// 当前是否为可见的 Tab
   final bool active;
+
+  /// 找书页进入网页态时的目标 URL（null 沿用默认搜索页）
+  final String? initialUrl;
+
+  /// 返回找书落地页（网页态专用）
+  final VoidCallback? onExit;
 
   @override
   ConsumerState<WebViewBrowserScreen> createState() =>
@@ -126,10 +138,31 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
     refreshFor(ref.read(webviewCurrentDomainProvider));
 
     return PopScope(
-      // 仅在当前 Tab 可见时拦截系统返回手势；不可见时让返回键正常向上传递。
-      canPop: !widget.active,
+      // 找书网页态：系统返回先回找书落地页；网页有历史时再优先 WebView 后退。
+      // 非找书场景保留原 active 门控，避免 IndexedStack 隐藏页抢返回键。
+      canPop: widget.onExit != null ? false : !widget.active,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (widget.onExit != null) {
+          bool canBack;
+          try {
+            canBack = await notifier.canGoBack().timeout(
+                  const Duration(milliseconds: 500),
+                );
+          } catch (_) {
+            canBack = false;
+          }
+          if (canBack) {
+            try {
+              await notifier.goBack().timeout(const Duration(seconds: 3));
+              return;
+            } catch (_) {
+              // 后退失败仍回落地页，不把用户困在网页态。
+            }
+          }
+          widget.onExit!();
+          return;
+        }
         bool canBack;
         try {
           canBack = await notifier.canGoBack().timeout(
@@ -154,6 +187,13 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          leading: widget.onExit == null
+              ? null
+              : IconButton(
+                  tooltip: '返回找书',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: widget.onExit,
+                ),
           titleSpacing: 0,
           title: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -251,19 +291,30 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
                 ),
               ],
             ),
-            // 右下角悬浮按钮：导入网站书架（v40+，仅在当前域名有 bookshelf_js 时显示）
-            // + 添加小说（叠加在上方，间距 12）
-            const Positioned(
+            // 网页态底部胶囊工具栏（P4）：导入站点书架 + 加入书架合并为一组，
+            // 避免两个悬浮方块遮挡正文。按钮是否可见仍由脚本/识别状态决定。
+            Positioned(
+              left: 16,
               right: 16,
               bottom: 16,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  WebViewImportBookshelfFab(),
-                  SizedBox(height: 12),
-                  WebViewAddNovelFab(),
-                ],
+              child: Center(
+                child: Material(
+                  color: context.appColors.surface,
+                  elevation: 6,
+                  shadowColor: const Color(0x33000000),
+                  shape: const StadiumBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        WebViewImportBookshelfFab(),
+                        SizedBox(width: 8),
+                        WebViewAddNovelFab(),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
@@ -293,7 +344,8 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
   Widget _buildWebView(bool desktopMode, WebViewControllerNotifier notifier) {
     // InAppWebView 本体：两种模式共用同一个 widget 实例
     final webView = InAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://so.com')),
+      initialUrlRequest:
+          URLRequest(url: WebUri(widget.initialUrl ?? 'https://so.com')),
       initialSettings: desktopModeSettings(desktopMode),
       initialUserScripts: UnmodifiableListView<UserScript>([
         UserScript(
@@ -314,8 +366,15 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
       onLoadStart: (controller, url) {
         notifier.handleLoadStart(url);
       },
-      onLoadStop: (controller, url) {
+      onLoadStop: (controller, url) async {
         notifier.handleLoadStop(url);
+        if (url == null) return;
+        final title = await controller.getTitle();
+        if (!mounted) return;
+        await recordFindBookVisit(
+            ProviderScope.containerOf(context, listen: false),
+            title ?? url.toString(),
+            url.toString());
       },
       onProgressChanged: (controller, progress) {
         notifier.handleProgress(progress);

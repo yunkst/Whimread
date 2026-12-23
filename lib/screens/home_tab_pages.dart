@@ -9,9 +9,9 @@ import 'package:flutter/material.dart';
 
 import '../core/navigation/home_tab.dart';
 import 'bookshelf_screen.dart';
+import 'find_book_screen.dart';
 import 'settings_screen.dart';
 import 'text_game/text_game_home_screen.dart';
-import 'webview_browser_screen.dart';
 
 /// Tab 页面构建器
 ///
@@ -25,8 +25,7 @@ final Map<HomeTab, HomeTabPageBuilder> homeTabPages =
     <HomeTab, HomeTabPageBuilder>{
   HomeTab.bookshelf: ({required bool active}) => const BookshelfScreen(),
   HomeTab.textGame: ({required bool active}) => const TextGameHomeScreen(),
-  HomeTab.browser: ({required bool active}) =>
-      WebViewBrowserScreen(active: active),
+  HomeTab.browser: ({required bool active}) => const FindBookScreen(),
   HomeTab.settings: ({required bool active}) => const SettingsScreen(),
 };
 
@@ -34,7 +33,8 @@ final Map<HomeTab, HomeTabPageBuilder> homeTabPages =
 ///
 /// 仅 [current] 对应的页面拿到 `active: true`。
 List<Widget> buildHomeTabPages({required HomeTab current}) => <Widget>[
-      for (final tab in HomeTab.values) homeTabPages[tab]!(active: tab == current),
+      for (final tab in HomeTab.values)
+        homeTabPages[tab]!(active: tab == current),
     ];
 
 /// 按枚举顺序生成 NavigationBar 的 destinations

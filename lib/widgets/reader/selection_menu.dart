@@ -53,16 +53,19 @@ SelectionMenuHandle showSelectionMenu({
     builder: (overlayContext) {
       final double screenW = MediaQuery.sizeOf(overlayContext).width;
       // 水平中心对齐落点并夹取屏内（半宽 ~150 + 边距 8）
-      final double centerX =
-          anchor.dx.clamp(158.0, (screenW - 158.0).clamp(158.0, double.infinity));
+      final double centerX = anchor.dx
+          .clamp(158.0, (screenW - 158.0).clamp(158.0, double.infinity));
       final double top = (anchor.dy - 64.0).clamp(
         MediaQuery.paddingOf(overlayContext).top + 8,
         double.infinity,
       );
-      return Positioned(
-        left: centerX - 150,
-        top: top,
+      // 全屏屏障与菜单同属一个 OverlayEntry；菜单坐标由 Stack 内的
+      // Positioned 决定。不能在外层 Positioned 内再返回 Positioned.fill，
+      // 否则两个 StackParentData 竞争（debug 断言 / release 布局异常）。
+      return Positioned.fill(
         child: _MenuCapsule(
+          left: centerX - 150,
+          top: top,
           onCopy: () => item(onCopy),
           onHighlight: () => item(onHighlight),
           onNote: () => item(onNote),
@@ -81,6 +84,8 @@ SelectionMenuHandle showSelectionMenu({
 }
 
 class _MenuCapsule extends StatefulWidget {
+  final double left;
+  final double top;
   final VoidCallback onCopy;
   final VoidCallback onHighlight;
   final VoidCallback onNote;
@@ -89,6 +94,8 @@ class _MenuCapsule extends StatefulWidget {
   final VoidCallback onBarrierTap;
 
   const _MenuCapsule({
+    required this.left,
+    required this.top,
     required this.onCopy,
     required this.onHighlight,
     required this.onNote,
@@ -124,17 +131,19 @@ class _MenuCapsuleState extends State<_MenuCapsule>
   @override
   Widget build(BuildContext context) {
     // 全屏透明屏障：点菜单外任意处 = 仅清选区（不透传翻页/呼出）
-    return Positioned.fill(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onBarrierTap,
-              child: const SizedBox.expand(),
-            ),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onBarrierTap,
+            child: const SizedBox.expand(),
           ),
-          FadeTransition(
+        ),
+        Positioned(
+          left: widget.left,
+          top: widget.top,
+          child: FadeTransition(
             opacity: CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
             child: ScaleTransition(
               scale: CurvedAnimation(
@@ -146,8 +155,8 @@ class _MenuCapsuleState extends State<_MenuCapsule>
                 elevation: 12,
                 shadowColor: Colors.black45,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 6, vertical: 5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -163,8 +172,8 @@ class _MenuCapsuleState extends State<_MenuCapsule>
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -185,8 +194,7 @@ class _MenuCapsuleState extends State<_MenuCapsule>
               Icon(icon, size: 19, color: color),
               const SizedBox(height: 2),
               Text(label,
-                  style: TextStyle(
-                      fontSize: 10.5, height: 1.1, color: color)),
+                  style: TextStyle(fontSize: 10.5, height: 1.1, color: color)),
             ],
           ),
         ),

@@ -17,6 +17,8 @@ import 'agent_novel_picker_dialog.dart';
 import 'active_model_chip.dart';
 
 class AgentChatHeader extends ConsumerWidget {
+  /// 自定义标题（伴读面板显示「伴读 · 书名」，null 沿用场景名）
+  final String? titleOverride;
   final VoidCallback? onHistory;
   final VoidCallback? onNewSession;
   final VoidCallback? onPickModel;
@@ -26,6 +28,7 @@ class AgentChatHeader extends ConsumerWidget {
 
   const AgentChatHeader({
     super.key,
+    this.titleOverride,
     this.onHistory,
     this.onNewSession,
     this.onPickModel,
@@ -67,7 +70,7 @@ class AgentChatHeader extends ConsumerWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  chatState.scenarioDisplayName,
+                  titleOverride ?? chatState.scenarioDisplayName,
                   style: AppTypography.novelTitle.copyWith(fontSize: 16),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -99,7 +102,7 @@ class AgentChatHeader extends ConsumerWidget {
               ),
             ],
           ),
-const SizedBox(height: 6),
+          const SizedBox(height: 6),
           // 上下文行（左）+ 供应商·模型 chip（右）合并为一行
           Row(
             children: [
@@ -155,8 +158,8 @@ class _ScenarioMenu extends ConsumerWidget {
       },
       itemBuilder: (_) => [
         // showInChatMenu=false 的场景（text_game 有专属游玩页）不在菜单出现
-        for (final s
-            in AgentScenarioFactory.availableScenarios.where((s) => s.showInChatMenu))
+        for (final s in AgentScenarioFactory.availableScenarios
+            .where((s) => s.showInChatMenu))
           PopupMenuItem(
             value: s.id,
             child: Row(children: [
@@ -252,35 +255,39 @@ class _ContextLine extends ConsumerWidget {
             color: colors.surface2,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(width: 3, color: colors.accent2),
-              Expanded(
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('选中',
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 3, color: colors.accent2),
+                Expanded(
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('选中',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: colors.accent2)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '"$quote"',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: colors.accent2)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '"$quote"',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 12.5, height: 1.4, color: colors.inkSoft),
-                      ),
-                    ],
+                              fontSize: 12.5,
+                              height: 1.4,
+                              color: colors.inkSoft),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
