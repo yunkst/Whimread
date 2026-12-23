@@ -15,6 +15,9 @@ class ChapterListItem extends StatelessWidget {
   /// 该章挂载的番外数量（0 = 不显示徽标）
   final int sideStoryCount;
 
+  /// 该章批注数（P2 划词标注，0 = 不显示角标）
+  final int markCount;
+
   /// 点击番外徽标 → 打开本章番外列表（不进入阅读）
   final VoidCallback? onSideStoryTap;
   final VoidCallback onTap;
@@ -29,6 +32,7 @@ class ChapterListItem extends StatelessWidget {
     required this.isCached,
     this.isRead = false,
     this.sideStoryCount = 0,
+    this.markCount = 0,
     this.onSideStoryTap,
     required this.onTap,
     required this.onLongPress,
@@ -65,6 +69,37 @@ class ChapterListItem extends StatelessWidget {
                 isRead: isRead,
               ),
             ),
+            // 本章批注角标（划词标注数量，只读展示）
+            if (markCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.amber.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.mode_comment_outlined,
+                          size: 11, color: Colors.amber.shade700),
+                      const SizedBox(width: 3),
+                      Text(
+                        '批注 $markCount',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.amber.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             // 本章番外徽标（有番外才显示；点击进本章番外列表，不影响
             // 章节行其余区域的进阅读行为）
             if (sideStoryCount > 0)

@@ -21,14 +21,14 @@ import 'package:novel_app/screens/webview_browser_screen.dart';
 
 void main() {
   group('HomeTab 枚举（单一真相源）', () {
-    test('声明顺序 = 展示顺序：书架 → 文字游戏 → 浏览器 → 设置', () {
+    test('声明顺序 = 展示顺序：书架 → 找书 → 文字游戏 → 我的（UI 2.0 P3 更名换序）', () {
       expect(
         HomeTab.values.map((t) => t.label).toList(),
-        ['书架', '文字游戏', '浏览器', '设置'],
+        ['书架', '找书', '文字游戏', '我的'],
       );
       expect(
         HomeTab.values.map((t) => t.icon).toList(),
-        [Icons.book, Icons.sports_esports, Icons.public, Icons.settings],
+        [Icons.book, Icons.travel_explore, Icons.sports_esports, Icons.person],
       );
     });
 
@@ -70,10 +70,10 @@ void main() {
       final pages = buildHomeTabPages(current: HomeTab.textGame);
       expect(
         pages.map((w) => w.runtimeType).toList(),
-        [BookshelfScreen, TextGameHomeScreen, WebViewBrowserScreen, SettingsScreen],
+        [BookshelfScreen, WebViewBrowserScreen, TextGameHomeScreen, SettingsScreen],
       );
-      // 浏览器在枚举中排第 3（index 2），当前选中的是文字游戏 →
-      // 浏览器页必须拿到 active = false（曾因错位导致浏览器返回手势
+      // 找书（原浏览器）在枚举中排第 2（index 1），当前选中的是文字游戏 →
+      // 找书页必须拿到 active = false（曾因错位导致浏览器返回手势
       // 在错误页生效）
       expect(
           (pages[HomeTab.browser.index] as WebViewBrowserScreen).active, isFalse);

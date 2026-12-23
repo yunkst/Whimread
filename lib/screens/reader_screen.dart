@@ -74,6 +74,7 @@ import '../models/reader_bookmark.dart'; // 阅读书签（按章 toggle）
 import '../utils/sentence_selector.dart'; // 长按选句边界
 import '../widgets/reader/selection_menu.dart'; // 划词胶囊菜单
 import '../widgets/reader/mark_bubble.dart'; // 批注气泡（写想法）
+import '../core/providers/reader_mark_signal_providers.dart'; // 划词标注刷新信号
 import '../core/providers/scenario_sessions_provider.dart'; // 标注重写场景会话
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
@@ -899,6 +900,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _activeSelection = null;
       });
       _selectionMenuHandle?.dismiss();
+      ref.read(readerMarkSignalProvider(widget.novel.url).notifier).bump();
+      if (mark.chapterUrl != widget.novel.url) {
+        ref.read(readerMarkSignalProvider(mark.chapterUrl).notifier).bump();
+      }
     } catch (e, stackTrace) {
       LoggerService.instance.e(
         '保存划词标注失败',
@@ -947,6 +952,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       await repo.deleteForChapter(widget.novel.url, chapter.url);
       if (!mounted) return;
       setState(() => _currentChapterBookmark = null);
+      ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
       ToastUtils.showInfo('已移除书签', context: context);
       return;
     }
@@ -964,6 +970,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     await repo.upsert(bookmark);
     if (!mounted) return;
     setState(() => _currentChapterBookmark = bookmark);
+    ref.read(readerBookmarkSignalProvider(widget.novel.url).notifier).bump();
     ToastUtils.showInfo('已加入书签', context: context);
   }
 
@@ -1027,6 +1034,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 list.where((m) => m.id != id).toList();
           }
         });
+        ref.read(readerMarkSignalProvider(widget.novel.url).notifier).bump();
         ToastUtils.showInfo('已删除', context: context);
       },
       onAskAI: (String quote) {
@@ -1182,6 +1190,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
     if (mounted) setState(() => _marksByChapter.remove(chapterUrl));
+    ref.read(readerMarkSignalProvider(chapterUrl).notifier).bump();
   }
 
   /// ref.listen 回调：agent 写库 → diff 新旧段落 → 登记待揭示段落

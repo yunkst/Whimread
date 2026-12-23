@@ -17,14 +17,14 @@ enum HomeTab {
   /// 书架
   bookshelf('书架', Icons.book),
 
+  /// 找书（内置浏览器：站点脚本解析 / 抓取；UI 2.0 P3 更名）
+  browser('找书', Icons.travel_explore),
+
   /// 文字游戏（互动小说，专属游玩页 + 管理页）
   textGame('文字游戏', Icons.sports_esports),
 
-  /// 内置浏览器（站点脚本解析 / 抓取）
-  browser('浏览器', Icons.public),
-
-  /// 设置
-  settings('设置', Icons.settings);
+  /// 我的（设置；UI 2.0 P3 更名）
+  settings('我的', Icons.person);
 
   const HomeTab(this.label, this.icon);
 
