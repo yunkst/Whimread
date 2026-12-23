@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../core/theme/app_typography.dart';
+import '../models/reader_mark.dart';
 import 'reader/paragraph_metrics.dart';
 
 class ParagraphWidget extends StatefulWidget {
@@ -12,10 +13,7 @@ class ParagraphWidget extends StatefulWidget {
   final bool isEditMode;
   final ValueChanged<String>? onContentChanged;
 
-  /// 该段落是否已有标注（显示标记）
-  final bool hasAnnotation;
-
-  /// 阅读模式下长按段落回调（添加/编辑标注）
+  /// 阅读模式下长按段落回调（P2 划词上线后默认不传，长按走选句菜单）
   final VoidCallback? onLongPress;
 
   /// 阅读模式下：若非空，表示 agent 重写后此段落有新文本待揭示。
@@ -69,6 +67,18 @@ class ParagraphWidget extends StatefulWidget {
   /// 非空时替代 [onLongPress]；揭示动画期间不触发。
   final void Function(int charOffset, Offset globalPosition)? onLongPressAt;
 
+  // ─── UI 2.0 P2 划线标记（reader_marks 的正文渲染）────────────
+
+  /// 本段落的划词标注列表（划线/想法/AI 批注；渲染荧光笔高亮 + 尾随
+  /// 琥珀气泡图标，点击图标回调 [onMarkTap] 打开回看气泡）
+  final List<ReaderMark> marks;
+
+  /// 划线高亮背景色（阅读背景 r-hl 色；null = 不渲染标记）
+  final Color? markHighlightColor;
+
+  /// 点击尾随标记图标回调
+  final void Function(ReaderMark mark, Offset globalPosition)? onMarkTap;
+
   const ParagraphWidget({
     super.key,
     required this.paragraph,
@@ -77,7 +87,6 @@ class ParagraphWidget extends StatefulWidget {
     this.textBrightness = 1.0,
     required this.isEditMode,
     this.onContentChanged,
-    this.hasAnnotation = false,
     this.onLongPress,
     this.revealNewText,
     this.onRevealComplete,
@@ -90,6 +99,9 @@ class ParagraphWidget extends StatefulWidget {
     this.selection,
     this.selectionColor,
     this.onLongPressAt,
+    this.marks = const <ReaderMark>[],
+    this.markHighlightColor,
+    this.onMarkTap,
   });
 
   /// 实际渲染的文本：trim 语义 + 切片截取（与分页引擎坐标同源）
@@ -336,16 +348,18 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           theme.textTheme.bodyLarge?.color ?? theme.colorScheme.onSurface;
       effectiveColor = baseColor.withValues(alpha: widget.textBrightness);
     }
-    final hasAnnotation = widget.hasAnnotation;
 
     final reveal = widget.revealNewText;
     final isRevealing = reveal != null && _hasStartedReveal;
+    final bool hasMarks = (widget.marks.isNotEmpty) &&
+        widget.markHighlightColor != null &&
+        widget.onMarkTap != null;
 
-    // 快路径：无揭示动画且无标注且无划词选区 → 单 Text 直出。Text.rich +
-    // WidgetSpan 嵌套只为承载揭示动画子文本与标注图标，却让每个段落多排
-    // 一整遍文本，是滚动/拼接帧的主要排版开销。结构与测高器
+    // 快路径：无揭示动画、无划词选区、无划线标记 → 单 Text 直出。
+    // Text.rich + WidgetSpan 嵌套只为承载揭示动画子文本/选区/标记，却让
+    // 每个段落多排一整遍文本，是滚动/拼接帧的主要排版开销。结构与测高器
     // （ChapterBlockMeasurer）严格同构：body 样式 + 容器 padding。
-    if (!isRevealing && !hasAnnotation && _renderSelection == null) {
+    if (!isRevealing && _renderSelection == null && !hasMarks) {
       return GestureDetector(
         // opaque：长按段落右侧空白区也要能触发选句（句边界取不到有效句
         // 时回调方自行忽略）
@@ -370,7 +384,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
     }
 
     // 揭示动画期间：fadeOut<1 显示旧文本（淡出）；fadeOut≥1 显示新文本（打字机增长）。
-    // 非揭示期间：直接显示 paragraph。
+    // 非揭示期间：静态装配（划词选区 + 划线标记 + 尾随气泡图标）。
     Widget textChild;
     double textOpacity = 1.0;
     if (isRevealing && _fadeController != null) {
@@ -401,87 +415,182 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
             .copyWith(color: effectiveColor),
       );
     } else {
-      final sel = _renderSelection;
-      if (sel != null) {
-        // 划词选区：三段 span，选中段加高亮背景（Text.rich 无圆角，近似设计）
-        final String render = widget._renderText;
-        textChild = Text.rich(
-          TextSpan(
-            style: widget._effectiveStyle.copyWith(color: effectiveColor),
-            children: [
-              if (sel.start > 0)
-                TextSpan(text: render.substring(0, sel.start)),
-              TextSpan(
-                text: render.substring(sel.start, sel.end),
-                style: TextStyle(backgroundColor: widget.selectionColor),
-              ),
-              if (sel.end < render.length)
-                TextSpan(text: render.substring(sel.end)),
-            ],
+      final TextStyle base =
+          widget._effectiveStyle.copyWith(color: effectiveColor);
+      textChild = Text.rich(
+        TextSpan(
+          style: base,
+          children: _assembleStaticSpans(
+            widget._renderText,
+            base,
+            effectiveColor,
+            markColor: widget.markHighlightColor,
           ),
-          textAlign: widget.textAlign,
-        );
-      } else {
-        textChild = Text(
-          widget._renderText,
-          style: widget._effectiveStyle
-              .copyWith(color: effectiveColor),
-          textAlign: widget.textAlign,
-        );
-      }
+        ),
+        textAlign: widget.textAlign,
+      );
     }
 
-    final paragraphWidget = Text.rich(
-      TextSpan(
-        children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: textChild,
-          ),
-          if (hasAnnotation)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4.0),
-                child: Icon(
-                  Icons.edit_note,
-                  size: widget.fontSize,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-            ),
-        ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPressStart: widget.onLongPressAt != null
+          ? _handleLongPressStart
+          : null,
+      onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          vertical: ParagraphMetrics.containerPaddingV,
+          horizontal: ParagraphMetrics.containerPaddingH,
+        ),
+        child: Opacity(
+          opacity: textOpacity,
+          child: textChild,
+        ),
       ),
     );
+  }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onLongPressStart: widget.onLongPressAt != null
-              ? _handleLongPressStart
-              : null,
-          onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              vertical: ParagraphMetrics.containerPaddingV,
-              horizontal: ParagraphMetrics.containerPaddingH,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              color: hasAnnotation
-                  ? theme.colorScheme.primary.withValues(alpha: 0.06)
-                  : null,
-            ),
-            child: Opacity(
-              opacity: textOpacity,
-              child: paragraphWidget,
+  // ─── P2 划线标记：静态 span 装配 ─────────────────────────────
+
+  /// 划线标记 [mark] 在渲染文本内的区间（trim 坐标 → 渲染坐标；
+  /// 偏移失配时 indexOf(selectedText) 兜底，再失配退化为整段）
+  ({int start, int end})? _markRenderRange(ReaderMark mark, String render) {
+    final String trimTextStr = widget.paragraph.trim();
+    int s = mark.selStart;
+    int e = mark.selEnd;
+    if (mark.isWholeParagraph || e <= s) {
+      s = 0;
+      e = trimTextStr.length;
+    }
+    final bool offsetValid = s >= 0 &&
+        e <= trimTextStr.length &&
+        e > s &&
+        trimTextStr.substring(s, e) == mark.selectedText;
+    if (!offsetValid) {
+      final int idx = mark.selectedText.isEmpty
+          ? -1
+          : trimTextStr.indexOf(mark.selectedText);
+      if (idx >= 0) {
+        s = idx;
+        e = idx + mark.selectedText.length;
+      } else {
+        s = 0;
+        e = trimTextStr.length;
+      }
+    }
+    final int rs = (s + widget._leadingOffset - (widget.sliceStart ?? 0))
+        .clamp(0, render.length)
+        .toInt();
+    final int re = (e + widget._leadingOffset - (widget.sliceStart ?? 0))
+        .clamp(0, render.length)
+        .toInt();
+    if (re <= rs) return null;
+    return (start: rs, end: re);
+  }
+
+  /// 静态态 span 装配：划词选区（若正在选词）+ 划线标记高亮 + 首个标记
+  /// 尾随琥珀气泡图标。选区与标记高亮不同时渲染（选词期间聚焦选区）。
+  List<InlineSpan> _assembleStaticSpans(
+    String render,
+    TextStyle base,
+    Color effectiveColor, {
+    required Color? markColor,
+  }) {
+    final sel = _renderSelection;
+    final List<ReaderMark> marks =
+        (sel == null && markColor != null) ? widget.marks : const [];
+
+    // 收集标记渲染区间（重叠合并，保留首个标记引用）
+    final List<({int start, int end, ReaderMark mark})> ranges = [];
+    for (final ReaderMark m in marks) {
+      final range = _markRenderRange(m, render);
+      if (range == null) continue;
+      final int idx = ranges.indexWhere((r) =>
+          r.start <= range.end && range.start <= r.end);
+      if (idx >= 0) {
+        final r = ranges[idx];
+        ranges[idx] = (
+          start: r.start < range.start ? r.start : range.start,
+          end: r.end > range.end ? r.end : range.end,
+          mark: r.mark,
+        );
+      } else {
+        ranges.add((start: range.start, end: range.end, mark: m));
+      }
+    }
+    ranges.sort((a, b) => a.start - b.start);
+
+    if (ranges.isEmpty && sel == null) {
+      return [TextSpan(text: render)];
+    }
+
+    // 拆点集合
+    final Set<int> boundaries = {0, render.length};
+    if (sel != null) {
+      boundaries.add(sel.start);
+      boundaries.add(sel.end);
+    }
+    for (final r in ranges) {
+      boundaries.add(r.start);
+      boundaries.add(r.end);
+    }
+    final List<int> sorted = boundaries.toList()..sort();
+
+    final List<InlineSpan> spans = [];
+    for (int i = 0; i < sorted.length - 1; i++) {
+      final int s = sorted[i];
+      final int e = sorted[i + 1];
+      if (e <= s) continue;
+      TextStyle style = base;
+      final bool selCovered =
+          sel != null && s >= sel.start && e <= sel.end;
+      if (selCovered) {
+        style = style.copyWith(backgroundColor: widget.selectionColor);
+      } else {
+        final bool markCovered =
+            ranges.any((r) => s >= r.start && e <= r.end);
+        if (markCovered) {
+          style = style.copyWith(backgroundColor: markColor);
+        }
+      }
+      spans.add(TextSpan(text: render.substring(s, e), style: style));
+    }
+
+    // 首个标记区间末尾的尾随琥珀气泡图标（设计稿 .nd：50% 50% 50% 2px 圆角）
+    if (ranges.isNotEmpty && widget.onMarkTap != null) {
+      final firstMark = ranges.first.mark;
+      final double bubble = (widget.fontSize * 0.95)
+          .clamp(14.0, 22.0);
+      spans.add(WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 2),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (details) =>
+                widget.onMarkTap!(firstMark, details.globalPosition),
+            child: Container(
+              width: bubble,
+              height: bubble,
+              decoration: const BoxDecoration(
+                color: Color(0xFFB8843A),
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(999),
+                  topRight: Radius.circular(999),
+                  bottomRight: Radius.circular(999),
+                  bottomLeft: Radius.circular(2),
+                ),
+              ),
+              child: Icon(
+                Icons.mode_comment_outlined,
+                size: bubble * 0.58,
+                color: const Color(0xFFFFFDF9),
+              ),
             ),
           ),
         ),
-      ],
-    );
+      ));
+    }
+    return spans;
   }
 }

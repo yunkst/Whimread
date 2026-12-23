@@ -67,10 +67,9 @@ import '../core/providers/reading_context_providers.dart';
 import '../widgets/agent_chat/agent_floating_button.dart';
 import '../widgets/agent_chat/agent_chat_launcher_entry.dart'; // 标注重写入口打开对话窗口
 import '../widgets/reader/version_history_sheet.dart';
-import '../widgets/reader/paragraph_annotation_sheet.dart'; // 段落标注编辑弹层
 import '../models/chapter_version.dart';
-import '../models/paragraph_annotation.dart';
 import '../models/reader_mark.dart'; // 划词标注（划线/想法/AI 批注）
+import '../models/paragraph_annotation.dart'; // 标注重写链路的标注形状（P2 装配载体）
 import '../models/reader_bookmark.dart'; // 阅读书签（按章 toggle）
 import '../utils/sentence_selector.dart'; // 长按选句边界
 import '../widgets/reader/selection_menu.dart'; // 划词胶囊菜单
@@ -133,15 +132,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   double get _scrollSpeed =>
       ref.read(readerSettingsStateNotifierProvider).value?.scrollSpeed ?? 1.0;
 
-  // 各章节的段落标注（key = 章节 URL → 章内段落序号 → 标注）。
-  // 无限滚动下正文可能同时展示多个章节，标注按章节归属存放；
-  // 当前章标注通过 [_annotations] getter 读取（改写 FAB 等仍按当前章判断）。
-  final Map<String, Map<int, ParagraphAnnotation>> _annotationsByChapter = {};
-
-  /// 当前章节的段落标注（key = 章内段落序号）
-  Map<int, ParagraphAnnotation> get _annotations =>
-      _annotationsByChapter[_currentChapter.url] ?? const {};
-
   // ========== P2 划词：选区状态与划词标注 ==========
 
   /// 各章节的划词标注列表（key = 章节 URL；正文划线标记/按批注重写数据源）
@@ -158,6 +148,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 划词胶囊菜单句柄（清选区/切章/退出时关闭）
   SelectionMenuHandle? _selectionMenuHandle;
+
+  /// 当前章的划词标注列表
+  List<ReaderMark> get _currentMarks =>
+      _marksByChapter[_currentChapter.url] ?? const [];
+
+  /// 当前章划词标注按段落分组（分页渲染用）
+  Map<int, List<ReaderMark>> get _marksForCurrentChapter {
+    final List<ReaderMark> list = _currentMarks;
+    if (list.isEmpty) return const {};
+    final Map<int, List<ReaderMark>> map = <int, List<ReaderMark>>{};
+    for (final ReaderMark m in list) {
+      (map[m.paragraphIndex] ??= []).add(m);
+    }
+    return map;
+  }
 
   /// 当前章的阅读书签（null = 未加；底栏书签按钮态）
   ReaderBookmark? _currentChapterBookmark;
@@ -422,7 +427,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         );
 
     // 加载当前章节的段落标注
-    await _loadAnnotationsFor(_currentChapter);
     unawaited(_loadMarksFor(_currentChapter));
     unawaited(_loadBookmarkFor(_currentChapter));
 
@@ -781,44 +785,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-// ============ Paragraph Annotations ============
-  /// 加载章节的段落标注（key = 章内段落序号），合并进按章节归档的标注表
-  Future<void> _loadAnnotationsFor(Chapter chapter) async {
-    if (_annotationsByChapter.containsKey(chapter.url)) return;
-    try {
-      final repo = ref.read(paragraphAnnotationRepositoryProvider);
-      final list = await repo.getForChapter(chapter.url);
-      if (!mounted) return;
-      setState(() {
-        _annotationsByChapter[chapter.url] = {
-          for (final a in list) a.paragraphIndex: a,
-        };
-      });
-    } catch (e, stackTrace) {
-      LoggerService.instance.e(
-        '加载段落标注失败',
-        stackTrace: stackTrace.toString(),
-        category: LogCategory.database,
-        tags: ['paragraph_annotation', 'load', 'failed'],
-      );
-    }
-  }
-
-  /// 长按段落：弹出标注编辑弹层（已有标注则回显编辑）。
-  /// P2 划词上线后长按入口改为选句菜单，本方法保留给批注回看气泡的
-  /// 「编辑想法」路径（C4 接线）。
-  // ignore: unused_element
-  void _showAnnotationEditor(String chapterUrl, int index, String paragraph) {
-    ParagraphAnnotationSheet.show(
-      context,
-      paragraphPreview: ParagraphAnnotation.buildPreview(paragraph),
-      existing: _annotationsByChapter[chapterUrl]?[index],
-      onSave: (content) => _saveAnnotation(chapterUrl, index, paragraph, content),
-      onDelete: () => _deleteAnnotation(chapterUrl, index),
-    );
-  }
-
-  // ========== P2 划词：长按选句 → 胶囊菜单 → 落库 ==========
+// ========== P2 划词：长按选句 → 胶囊菜单 → 落库 ==========
 
   /// 加载章节的划词标注（key = 章节 URL）
   Future<void> _loadMarksFor(Chapter chapter) async {
@@ -1040,71 +1007,38 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
-  /// 保存段落标注（新增或更新），返回是否成功
-  Future<bool> _saveAnnotation(
-      String chapterUrl, int index, String paragraph, String content) async {
-    try {
-      final repo = ref.read(paragraphAnnotationRepositoryProvider);
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final old = _annotationsByChapter[chapterUrl]?[index];
-      final annotation = ParagraphAnnotation(
-        novelUrl: widget.novel.url,
-        chapterUrl: chapterUrl,
-        paragraphIndex: index,
-        paragraphPreview: ParagraphAnnotation.buildPreview(paragraph),
-        content: content,
-        createdAt: old?.createdAt ?? now,
-        updatedAt: now,
-      );
-
-      final id = await repo.upsert(annotation);
-      if (!mounted) return false;
-      setState(() {
-        _annotationsByChapter
-            .putIfAbsent(chapterUrl, () => {})[index] = annotation.copyWith(id: id);
-      });
-      ToastUtils.showSuccess(
-        old == null ? '标注已保存' : '标注已更新',
-        context: context,
-      );
-      return true;
-    } catch (e, stackTrace) {
-      if (!mounted) return false;
-      ErrorHelper.showErrorWithLog(
-        context,
-        '保存标注失败',
-        stackTrace: stackTrace,
-        category: LogCategory.database,
-        tags: ['paragraph_annotation', 'save', 'failed'],
-      );
-      return false;
-    }
-  }
-
-  /// 删除段落标注，返回是否成功
-  Future<bool> _deleteAnnotation(String chapterUrl, int index) async {
-    final existing = _annotationsByChapter[chapterUrl]?[index];
-    if (existing?.id == null) return false;
-    try {
-      final repo = ref.read(paragraphAnnotationRepositoryProvider);
-      await repo.delete(existing!.id!);
-      if (!mounted) return false;
-      setState(() {
-        _annotationsByChapter[chapterUrl]?.remove(index);
-      });
-      ToastUtils.showSuccess('标注已删除', context: context);
-      return true;
-    } catch (e, stackTrace) {
-      if (!mounted) return false;
-      ErrorHelper.showErrorWithLog(
-        context,
-        '删除标注失败',
-        stackTrace: stackTrace,
-        category: LogCategory.database,
-        tags: ['paragraph_annotation', 'delete', 'failed'],
-      );
-      return false;
-    }
+  /// 点正文尾随标记 → 回看气泡（删除 / 问 AI / 按批注重写）
+  void _showMarkReviewBubble(ReaderMark mark, Offset pos) {
+    _clearSelection();
+    showMarkBubble(
+      context: context,
+      anchor: pos,
+      mark: mark,
+      onDelete: () async {
+        final int? id = mark.id;
+        if (id != null) {
+          await ref.read(readerMarkRepositoryProvider).delete(id);
+        }
+        if (!mounted) return;
+        setState(() {
+          final list = _marksByChapter[mark.chapterUrl];
+          if (list != null) {
+            _marksByChapter[mark.chapterUrl] =
+                list.where((m) => m.id != id).toList();
+          }
+        });
+        ToastUtils.showInfo('已删除', context: context);
+      },
+      onAskAI: (String quote) {
+        _refreshReadingContext(quote: quote);
+        AgentChatLauncherEntry.open(
+          context,
+          scenarioId: ScenarioIds.writing,
+          initialDraft: '关于「$quote」：',
+        );
+      },
+      onRewrite: _startAnnotationRewrite,
+    );
   }
 
   // ===================== 按标注重写（annotation_rewrite 场景会话）=====================
@@ -1112,7 +1046,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 启动按标注重写：改写交给 annotation_rewrite 场景的 [ScenarioSession]，
   /// 过程（读章/替换/思考）通过对话窗口实时可见。
   ///
-  /// 点击入口前：`_annotations.isNotEmpty` 由按钮构造条件保证；
+  /// 点击入口前：`_currentMarks.isNotEmpty` 由按钮构造条件保证；
   /// 运行中：不重复启动，点击转为重新打开对话窗口查看进度；
   /// 编辑模式下拒绝启动。
   /// 成功后清理本章节标注（已被 AI 消化，保留会误导「还有待重写标注」）。
@@ -1124,7 +1058,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           context, scenarioId: ScenarioIds.annotationRewrite);
       return;
     }
-    if (_annotations.isEmpty) return;
+    if (_currentMarks.isEmpty) return;
     final isEditMode = ref.read(readerEditModeProvider);
     if (isEditMode) {
       ToastUtils.showError('编辑模式下不可重写，请先退出编辑', context: context);
@@ -1136,7 +1070,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     // 返回结果里标注给 LLM 看）。list_chapters 走 DB getCachedNovelChapters
     // 按 chapterIndex ASC 排序，与 widget.chapters 在阅读页保持一致。
     final lockedPosition = _currentChapterIndex + 1;
-    final annotations = _annotations.values.toList();
+    // marks → 现有标注重写链路的标注形状（selectedText 替代整段预览，
+    // AI 拿到的定位更精准）；note 为空时退化为预览文本
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final annotations = [
+      for (final m in _currentMarks)
+        ParagraphAnnotation(
+          novelUrl: widget.novel.url,
+          chapterUrl: m.chapterUrl,
+          paragraphIndex: m.paragraphIndex,
+          paragraphPreview: m.selectedText,
+          content: m.note.isEmpty ? m.selectedText : m.note,
+          createdAt: m.createdAt,
+          updatedAt: now,
+        ),
+    ];
 
     // 启动时快照改写目标章节：改写期间用户可原地切章（_currentChapter 被换掉），
     // 完成后的标注清理、内容 diff、banner 都必须对准这里记录的章节。
@@ -1218,24 +1166,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  /// 重写成功后清理本章节标注（DB + 内存状态）。
+  /// 重写成功后清理本章节划词标注（DB + 内存状态）。
   /// 对准启动时锁定的 [_rewriteChapterUrl]——改写期间用户可能已原地切章，
   /// 实时 [_currentChapter] 已不可信。
   Future<void> _clearAnnotationsAfterRewrite() async {
     final chapterUrl = _rewriteChapterUrl ?? _currentChapter.url;
     try {
-      await ref
-          .read(paragraphAnnotationRepositoryProvider)
-          .deleteByChapter(chapterUrl);
+      await ref.read(readerMarkRepositoryProvider).deleteByChapter(chapterUrl);
     } catch (e, st) {
       LoggerService.instance.e(
-        '清理章节标注失败: $e',
+        '清理章节划词标注失败: $e',
         stackTrace: st.toString(),
         category: LogCategory.ai,
-        tags: ['reader', 'rewrite', 'clear_annotations', 'failed'],
+        tags: ['reader', 'rewrite', 'clear_marks', 'failed'],
       );
     }
-    if (mounted) setState(() => _annotationsByChapter.remove(chapterUrl));
+    if (mounted) setState(() => _marksByChapter.remove(chapterUrl));
   }
 
   /// ref.listen 回调：agent 写库 → diff 新旧段落 → 登记待揭示段落
@@ -1331,7 +1277,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   /// 改写模式 FAB 内容：auto_fix_high 图标 + 标注数量徽标 + 运行中转圈
   ///
   /// 由 [AgentFloatingShell] 通过 overrideChild 渲染（仅本章节有标注时）。
-  /// 角标数量 = `_annotations.length`，让用户一眼看到有几条待消化批注。
+  /// 角标数量 = `_currentMarks.length`，让用户一眼看到有几条待消化批注。
 
 
   /// 顶部 banner：重写成功后短暂展示，可一键打开版本历史还原
@@ -1580,8 +1526,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (isPaged) {
       return _buildPagedBody(context, contentState, displaySettings);
     }
-    // 有标注时菜单展示「按标注重写」（替代旧改写悬浮球）
-    final bool hasAnnotations = _annotations.isNotEmpty;
+    // 有划词标注时菜单展示「按标注重写」（替代旧改写悬浮球）
+    final bool hasAnnotations = _currentMarks.isNotEmpty;
     Widget content;
     if (contentState.isLoading) {
       content = const Center(child: CircularProgressIndicator());
@@ -1625,6 +1571,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             return (start: sel.start, end: sel.end);
           },
           selectionColor: const Color(0x4DB8843A), // 纸色背景的 r-sel 琥珀
+          marksByChapter: _marksByChapter,
+          markHighlightColor: const Color(0x38B8843A), // 纸色 r-hl
+          onMarkTap: (chapterUrl, mark, pos) =>
+              _showMarkReviewBubble(mark, pos),
           onParagraphRevealComplete: _onParagraphRevealComplete,
           onContentChanged: (index, newContent) {
             // 仅支持全文编辑模式（index=-1）
@@ -1902,7 +1852,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 end: _activeSelection!.end,
               ),
         selectionColor: palette.selectionColor,
-        annotations: _annotations,
+        marksByChapter: _marksForCurrentChapter,
+        markHighlightColor: palette.highlightColor,
+        onMarkTap: (mark, pos) => _showMarkReviewBubble(mark, pos),
         chapterIndex: currentIndex,
         totalChapters: widget.chapters.length,
         controller: _pageCtrl,
@@ -2133,7 +2085,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   /// 分页模式「更多」菜单（与顶栏菜单同源动作；按标注重写按条件展示）
   void _showReaderMenu() {
-    final bool hasAnnotations = _annotations.isNotEmpty;
+    final bool hasAnnotations = _currentMarks.isNotEmpty;
     showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -2309,7 +2261,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     unawaited(ref
         .read(chapterMutationProvider.notifier)
         .markChapterAsRead(widget.novel.url, chapter.url));
-    unawaited(_loadAnnotationsFor(chapter));
     unawaited(_loadMarksFor(chapter));
     unawaited(_loadBookmarkFor(chapter));
     // 以新当前章为锚点重排预加载队列
@@ -2387,8 +2338,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       chapterUrl: block.chapter.url,
       chapterTitle: block.chapter.title,
       paragraphs: paragraphs,
-      annotatedIndexes: _annotationsByChapter[block.chapter.url]?.keys.toSet() ??
-          const <int>{},
       pendingReveals: pendingReveals,
     );
   }

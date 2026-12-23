@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../models/reader_mark.dart';
 import '../paragraph_widget.dart';
 import 'reader_chapter_segment.dart';
 
@@ -27,12 +28,6 @@ class ReaderContentView extends StatefulWidget {
   final bool isEditMode;
   final bool isAutoScrolling;
 
-  /// 长按段落回调（chapterUrl = 段落所属章节，index = 章内段落序号）
-  final void Function(String chapterUrl, int index, String paragraph)?
-      onParagraphLongPress;
-
-  // ─── UI 2.0 P2 划词（长按选句；与 onParagraphLongPress 互斥）────
-
   /// 长按选句回调：[charOffset] 为 trim 后段落文本内的字符偏移
   final void Function(String chapterUrl, int paragraphIndex, String paragraph,
       int charOffset, Offset globalPosition)? onSentenceLongPress;
@@ -43,6 +38,16 @@ class ReaderContentView extends StatefulWidget {
 
   /// 选区高亮背景色（阅读背景 r-sel 色 / 滚动模式固定琥珀）
   final Color? selectionColor;
+
+  /// 各章节划词标注（key = 章节 URL；正文划线高亮 + 尾随标记数据源）
+  final Map<String, List<ReaderMark>> marksByChapter;
+
+  /// 划线高亮背景色（阅读背景 r-hl 色；null = 不渲染标记）
+  final Color? markHighlightColor;
+
+  /// 点击尾随标记图标（打开回看气泡）
+  final void Function(String chapterUrl, ReaderMark mark, Offset globalPosition)?
+      onMarkTap;
 
   /// 揭示动画播完回调（父层据此撤销该段的旧文本占位与登记）
   final void Function(String chapterUrl, int index, String revealedText)?
@@ -64,10 +69,12 @@ class ReaderContentView extends StatefulWidget {
     this.textBrightness = 1.0,
     required this.isEditMode,
     required this.isAutoScrolling,
-    this.onParagraphLongPress,
     this.onSentenceLongPress,
     this.selectionProvider,
     this.selectionColor,
+    this.marksByChapter = const {},
+    this.markHighlightColor,
+    this.onMarkTap,
     this.onParagraphRevealComplete,
     required this.onContentChanged,
     required this.scrollController,
@@ -227,25 +234,28 @@ class _ReaderContentViewState extends State<ReaderContentView> {
             fontSize: widget.fontSize,
             textBrightness: widget.textBrightness,
             isEditMode: false,
-            hasAnnotation: segment.annotatedIndexes.contains(paragraphIndex),
             revealNewText: reveal,
             onRevealComplete:
                 widget.onParagraphRevealComplete == null
                     ? null
                     : (i, text) =>
                         widget.onParagraphRevealComplete!(chapterUrl, i, text),
-            onLongPress: widget.onSentenceLongPress != null
-                ? null
-                : (widget.onParagraphLongPress == null
-                    ? null
-                    : () => widget.onParagraphLongPress!(
-                        chapterUrl, paragraphIndex, paragraph)),
             onLongPressAt: widget.onSentenceLongPress == null
                 ? null
                 : (offset, pos) => widget.onSentenceLongPress!(
                     chapterUrl, paragraphIndex, paragraph, offset, pos),
             selection: widget.selectionProvider?.call(chapterUrl, paragraphIndex),
             selectionColor: widget.selectionColor,
+            marks:
+                widget.marksByChapter[chapterUrl]
+                    ?.where((m) => m.paragraphIndex == paragraphIndex)
+                    .toList() ??
+                const <ReaderMark>[],
+            markHighlightColor: widget.markHighlightColor,
+            onMarkTap: widget.onMarkTap == null
+                ? null
+                : (mark, pos) =>
+                    widget.onMarkTap!(chapterUrl, mark, pos),
           );
         },
       ),

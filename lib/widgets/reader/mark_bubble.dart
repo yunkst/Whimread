@@ -3,7 +3,8 @@
 /// 锚定选区/标记位置的浮层气泡：
 /// - [showNoteBubble]：写想法（textarea + 取消/保存），保存空内容落
 ///   「（未填写内容）」（设计稿语义）
-/// - 回看气泡（划线/想法/AI 批注）在 C4 随正文标记一起接入
+/// - [showMarkBubble]：点正文尾随标记回看已有标注（引文/批注/删除/问 AI；
+///   AI 批注的主按钮是「按批注重写」）
 library;
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../../core/constants/app_motion.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../models/reader_mark.dart';
 
 /// 在 [anchor]（全局坐标）附近弹出「写想法」气泡；保存回调带回批注文本。
 void showNoteBubble({
@@ -231,6 +233,192 @@ class _NoteBubbleState extends State<_NoteBubble>
               color: primary ? c.surface : c.ink2,
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 点正文尾随标记后的回看气泡：标题按类型 + 引文块 + 批注正文 +
+/// [删除][问 AI]（AI 批注为 [按批注重写]）。
+void showMarkBubble({
+  required BuildContext context,
+  required Offset anchor,
+  required ReaderMark mark,
+  required VoidCallback onDelete,
+  required ValueChanged<String> onAskAI,
+  required VoidCallback onRewrite,
+}) {
+  late final OverlayEntry entry;
+  final OverlayState overlay = Overlay.of(context, rootOverlay: true);
+
+  void close() {
+    if (entry.mounted) entry.remove();
+  }
+
+  entry = OverlayEntry(
+    builder: (overlayContext) {
+      final double screenW = MediaQuery.sizeOf(overlayContext).width;
+      final double screenH = MediaQuery.sizeOf(overlayContext).height;
+      final double bubbleW =
+          (280.0).clamp(0.0, (screenW - 32).clamp(0.0, 280.0));
+      final bool openUp = anchor.dy > screenH * 0.45;
+      final double left =
+          ((anchor.dx - bubbleW / 2)).clamp(16.0, screenW - bubbleW - 16);
+      final double top = openUp
+          ? (anchor.dy - 10 - 240).clamp(
+              MediaQuery.paddingOf(overlayContext).top + 8, double.infinity)
+          : (anchor.dy + 10).clamp(0, screenH - 280);
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: close,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            width: bubbleW,
+            child: _MarkReviewBubble(
+              mark: mark,
+              onDelete: () {
+                close();
+                onDelete();
+              },
+              onAskAI: (q) {
+                close();
+                onAskAI(q);
+              },
+              onRewrite: () {
+                close();
+                onRewrite();
+              },
+            ),
+          ),
+        ],
+      );
+    },
+  );
+  overlay.insert(entry);
+}
+
+class _MarkReviewBubble extends StatelessWidget {
+  final ReaderMark mark;
+  final VoidCallback onDelete;
+  final ValueChanged<String> onAskAI;
+  final VoidCallback onRewrite;
+
+  const _MarkReviewBubble({
+    required this.mark,
+    required this.onDelete,
+    required this.onAskAI,
+    required this.onRewrite,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final AppColors c = context.appColors;
+    final (String title, IconData icon) = switch (mark.kind) {
+      ReaderMarkKind.ai => ('AI 批注', Icons.auto_awesome),
+      ReaderMarkKind.highlight => ('划线', Icons.highlight),
+      ReaderMarkKind.note => ('我的想法', Icons.mode_comment_outlined),
+    };
+
+    return Material(
+      color: c.surface,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 8,
+      shadowColor: Colors.black38,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 14, color: c.accent2),
+                const SizedBox(width: 6),
+                Text(title,
+                    style: AppTypography.label.copyWith(color: c.accent2)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              constraints: const BoxConstraints(maxHeight: 84),
+              child: Text(
+                '"${mark.selectedText}"',
+                style: AppTypography.bodyProse.copyWith(
+                    fontSize: 12.5, height: 1.65, color: c.ink),
+              ),
+            ),
+            if (mark.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                mark.note,
+                style: AppTypography.bodyProse.copyWith(
+                    fontSize: 14, height: 1.7, color: c.ink),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: onDelete,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      height: 34,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: c.line2),
+                      ),
+                      child: Text('删除',
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: c.ink2)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: InkWell(
+                    onTap: mark.kind == ReaderMarkKind.ai
+                        ? onRewrite
+                        : () => onAskAI(mark.selectedText),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      height: 34,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: c.ink,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        mark.kind == ReaderMarkKind.ai ? '按批注重写' : '问 AI',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: c.surface),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

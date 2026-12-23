@@ -9,6 +9,8 @@ import 'base_repository.dart';
 import '../core/interfaces/repositories/i_chapter_repository.dart';
 import '../core/interfaces/repositories/i_chapter_version_repository.dart';
 import '../core/interfaces/repositories/i_paragraph_annotation_repository.dart';
+import '../core/interfaces/repositories/i_reader_mark_repository.dart';
+import '../core/interfaces/repositories/i_reader_bookmark_repository.dart';
 
 /// 章节写操作接口（仅 [ChapterMutationNotifier] 持有）。
 ///
@@ -71,13 +73,21 @@ class ChapterRepository extends BaseRepository
   /// 可空以保持既有构造调用（测试）兼容。
   final IParagraphAnnotationRepository? _annotationRepo;
 
+  /// 可选：划词标注/阅读书签仓库（UI 2.0 P2），删除时级联清理。
+  final IReaderMarkRepository? _readerMarkRepo;
+  final IReaderBookmarkRepository? _readerBookmarkRepo;
+
   /// 构造函数 - 通过依赖注入接收数据库连接和版本仓库
   ChapterRepository({
     required super.dbConnection,
     required IChapterVersionRepository versionRepo,
     IParagraphAnnotationRepository? annotationRepo,
+    IReaderMarkRepository? readerMarkRepo,
+    IReaderBookmarkRepository? readerBookmarkRepo,
   })  : _versionRepo = versionRepo,
-        _annotationRepo = annotationRepo;
+        _annotationRepo = annotationRepo,
+        _readerMarkRepo = readerMarkRepo,
+        _readerBookmarkRepo = readerBookmarkRepo;
 
   // 内存状态管理
   // 使用 LinkedHashSet 实现 LRU 淘汰：新访问的条目移到末尾，淘汰时从头部移除
@@ -303,6 +313,8 @@ class ChapterRepository extends BaseRepository
         final deleted = await db.transaction<int>((txn) async {
           await _versionRepo.deleteVersionsByNovel(novelUrl, executor: txn);
           await _annotationRepo?.deleteByNovel(novelUrl, executor: txn);
+          await _readerMarkRepo?.deleteByNovel(novelUrl, executor: txn);
+          await _readerBookmarkRepo?.deleteByNovel(novelUrl, executor: txn);
           return txn.delete(
             'chapter_cache',
             where: 'novelUrl = ?',

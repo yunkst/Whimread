@@ -76,10 +76,14 @@ IChapterRepository chapterRepository(Ref ref) {
   final dbConnection = ref.watch(databaseConnectionProvider);
   final versionRepo = ref.watch(chapterVersionRepositoryProvider);
   final annotationRepo = ref.watch(paragraphAnnotationRepositoryProvider);
+  final readerMarkRepo = ref.watch(readerMarkRepositoryProvider);
+  final readerBookmarkRepo = ref.watch(readerBookmarkRepositoryProvider);
   return ChapterRepository(
     dbConnection: dbConnection,
     versionRepo: versionRepo,
     annotationRepo: annotationRepo,
+    readerMarkRepo: readerMarkRepo,
+    readerBookmarkRepo: readerBookmarkRepo,
   );
 }
 
