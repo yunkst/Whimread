@@ -1,0 +1,35 @@
+/* ---------- 原型补充样式（书脊 / 阅读器度量层 / 气泡定位） ---------- */
+.app .cover { container-type: inline-size; }
+.app .cover .ttl { top: 13cqw; right: 10cqw; max-height: 68cqw; font-size: 19cqw; line-height: 1.18; }
+.app .cover .au { left: 8cqw; bottom: 8cqw; max-height: 54cqw; font-size: 8.5cqw; }
+.app .cover .au { font-size: 8.5cqw; }
+.hero-card .hc-cover { grid-row: 1 / span 4; }
+.app .r-page.measure { visibility: hidden; height: auto; min-height: 0; pointer-events: none; }
+.app .reader.noind .r-page p { text-indent: 0; }
+.app .r-page p.cut { text-align-last: justify; }
+.app .r-top .icbtn.on { color: #D08A2E; }
+.app .r-top .icbtn.on svg { fill: rgba(208, 138, 46, .18); }
+.app .r-peek { z-index: 9; }
+.app .pop { transform: translate(-50%, -100%); }
+.app .pop.up { transform: translate(-50%, -100%); }
+.app .pop.down { transform: translateX(-50%); }
+.app .pop.open { animation: popfade 180ms var(--ease); }
+@keyframes popfade { from { opacity: 0; } to { opacity: 1; } }
+.app .drawer .dh .hd { display: flex; align-items: center; gap: 12px; }
+.app .aisheet[data-size="full"] { padding-top: 44px; }
+.app .aisheet[data-size="full"] .grip { margin-bottom: 4px; }
+.app .sheet.aasheet .grip { margin-bottom: 6px; }
+.app .sheet-h { padding-top: 0; }
+.app .seg3 button { padding: 0 4px; }
+.app .msg.a .tx > p:first-child { margin-top: 0; }
+.app .msg.a .card { margin-top: 10px; }
+.app .msg.a .card.j .i svg { stroke-width: 1.9; }
+.app .webpage ul { margin: 0; padding: 0; }
+.app .chrow .st svg { vertical-align: -2px; }
+.app .tabs3 button, .app .seg3 button, .app .fonts button, .app .modes button, .app .chip, .app .it, .app .lc, .app .prov, .app .site { cursor: pointer; }
+.app .it { cursor: pointer; }
+.app .inl button { cursor: pointer; }
+.menu:empty, .pop:empty, .selbar:empty { display: none; }
+.app .sheet.aasheet .aa { padding-bottom: 26px; -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), rgba(0, 0, 0, 0)); mask-image: linear-gradient(#000 calc(100% - 22px), rgba(0, 0, 0, 0)); }
+.selbar:not(.open) { display: none; }
+.app [hidden] { display: none !important; }

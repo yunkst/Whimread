@@ -1,0 +1,172 @@
+<!-- ================= 06 ================= -->
+<section class="sec" id="s-why">
+  <div class="sec-head"><div class="no">06</div><h2>逐屏说明</h2><p class="sub">每一屏三栏：<b>现状问题</b>、<b>重构方案</b>、<b>为什么</b>。标题旁的按钮可以在上面的原型里直接打开这一屏。</p></div>
+
+  <div class="screen-block"><div class="k"><div class="no">1</div><h4>书架</h4><button class="open" data-demo="shelf">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>两列大卡：封面占大半，下面是<b>双进度条</b>（读 / 缓）+「继续阅读」按钮，一本书占半屏</li>
+      <li>搜索是<b>占位按钮</b>（点击只弹 toast）；没有筛选、排序</li>
+      <li>点书进目录页而不是阅读；管理靠长按和封面角上的 ⋯</li>
+      <li>空态只有“通过浏览器添加”一条路</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li><b>续读卡置顶</b>：封面探出卡片、正在读第 N 章、上次读到的最后一句、进度 + 剩余时间</li>
+        <li>3 列网格 / 列表双视图；<b>6 个筛选 + 排序</b>；卡片只留一条发丝进度</li>
+        <li><b>点书即读</b>；长按菜单按频率分组，破坏性操作二次确认</li>
+        <li>空态两条路：去找书 / 用 AI 写一本；右上「伴读」取代悬浮球</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>微信读书、Kindle、Apple Books 的书架第一屏都在回答同一个问题：<b>“接下来读什么？”</b>现状里这个信息被每张卡上同样大小的「继续阅读」按钮稀释了——12 本书就有 12 个“继续阅读”。把“正在读”提为唯一的英雄卡，其余书退为安静的封面墙，动线立刻清楚。</p>
+        <p>双进度条其实是两个不同的问题：阅读进度属于这本书，缓存进度属于系统任务。后者只在“有更新 / 缓存中”时有意义，应该收成一个角标。</p></div>
+      <div class="land"><b>落地：</b><code>bookshelf_screen.dart</code>（网格 + 续读卡 + 搜索筛选）、<code>bookshelf_selector.dart</code>（来源 Tab → 筛选 chips）、<code>empty_bookshelf.dart</code>；<code>novel_cover.dart</code> 的书脊封面保留，只做标题自适应。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">2</div><h4>作品页</h4><button class="open" data-demo="book">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>目录页其实是全 App 的枢纽，却没有封面、没有「继续阅读」</li>
+      <li>人物卡 / 大纲 / 背景设定 / 番外列表<b>全藏在 ⋮ 溢出菜单</b>；插入章节靠长按章节行</li>
+      <li>每行常驻 删除 / 插入 / 完成，低频操作视觉权重过高</li>
+      <li>「移出书架」无确认、移出后无入口找回</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>封面 + 进度 + <b>「继续阅读 · 第 N 章」</b>主按钮 + 「AI 创作」</li>
+        <li>5 个页签：<b>目录 / 人物 / 设定 / 番外 / 互动</b></li>
+        <li>章节行只服务“读”：在读 / 已读 / 批注数；管理收进行尾 ⋯</li>
+        <li>非原创书的人物 / 设定页给 AI 引导空态（“让 AI 梳理人物”）</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>这个产品的 AI 能力——人物卡、大纲、番外、文字游戏——全部是<b>围绕“这一本书”</b>产生的。按功能把它们散落在各处，用户建立不起“这本书有哪些衍生内容”的心智。以书为中心组织，作品页就成了这本书的“项目页”：读到哪、写过什么、生成了什么，一目了然。</p>
+        <p>章节行的“读”与“管”必须分开：99% 的时间用户是来点一章开始读的。</p></div>
+      <div class="land"><b>落地：</b><code>chapter_list_screen_riverpod.dart</code> 重做为 <code>BookPageScreen</code>（hero + TabBar），现有子页直接作为页签内容挂入：<code>ChapterList</code> / <code>CharacterListScreen</code> / <code>OutlineScreen</code> + <code>BackgroundSettingScreen</code> / <code>SideStoryListScreen</code> / 文字游戏列表。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">3</div><h4>阅读器</h4><button class="open" data-demo="reader">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li><b>竖向无限滚动</b>：没有翻页、点击翻页区、音量键、滑动</li>
+      <li>底栏只有「上一章 / 2/4 / 下一章」；没有目录、日夜、字号</li>
+      <li>自动滚动球和 AI 球<b>压住正文</b></li>
+      <li>进度只有章节序号</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li><b>分页引擎</b>：按行度量切页，段落跨页自动顶格、两端对齐</li>
+        <li>5 种翻页（覆盖 / 平移 / 仿真 / 滚动 / 无）；三区点击；跟手拖拽；音量键</li>
+        <li>底栏五件套 <b>目录 · 日夜 · Aa · 书签 · 伴读</b> + 章节滑杆</li>
+        <li>三处进度；沉浸态底部「伴读」胶囊</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p><b>分页是阅读器的基本盘。</b>翻页给读者“翻过去了一页”的节奏感和进度感；长篇一直往下滚，既容易疲劳，也容易丢失位置感。点击翻页让单手握持时拇指落在屏幕任意一侧都能操作——这是地铁上读书的标准姿势。</p>
+        <p><b>五个最高频的控制进底栏</b>：目录、日夜、排版、书签、AI，对应微信读书 / 静读 / Legado 的底栏。现状里它们分散在 ⋮ 菜单、悬浮球和一个 4 步之外的弹窗里。</p>
+        <p><b>章节滑杆</b>：网文动辄上千章，拖动跳章比“上一章 / 下一章”按钮快一个量级。仿真翻页需要原生着色器，原型里用覆盖动画近似。</p></div>
+      <div class="land"><b>落地：</b>新增 <code>services/reader_pagination/</code>（<code>TextPainter</code> 度量每段行数 → 切页缓存，按排版参数与书 ID 缓存）；<code>reader_screen.dart</code> 的 ListView 保留为“滚动模式”；<code>reader_bottom_bar.dart</code> 重做；reader 内 AI FAB 与自动滚动 FAB 移除（自动滚动并入滚动模式）。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">4</div><h4>划词与批注</h4><button class="open" data-demo="reader.sel">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>长按即整段，<b>选不中一句话</b>；没有复制、划线、翻译</li>
+      <li>没有书签；标注没有列表，写过的想法只能逐段长按去找</li>
+      <li>“按标注重写”是一个会变形的悬浮球，要先知道它存在才会用</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>长按<b>智能选整句</b>，浮出胶囊菜单：<b>复制 · 划线 · 想法 · 翻译 · 问 AI · 改写</b></li>
+        <li>划线 / 想法落在正文，页边出现笔记标记；点标记可回看、删除、问 AI</li>
+        <li>目录抽屉新增「<b>书签 · 笔记</b>」页签，点条目回跳原文</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>划词是阅读中最高频的“深交互”，顶尖阅读器都有复制 / 划线 / 想法 / 翻译。Whimread 独有的是<b>“问 AI”和“改写”</b>——它们应该和划词出现在同一个位置，因为用户的意图此刻正落在“这句话”上，而不是“这一段”。现状把 AI 批注做成了一个独立入口，用户得先理解这个机制。</p></div>
+      <div class="land"><b>落地：</b><code>paragraph_widget.dart</code> 包 <code>SelectionArea</code> + 自定义上下文菜单；新增 <code>reader/selection_menu.dart</code>、笔记列表面板；新增书签表（<code>database_migrations.dart</code> 升版 + 测试）；AI 批注沿用现有 annotations 表。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">5</div><h4>Aa 面板</h4><button class="open" data-demo="reader.aa">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>只有字号 / 亮度 / 滚动速度 3 个滑杆；没有字体、行距、字距、边距、背景</li>
+      <li>预览是脱离正文的「示例文字」；改完要点「确定」</li>
+      <li>从阅读态算起 <b>4 步</b>；设置是全局的，不按书记忆</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>三个页签 <b>字体 / 版式 / 翻页</b>，共 12 项</li>
+        <li><b>即改即见</b>：正文实时重排，没有确定按钮；字号用 ± 按钮</li>
+        <li>6 种背景；按书记忆 + 「设为默认」</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>排版是<b>“试”出来</b>的：用户需要一边看正文一边调，调到舒服为止。现状的预览是一行示例字，确定后才看到真实效果，不满意还得再来 4 步。按书记忆是因为不同来源的书排版差别很大——网文段落长、原创段落短，同一套行距并不通用。</p></div>
+      <div class="land"><b>落地：</b>新增 <code>reader_settings_sheet.dart</code> 替换 <code>reader_settings_dialog.dart</code>；<code>ReaderSettingsService</code> 扩展字段并增加 per-novel 维度；分页引擎在设置变化时重排并定位到当前页首行（原型里已经这样做了）。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">6</div><h4>AI 伴读</h4><button class="open" data-demo="ai.full">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li><b>模态弹窗盖住 80% 屏幕</b>，看完答案要关掉弹窗再找回阅读位置</li>
+      <li>顶栏 5 个图标；每条消息下有时间戳和「回滚至此」</li>
+      <li>工具卡显示 <code>save_chapter</code> 与转义 JSON</li>
+      <li>AI 写出的几千字正文挤在气泡里，「去阅读」卡片在的最底端</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li><b>底部面板</b>，半屏 / 全屏两档；半屏时正文仍在，边读边聊</li>
+        <li>场景化快捷动作：<b>本章概要 / 前情提要 / 梳理人物 / 写番外 / 续写</b></li>
+        <li>过程折叠成一行<b>人话</b>（“读 第 2 章”），点开才看细节</li>
+        <li>结果卡片化：概要、人物、跳转阅读；需要拍板时用<b>提问卡</b>，单选即答</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>AI 在阅读场景里最大的价值是<b>“不打断阅读”</b>：问一句“这个人是谁”，看完答案接着读。模态弹窗把阅读上下文全遮住，每问一次就要重新进入状态。半屏面板让正文和对话同时在场，这是“伴读”两个字的字面意思。</p>
+        <p>工具过程对绝大多数用户没有价值，但“AI 到底做了什么”的<b>信任感</b>需要保留——所以不是删掉，而是折叠成一行人话。写作产出的几千字不该留在对话里读，应该在生成时就给出“去阅读”的出口。</p></div>
+      <div class="land"><b>落地：</b><code>agent_chat_dialog.dart</code> → <code>AgentCompanionSheet</code>（<code>DraggableScrollableSheet</code>，snap 半屏 / 全屏）；<code>AgentToolCallCard</code> 默认折叠为一行，工具名经一张 <code>ToolLabel</code> 映射表转成人话；<code>agent_chat_header.dart</code> 精简；时间戳与回滚移入会话历史。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">7</div><h4>找书</h4><button class="open" data-demo="find">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>「浏览器」Tab 首页是 360 搜索；每次都要从头输入网址</li>
+      <li>「添加小说 / 导入书架」是两个悬浮方块，没有说明</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>落地页：<b>搜索框</b>（书名 / 作者 / 粘贴网址）+ 常用站点 + 最近访问</li>
+        <li>网页态：识别到小说后底部出现<b>「加入书架」主按钮</b> + 识别结果卡</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>用户打开这个 Tab 的目的是<b>“把书加进来”</b>，上网只是手段。按目的命名、按流程组织界面：搜 → 进站点 → 看到“识别到小说” → 一键加入。</p></div>
+      <div class="land"><b>落地：</b><code>webview_browser_screen.dart</code> 拆为 <code>FindBookScreen</code>（落地页）+ <code>WebBrowseScreen</code>；<code>WebViewAddNovelFab</code> 与 <code>WebViewImportBookshelfFab</code> 合并为底部工具栏主按钮；最近访问与站点列表存 SharedPreferences。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">8</div><h4>文字游戏</h4><button class="open" data-demo="game.play">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>空态只有一段说明和一个按钮；卡片信息平铺成文字行</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>存档卡：氛围封面、改编来源、状态、上次游玩</li>
+        <li>游玩页剧本式排版：叙述 / 对白 / 你的选择 / 命运骰子分层；选项逐条入场</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>文字游戏卖的是<b>代入感</b>，界面应该像一本剧本的封面和内页，而不是一张列表。交互逻辑完全不变，只重做视觉层级。</p></div>
+      <div class="land"><b>落地：</b><code>text_game_home_screen.dart</code>、<code>text_game_play_screen.dart</code>、<code>game_segment_views.dart</code> 改样式。</div></div>
+  </div>
+
+  <div class="screen-block"><div class="k"><div class="no">9</div><h4>我的 · AI 供应商</h4><button class="open" data-demo="me">在原型中打开</button></div>
+    <div><div class="tri" style="grid-template-columns:1fr 1fr"><div class="p"><div class="lb">现状问题</div><ul>
+      <li>AI 供应商、主题模式与「修复数据库」<b>同级平铺</b></li>
+      <li>全局 AI 悬浮球压在列表行上；「卷」印章出现在设置页</li></ul></div>
+      <div class="a"><div class="lb">重构方案</div><ul>
+        <li>顶部 <b>AI 状态卡</b>：当前供应商 · 模型 · 连接状态，一键进入</li>
+        <li>四组：阅读 / 创作 / 数据 / 关于；主题模式内联切换</li>
+        <li>供应商卡显示模型数与缓存时间；编辑面板沿用 BYOK 设计稿</li></ul></div></div>
+      <div class="why-block"><div class="lb">为什么</div>
+        <p>BYOK 之后，<b>AI 供应商配置决定了这个 App 能不能用</b>。它应该是「我的」里第一眼看到的东西，并直接告诉用户“现在是通的”。模型列表的长期缓存策略（仅手动刷新）也在界面上明说，免得用户以为列表过期了。</p></div>
+      <div class="land"><b>落地：</b><code>settings_screen.dart</code> → <code>MeScreen</code>；<code>llm_provider_management_screen.dart</code> 套新卡片样式；其余子页不动。</div></div>
+  </div>
+</section>
+
+<!-- ================= 07 ================= -->
+<section class="sec" id="s-plan">
+  <div class="sec-head"><div class="no">07</div><h2>落地路径</h2><p class="sub">先立系统，再做心脏（阅读器），然后向外扩散。每个阶段结束都是一个可发布的版本。</p></div>
+  <div class="plan">
+    <div class="ph"><div class="t">P0<small>约 1 周</small></div><h4>设计系统</h4><ul><li>令牌：色彩 / 字阶 / 间距 / 圆角 / 动效</li><li>基础组件：按钮 / 面板 / 行 / 封面 / 图标集</li><li>不改任何页面行为</li></ul><div class="risk"><b>风险</b> 低。纯新增。</div></div>
+    <div class="ph"><div class="t">P1<small>2–3 周</small></div><h4>阅读器</h4><ul><li>分页引擎 + 翻页动画 + 三区点击 / 滑动</li><li>底栏五件套 + 章节滑杆</li><li>Aa 面板（即改即见、按书记忆）</li><li>目录抽屉</li></ul><div class="risk"><b>风险</b> 高。分页性能、位置恢复、滚动模式并存。</div></div>
+    <div class="ph"><div class="t">P2<small>1–2 周</small></div><h4>划词与笔记</h4><ul><li>选句菜单（含 问 AI / 改写）</li><li>书签表迁移 + 笔记列表</li><li>AI 批注改用页边标记</li></ul><div class="risk"><b>风险</b> 中。数据库升版需迁移与测试。</div></div>
+    <div class="ph"><div class="t">P3<small>1–2 周</small></div><h4>书架与作品页</h4><ul><li>续读卡 / 筛选 / 搜索 / 双视图</li><li>点书即读</li><li>目录页重构为作品页（5 页签）</li></ul><div class="risk"><b>风险</b> 中。现有子页作为页签内容挂入。</div></div>
+    <div class="ph"><div class="t">P4<small>约 2 周</small></div><h4>AI 伴读与其余</h4><ul><li>伴读面板 + 工具卡折叠 + 提问卡</li><li>找书 / 我的 / 文字游戏</li><li>移除全局悬浮球</li></ul><div class="risk"><b>风险</b> 中。与 Agent 事件流耦合。</div></div>
+  </div>
+  <p style="margin-top:18px"><b>为什么是这个顺序：</b>设计系统先行，是因为后面每一页都依赖它；阅读器排第二，是因为它既是用户停留最久的地方，也是技术上最不确定的部分——越早验证越好；AI 伴读放最后，是因为它要和 Agent 事件流对接，放在系统与阅读器稳定之后改动面最小。</p>
+
+  <div class="two" style="margin-top:26px">
+    <div class="ask"><h4>需要你拍板的 5 件事</h4><ol class="list">
+      <li><b>Tab 改名</b>：浏览器 → 「找书」、设置 → 「我的」，文字游戏保留 Tab。接受吗？</li>
+      <li><b>点书直接阅读</b>：目录和创作功能走长按菜单 / 续读卡「详情」。</li>
+      <li><b>移除全局 AI 悬浮球</b>：换成阅读器底栏「伴读」+ 书架右上「伴读」+ 作品页「AI 创作」三个固定入口。</li>
+      <li><b>翻页分两步</b>：先做覆盖 / 平移 / 滚动 / 无动画；仿真翻页需要原生着色器，放第二阶段。</li>
+      <li><b>阅读背景独立于 App 主题</b>：默认纸白，底栏一键切夜间，可跟随系统。</li>
+    </ol></div>
+    <div class="ds-card"><h4>这次不做</h4><ul class="list">
+      <li>账号与云同步——继续坚持零后端</li>
+      <li>听书（TTS）——独立特性，另议</li>
+      <li>书架自定义分组——先用来源 / 状态筛选</li>
+      <li>重做新手引导——沿用现有 4 步，套新设计系统</li>
+      <li>仿真翻页着色器——见上面第 4 条</li>
+    </ul><p style="font-size:13px;margin-top:12px">原型的边界：示例正文是为设计稿专门写的短篇《长街灯影》《雾江渡棺》，其余书只做了书架与作品页；AI 回复是预置的演示内容，不调用真实模型。</p></div>
+  </div>
+
+  <footer class="end"><span>Whimread 2.0 · UI 重构设计稿</span><span>取证版本 v3.3.0（2026-12-20）</span><span>原型为单文件 HTML，可直接双击打开</span><button class="btn btn-line btn-sm" data-demo="reader">回到原型</button></footer>
+</section>
+
+</main>
+</div>

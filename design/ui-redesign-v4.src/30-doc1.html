@@ -1,0 +1,193 @@
+</style>
+</head>
+<body>
+<div id="docprogress"></div>
+<div class="page">
+
+<header class="hero">
+  <div class="eyebrow">Whimread 随心阅读 · UI 重构设计稿 · 基于 v3.3.0 · 2026-12-20</div>
+  <h1>把阅读器做成一本书，<br>把 AI 做成<em>伴读</em>。</h1>
+  <p class="lede">v3.3.0 的功能已经很完整：BYOK 多供应商、写作 Agent、番外、人物卡、文字游戏。但界面还停在“<b>功能都做出来了</b>”的阶段——阅读器不能翻页，改一次字号要 4 步，AI 对话是一个盖住页面的弹窗。这份稿子提出 <b>Whimread 2.0</b>：保留“纸·墨·琥珀”的品牌气质，按顶尖阅读器的交互标准重做 <b>11 个核心界面</b>，并逐条说明<b>为什么这样改</b>。</p>
+  <div class="hero-actions">
+    <button class="btn btn-ink" data-demo="reader">进入交互原型</button>
+    <button class="btn btn-line" data-doc="to" data-href="#s-diag">先看现状诊断</button>
+    <button class="btn btn-amber" data-doc="to" data-href="#s-why">直接看“为什么”</button>
+  </div>
+  <div class="stat-row">
+    <div class="k"><b>17</b>张 v3.3.0 真机截图取证</div>
+    <div class="k"><b>11</b>个可交互界面</div>
+    <div class="k"><b>6</b>条设计原则</div>
+    <div class="k"><b>5</b>个落地阶段</div>
+  </div>
+</header>
+
+<aside class="rail">
+  <nav class="toc" aria-label="目录">
+    <div class="t">目录</div>
+    <a href="#s-tldr" class="on"><i>00</i>一页看懂</a>
+    <a href="#s-diag"><i>01</i>现状诊断</a>
+    <a href="#s-idea"><i>02</i>设计理念</a>
+    <a href="#s-ia"><i>03</i>信息架构</a>
+    <a href="#s-ds"><i>04</i>设计系统</a>
+    <a href="#s-proto"><i>05</i>交互原型</a>
+    <a href="#s-why"><i>06</i>逐屏说明</a>
+    <a href="#s-plan"><i>07</i>落地路径</a>
+  </nav>
+</aside>
+
+<main class="main">
+
+<!-- ================= 00 ================= -->
+<section class="sec" id="s-tldr">
+  <div class="sec-head"><div class="no">00</div><h2>一页看懂</h2><p class="sub">如果只看一屏，就看这五条判断。每一条都对应原型里可以直接操作的界面。</p></div>
+  <ol class="list lead">
+    <li><b>阅读器还不能“翻页”。</b>现状是竖向无限滚动——<code>reader_screen.dart</code> 里没有 PageView、没有点击分区、没有音量键。长篇阅读最自然的交互（点一下屏幕换一页）整个缺席。→ 2.0：<b>真分页 + 5 种翻页方式 + 三区点击 + 跟手滑动</b>。</li>
+    <li><b>排版控制又浅又深。</b>只有字号 / 亮度 / 滚动速度 3 个全局滑杆，藏在 ⋮ → 阅读设置 → 拖动 → 确定。→ 2.0：<b>Aa 面板 12 项设置，即改即见，按书记忆</b>。</li>
+    <li><b>AI 很强，但长得像控制台。</b>模态弹窗盖住 80% 屏幕；工具卡直接显示 <code>save_chapter</code> 和转义 JSON。→ 2.0：<b>伴读面板</b>——半屏边读边聊，过程折叠成人话，结果做成可跳转的卡片。</li>
+    <li><b>创作功能没有“家”。</b>人物卡、大纲、背景设定、番外全在目录页的溢出菜单里；文字游戏、AI 供应商又散落在 Tab 和设置中。→ 2.0：<b>以书为中心的「作品页」</b>，一本书的一切都在一处。</li>
+    <li><b>没有设计系统。</b>间距 / 圆角 / 动效没有令牌，Material 默认控件混用；“卷”印章、英文副标题占了空间却不传递信息。→ 2.0：<b>一套令牌 + 组件库</b>，并立一条规矩：<b>琥珀色只给 AI</b>。</li>
+  </ol>
+  <div class="note"><b>关于取证：</b>下文所有“现状”都来自 v3.3.0 在 Android 模拟器上的真实截图和源码阅读，不是印象。为了让截图里有书可读，取证时用写作助手生成了两本样书。</div>
+</section>
+
+<!-- ================= 01 ================= -->
+<section class="sec" id="s-diag">
+  <div class="sec-head"><div class="no">01</div><h2>现状诊断</h2><p class="sub">红圈编号对应右侧问题。每张图下方可一键跳到重构后的对应界面并排对比。</p></div>
+
+  <div class="shots">
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:shelf-book}}" alt="现状：书架">
+        <i class="tag" style="left:43.5%;top:23%">1</i><i class="tag" style="left:9%;top:50.5%">2</i><i class="tag" style="left:5%;top:53%">3</i><i class="tag" style="left:4%;top:19.6%">4</i><i class="tag" style="left:9.5%;top:75%">5</i></div>
+      <div><h4>书架：一屏放不下几本，点进去还不是“读”</h4>
+        <ol><li>封面角上的黑色 ⋯ 与「原」印章挤在一起</li><li>「原创」被当成作者名，用斜体显示</li><li>「未获取章节」是工程师口吻，实际只是还没加载目录</li><li>「馆藏 1 · 已缓存 —」是数据指标，对读者没有意义</li><li>两列大卡 + 大面积留白；点书进目录页而不是直接阅读；搜索是占位按钮</li></ol>
+        <a class="to-after" data-demo="shelf">看书架怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:reader}}" alt="现状：阅读器">
+        <i class="tag" style="left:89%;top:80%">1</i><i class="tag" style="left:9.5%;top:86.5%">1</i><i class="tag" style="left:50%;top:94%">3</i><i class="tag" style="left:50%;top:60%">4</i><i class="tag" style="left:16%;top:94%">2</i></div>
+      <div><h4>阅读器：没有翻页，控制藏在 4 步之外</h4>
+        <ol><li>自动滚动球和 AI 球压在正文最后几行上</li><li>底栏只有「上一章 / 下一章」两个按钮——没有目录、日夜切换、字号入口</li><li>进度只有「2/4」，没有百分比</li><li>纯竖向滚动，没有翻页、点击翻页区、音量键</li></ol>
+        <a class="to-after" data-demo="reader.chrome">看阅读器怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:reader-settings}}" alt="现状：阅读设置">
+        <i class="tag" style="left:26%;top:29%">1</i><i class="tag" style="left:50%;top:32%">2</i><i class="tag" style="left:68%;top:75%">3</i></div>
+      <div><h4>阅读设置：3 个滑杆，点了确定才生效</h4>
+        <ol><li>只有字号 / 亮度 / 滚动速度——没有字体、行距、字距、边距、背景色</li><li>预览是一行脱离正文的「示例文字」</li><li>改完必须点「确定」；从阅读态算起一共 <b>4 步</b>（沉浸态 5 步）</li><li>面板本身藏在 ⋮ 菜单第 5 项</li></ol>
+        <a class="to-after" data-demo="reader.aa">看 Aa 面板怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:chapter-list}}" alt="现状：目录页">
+        <i class="tag" style="left:81%;top:27%">1</i><i class="tag" style="left:24%;top:27%">2</i><i class="tag" style="left:94%;top:6.5%">3</i><i class="tag" style="left:50%;top:16.5%">5</i></div>
+      <div><h4>目录页：其实是全 App 的枢纽，却长得像一张表</h4>
+        <ol><li>每行常驻 删除 / 插入 / 完成 三个图标，低频的“管”压过高频的“读”</li><li>章节名用斜体；当前章只靠红色区分</li><li>人物卡 / 大纲 / 背景设定 / 番外列表全在 ⋮ 里；<b>「移出书架」无确认，移出后无入口找回</b>（取证时实测踩到）</li><li>没有封面，没有「继续阅读」按钮</li></ol>
+        <a class="to-after" data-demo="book">看作品页怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:annotation}}" alt="现状：标注">
+        <i class="tag" style="left:50%;top:30%">1</i><i class="tag" style="left:50%;top:46%">2</i></div>
+      <div><h4>长按正文：只能写一条个人标注</h4>
+        <ol><li>没有划词：长按即整段，选不中一句话</li><li>只有“写下你对这段文字的想法”，没有复制 / 划线 / 翻译 / 问 AI</li><li>标注没有列表，写过的想法只能逐段长按去找</li></ol>
+        <a class="to-after" data-demo="reader.sel">看划词菜单怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:chat-writing}}" alt="现状：AI 对话">
+        <i class="tag" style="left:28%;top:63%">1</i><i class="tag" style="left:7%;top:80%">2</i><i class="tag" style="left:50%;top:36%">3</i><i class="tag" style="left:70%;top:13.5%">4</i></div>
+      <div><h4>AI 对话：能力很强，呈现像控制台</h4>
+        <ol><li>工具名直接暴露（<code>save_chapter</code>），参数可展开成 JSON</li><li>每条消息下都有时间戳和「回滚至此」</li><li>AI 写出的几千字正文挤在气泡里，「去阅读」卡片要滚到最底才出现</li><li>顶栏 5 个图标：菜单 / 全屏 / 新会话 / 关闭</li></ol>
+        <a class="to-after" data-demo="ai.full">看伴读面板怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:chat-json}}" alt="现状：工具卡 JSON">
+        <i class="tag" style="left:50%;top:78%">1</i><i class="tag" style="left:20%;top:69%">2</i></div>
+      <div><h4>展开工具卡：转义 JSON 满屏</h4>
+        <ol><li><code>\"content\": \"…\n\n…\"</code>——这是开发者日志，不该出现在读者面前</li><li>「参数」排在最前，把真正的结果（已保存的章节）挤出视口</li></ol>
+        <a class="to-after" data-demo="ai.reader">看“过程”怎么折叠</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:chat-empty}}" alt="现状：对话空态">
+        <i class="tag" style="left:50%;top:48%">1</i><i class="tag" style="left:50%;top:58%">2</i><i class="tag" style="left:30%;top:18%">3</i></div>
+      <div><h4>对话空态：场景和文案错位</h4>
+        <ol><li>当前是「网页小说提取」场景，空态却写着“开始今天的写作”</li><li>快捷提示全是写作类（续写本章 / 写番外 / 梳理人物）</li><li>上下文行（当前网址）被模型 chip 挤到只剩半截</li><li>模态弹窗盖住网页——“看着网页提小说”却看不见网页</li></ol>
+        <a class="to-after" data-demo="ai">看伴读入口怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:browser}}" alt="现状：浏览器">
+        <i class="tag" style="left:90%;top:47%">1</i><i class="tag" style="left:50%;top:65%">2</i></div>
+      <div><h4>浏览器 Tab：首页是 360 搜索</h4>
+        <ol><li>「添加小说 / 导入书架」是两个悬浮方块，没有说明</li><li>没有站点入口、搜索框、最近访问——每次都要从头输网址</li><li>「浏览器」是手段，“找书”才是用户的目的</li></ol>
+        <a class="to-after" data-demo="find">看「找书」怎么改</a></div>
+    </figure>
+    <figure class="shot">
+      <div class="frame"><img src="{{IMG:settings}}" alt="现状：设置">
+        <i class="tag" style="left:9.5%;top:73%">1</i><i class="tag" style="left:13%;top:7%">2</i><i class="tag" style="left:50%;top:66%">3</i></div>
+      <div><h4>设置页：高频与低频平铺，悬浮球压内容</h4>
+        <ol><li>全局 AI 悬浮球正好压在「应用日志」一行上</li><li>「卷」印章出现在设置页：装饰与功能无关</li><li>AI 供应商（BYOK 之后最关键的配置）与「修复数据库」同级平铺</li></ol>
+        <a class="to-after" data-demo="me">看「我的」怎么改</a></div>
+    </figure>
+  </div>
+
+  <h3 id="s-gap">和顶尖阅读器差在哪</h3>
+  <p>把微信读书、Kindle、Apple Books、静读天下 / Moon+、多看、Legado 这些产品的共性能力列出来，逐项对照：</p>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:13%">能力</th><th style="width:30%">顶尖阅读器的共性</th><th style="width:27%">Whimread v3.3.0 现状</th><th style="width:30%">Whimread 2.0 方案</th></tr></thead>
+    <tbody>
+      <tr><td><b>翻页</b></td><td>仿真 / 覆盖 / 平移 / 滚动 / 无动画；点击三区翻页；音量键；跟手滑动</td><td><span class="pill p0">缺失</span> 仅竖向无限滚动</td><td>5 种翻页方式；左 30% / 中 40% / 右 30% 三区；音量键；跟手拖拽</td></tr>
+      <tr><td><b>排版</b></td><td>字体、字号、行距、字距、边距、缩进、对齐、加粗，即改即见</td><td><span class="pill p0">3 项</span> 字号 / 亮度 / 滚动速度，确定后生效，全局不按书</td><td>Aa 面板 3 页签 12 项，实时重排，按书记忆 + 可设默认</td></tr>
+      <tr><td><b>背景</b></td><td>纸白 / 米黄 / 护眼 / 夜间 / 纯黑，定时或跟随系统切换</td><td><span class="pill p0">缺失</span> 只有全局亮 / 暗</td><td>6 种阅读背景，独立于 App 主题；可跟随系统日夜</td></tr>
+      <tr><td><b>划词</b></td><td>长按选句 + 复制 / 划线 / 想法 / 翻译 / 搜索</td><td><span class="pill p0">缺失</span> 长按整段只能写标注</td><td>智能选整句 + 6 项菜单：<b>问 AI</b> / <b>改写</b> 是本产品独有项</td></tr>
+      <tr><td><b>书签笔记</b></td><td>书签、划线、想法集中成列表，可回跳</td><td><span class="pill p0">缺失</span> 无书签；标注无列表</td><td>目录抽屉「书签 · 笔记」页签，点条目回跳原文</td></tr>
+      <tr><td><b>进度</b></td><td>百分比 + 章节滑杆 + 剩余时间</td><td><span class="pill p1">“2/4”</span> 只有章节序号</td><td>三处进度：底栏章节滑杆、底边发丝线、顶栏百分比</td></tr>
+      <tr><td><b>操作步数</b></td><td>点书即读；目录 / 日夜 / 排版 1 步直达</td><td><span class="pill p1">4 步</span> 点书进目录；字号 ⋮ → 设置 → 拖 → 确定</td><td>点书即读；所有阅读控制 ≤ 1 步</td></tr>
+      <tr><td><b>AI</b></td><td>（新一代）选中即问、概要 / 前情、不遮挡正文</td><td><span class="pill p1">弹窗</span> 模态盖住 80%；工具名 + JSON 外露</td><td>伴读面板半屏 / 全屏；过程折叠；结果卡片化可跳转</td></tr>
+      <tr><td><b>书架</b></td><td>继续阅读、搜索、筛选、排序、网格 / 列表</td><td><span class="pill p1">部分</span> 搜索是占位；无筛选排序；每卡双进度条 + 按钮</td><td>续读卡 + 6 筛选 + 排序 + 双视图；点书即读</td></tr>
+      <tr><td><b>设计系统</b></td><td>统一令牌：色彩 / 字阶 / 间距 / 圆角 / 动效 / 图标</td><td><span class="pill p0">无令牌</span> 圆角 6/10/12/16/20/24 混用，Material 默认控件</td><td>令牌表 + 组件库；图标统一线性；琥珀 = AI</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn"><b>结论不是“不好看”，而是“不好用”。</b>品牌色、衬线标题这些“好看”的部分其实已经有辨识度；真正拉开差距的是阅读器的交互深度和 AI 的呈现方式。所以这次重构的顺序是：<b>先阅读器，再 AI，再其余页面，最后统一视觉</b>。</div>
+</section>
+
+<!-- ================= 02 ================= -->
+<section class="sec" id="s-idea">
+  <div class="sec-head"><div class="no">02</div><h2>设计理念</h2><p class="sub">一句话：<b>纸感阅读 × 伴读式 AI</b>。阅读器要像一本排印考究的书；AI 要像坐在旁边的伴读，而不是一台控制台。</p></div>
+  <div class="principles">
+    <div class="pc"><div class="n">01</div><h4>内容为王，界面退后</h4><p>进入阅读即全屏，点屏幕中间才呼出菜单。所有浮层都是临时的，不常驻、不遮挡。</p><span class="ev"><b>对标</b>　微信读书 / Kindle / Apple Books 进入即沉浸</span></div>
+    <div class="pc"><div class="n">02</div><h4>一触即达</h4><p>任何阅读控制 ≤ 1 步：目录、日夜、排版、书签、AI 都在底栏。排版改动即时生效，按书记忆。</p><span class="ev"><b>对标</b>　静读天下 / Moon+ / 多看 的 Aa 面板</span></div>
+    <div class="pc"><div class="n">03</div><h4>AI 是伴读</h4><p>入口固定、不遮挡；过程折叠成人话；结果做成可跳转的卡片。<b>琥珀色只给 AI</b>，一眼可辨。</p><span class="ev"><b>反面</b>　盖住页面的弹窗 + 转义 JSON</span></div>
+    <div class="pc"><div class="n">04</div><h4>以书为中心</h4><p>一本书的一切——目录、人物、设定、番外、互动、批注——都在同一个「作品页」里。</p><span class="ev"><b>对标</b>　Kindle X-Ray 的人物辞典；Scrivener 按作品组织</span></div>
+    <div class="pc"><div class="n">05</div><h4>纸感与墨色</h4><p>保留品牌基因：暖纸底、墨色字、琥珀点缀、宋体标题。去掉不传递信息的装饰——每页的英文副标题、设置页的印章。</p><span class="ev"><b>对标</b>　Penguin Classics / 读库 的书籍设计</span></div>
+    <div class="pc"><div class="n">06</div><h4>一致的系统</h4><p>一套令牌管色彩、字阶、间距、圆角、层级、动效、图标；组件化，不让 Material 默认控件“裸奔”。</p><span class="ev"><b>对标</b>　Material 3 + 品牌定制</span></div>
+  </div>
+  <h3>琥珀 = AI</h3>
+  <p>现状里琥珀色同时是品牌色、FAB 色、进度色、选中色，于是“哪里是 AI”反而看不出来。2.0 把语义收干净：<b>墨色负责所有普通操作</b>（主按钮、选中态、进度），<b>琥珀只出现在 AI 相关的入口和结果上</b>——伴读按钮、快捷动作 chips、AI 批注标记、人物卡更新提示。用户不需要读文案，看到琥珀就知道“这里可以让 AI 帮我”。</p>
+  <div class="note"><b>保留什么：</b>「随心阅读 / Whimread」的名字、暖纸与墨的底色、宋体标题、生成的“书脊”封面（这是现状里最好的设计之一）、BYOK 的全部交互。这次重构不换品牌，只换骨架。</div>
+</section>
+
+<!-- ================= 03 ================= -->
+<section class="sec" id="s-ia">
+  <div class="sec-head"><div class="no">03</div><h2>信息架构</h2><p class="sub">Tab 数量不变，但两个改名、一个枢纽升级、一个悬浮球退役。</p></div>
+  <div class="ia">
+    <div class="ia-col"><div class="cap">现状 v3.3.0</div>
+      <div class="ia-box"><div class="t">Tab：书架 · 文字游戏 · 浏览器 · 设置</div><div class="d">“浏览器”和“设置”是工具，不是用户的目的地</div></div>
+      <div class="ia-box"><div class="t">书架 → 点书 → 目录页</div><div class="d">目录页兼任枢纽：⋮ 里藏着人物卡 / 大纲 / 背景设定 / 番外列表；章节长按插入</div></div>
+      <div class="ia-box"><div class="t">目录页 → 阅读器 → ⋮</div><div class="d">阅读设置 / 版本历史 / 本章番外；两个悬浮球；底栏只有上一章 / 下一章</div></div>
+      <div class="ia-box"><div class="t">全局 AI 悬浮球 → 模态弹窗</div><div class="d">任意页面飘着，遮挡内容</div></div>
+    </div>
+    <div class="ia-arrow">→</div>
+    <div class="ia-col after"><div class="cap">Whimread 2.0</div>
+      <div class="ia-box"><div class="t">Tab：书架 · <span class="new" style="color:var(--accent)">找书</span> · 文字游戏 · <span style="color:var(--accent)">我的</span></div><div class="d">按用户的目的命名</div><div class="kids"><span class="new">找书</span><span class="new">我的</span><span class="gone">浏览器</span><span class="gone">设置</span></div></div>
+      <div class="ia-box"><div class="t">书架 → 点书 → <span style="color:var(--accent)">阅读器</span></div><div class="d">直接回到上次位置</div><div class="kids"><span class="new">目录抽屉</span><span class="new">书签 · 笔记</span><span class="new">Aa 面板</span><span class="new">划词菜单</span><span class="new">伴读</span></div></div>
+      <div class="ia-box"><div class="t">书架 → 长按 / 「详情」→ <span style="color:var(--accent)">作品页</span></div><div class="d">以书为中心的创作工作台</div><div class="kids"><span>目录</span><span class="new">人物</span><span class="new">设定</span><span class="new">番外</span><span class="new">互动</span><span class="new">AI 创作</span></div></div>
+      <div class="ia-box"><div class="t">伴读面板（半屏 / 全屏）</div><div class="d">取代悬浮球 + 弹窗</div><div class="kids"><span class="new">本章概要</span><span class="new">前情提要</span><span class="new">梳理人物</span><span class="new">写番外 / 续写</span><span class="gone">悬浮球</span></div></div>
+    </div>
+  </div>
+  <div class="ia-legend"><span><i style="background:var(--accent-soft);border:1px solid var(--accent-line)"></i>新增 / 升级</span><span><i style="background:var(--surface-3)"></i>沿用</span><span><i style="background:linear-gradient(90deg,transparent 45%,var(--ink-3) 45%,var(--ink-3) 55%,transparent 55%)"></i>移除或迁移</span></div>
+  <h3>为什么这样调</h3>
+  <ol class="list">
+    <li><b>浏览器 → 找书，设置 → 我的。</b>用户打开这个 Tab 的目的是“把书加进来”，不是“上网”。改名之外还给它一个落地页：搜索框、常用站点、最近访问。设置改成「我的」，是为了把 BYOK 之后最重要的状态——<b>AI 通不通</b>——放到第一眼。</li>
+    <li><b>点书直接阅读。</b>微信读书、Kindle、起点都这样。想看目录和创作功能，走长按菜单或续读卡上的「详情」。</li>
+    <li><b>目录页升级为「作品页」。</b>它本来就是全 App 的枢纽，只是没被当枢纽设计。升级后用 5 个页签把散落在溢出菜单、阅读器 ⋮ 里的创作功能全部收纳。</li>
+    <li><b>全局 AI 悬浮球退役。</b>它遮挡内容、位置不固定（可拖动）。换成三个固定入口：阅读器底栏「伴读」、书架右上「伴读」、作品页「AI 创作」。</li>
+    <li><b>文字游戏保留 Tab。</b>它是产品特色，值得一级入口；同时在作品页加「互动」页签，因为游戏本来就是“改编自某本书”。</li>
+  </ol>
+</section>
