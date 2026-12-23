@@ -130,33 +130,27 @@ void main() async {
   };
 
   // 捕获并记录所有 Widget 构建错误（带去重）— 在 main() 顶层一次性注册，
-  // 不随 Widget rebuild 反复赋值；错误兜底页使用固定 dark 主题，
-  // 保证 `context.appColors` 永远命中真实扩展而非兜底值。
+  // 不随 Widget rebuild 反复赋值。兜底页必须是**零依赖**组件：自带
+  // Directionality、不查 Theme/MediaQuery——一旦兜底页自身在构建期再抛
+  // （例如嵌在缺 View/Theme 边界的槽位里），会再次触发 ErrorWidget 形成
+  // 无限递归（P3 排障实证：release 启动 ANR，MaterialApp 被递归构建
+  // 3000+ 层）。异常详情只进日志，不在屏上展开。
   ErrorWidget.builder = (FlutterErrorDetails errorDetails) {
     _logGlobalError('widget-error', errorDetails.exception, errorDetails.stack,
         category: LogCategory.ui);
-    return MaterialApp(
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: kBrandSeedColor,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('Error Occurred')),
-        body: Center(
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(
+        color: const Color(0xFF221E19),
+        child: Center(
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error, size: 64, color: Colors.redAccent),
-              const SizedBox(height: 16),
-              const Text('An error occurred. Check console for details.'),
-              const SizedBox(height: 8),
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.error_outline, size: 56, color: Colors.redAccent),
+              SizedBox(height: 12),
               Text(
-                errorDetails.exception.toString(),
-                style: const TextStyle(fontSize: 12),
-                textAlign: TextAlign.center,
+                '页面出错了，请重启应用或导出问题报告',
+                style: TextStyle(fontSize: 14, color: Color(0xFFEEE6D6)),
               ),
             ],
           ),

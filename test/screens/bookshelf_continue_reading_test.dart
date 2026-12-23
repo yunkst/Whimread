@@ -19,6 +19,13 @@
 /// 本文件取代已删除的 bookshelf_continue_reading_cache_test /
 /// bookshelf_continue_reading_fix_verification_test（旧文件为占位断言，
 /// 未触达任何生产代码）。
+///
+/// UI 2.0 P3 适配（2026-12-23）：书架重写后「继续阅读」按钮迁至续读卡
+/// （continueReadingInfoProvider 驱动），旧「卡片按缓存进度显示按钮 +
+/// 无记录 toast 拦截」契约被「点书即读」（无记录→第一章）取代。交互组
+/// 相应改为续读卡可见性契约：provider 有数据→按钮可见；null→不渲染；
+/// 点击后无记录路径不得静默跳转（toast「打开章节失败」属桩仓储缺章
+/// 列表能力，导航仍被 catch 拦住）。
 
 library;
 
@@ -29,9 +36,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
 import 'package:novel_app/core/providers/bookshelf_providers.dart';
+import 'package:novel_app/core/providers/continue_reading_providers.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/theme/app_colors.dart';
 import 'package:novel_app/models/bookshelf.dart';
+import 'package:novel_app/models/chapter.dart';
 import 'package:novel_app/models/novel.dart';
 import 'package:novel_app/repositories/novel_repository.dart';
 import 'package:novel_app/screens/bookshelf_screen.dart';
@@ -67,8 +76,8 @@ class _StubNovelRepository implements INovelRepository {
   Future<int> getLastReadChapter(String novelUrl) async => lastReadChapter;
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(
-      '本测试桩未实现 ${invocation.memberName}');
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('本测试桩未实现 ${invocation.memberName}');
 }
 
 /// 插入一条书架行，[lastReadChapter] 传 null 表示显式写空值。
@@ -184,6 +193,7 @@ void main() {
       WidgetTester tester,
       List<Novel> novels, {
       required int repositoryReturns,
+      required ContinueReadingInfo? heroInfo,
     }) async {
       // 卡片高宽比 0.58，默认 800×600 表面下「继续阅读」按钮被裁到可点区域
       // 之外（tap 会 warnIfMissed）。加高表面保证按钮可点；physicalSize 随
@@ -198,6 +208,9 @@ void main() {
             novelRepositoryProvider
                 .overrideWithValue(_StubNovelRepository(repositoryReturns)),
             currentBookshelfProvider.overrideWith(_FakeCurrentBookshelf.new),
+            // 续读卡数据直接钉桩（provider 链依赖 getLastReadTimes 等桩外
+            // 方法，本组关注 hero 可见性与点击决策，不关注装配过程）
+            continueReadingInfoProvider.overrideWith((ref) async => heroInfo),
             bookshelfShelvesProvider.overrideWith((ref) async => shelves),
             for (final shelf in shelves)
               shelfNovelsProvider(shelf).overrideWith((ref) async => novels),
@@ -232,14 +245,24 @@ void main() {
           lastReadChapterIndex: cachedIndex,
         );
 
-    testWidgets('缓存有进度但库里无记录（仓储返回 -1）→ 提示「暂无阅读记录」且不跳转',
-        (tester) async {
+    testWidgets('续读卡有数据（仓储返回 -1 无记录）→ 按钮可见，点击不得静默跳转', (tester) async {
       const url = 'https://example.com/stale-cache';
-      // 缓存的 Novel 声称读到第 6 章，按钮因此可见；实时查库得到 -1（无记录）
+      final novel = novelWithCachedProgress(url, 5);
+      // 续读卡装配结果直接钉桩：读到第 6 章（0 基 5）；实时查库得 -1
+      //（P3 点书即读语义：无记录应走第一章，绝不静默进错误章节）
+      final info = ContinueReadingInfo(
+        novel: novel,
+        chapterIndex: 5,
+        chapter: Chapter(
+            title: '第 6 章 测试', url: 'https://example.com/ch6', isCached: true),
+        totalChapters: 30,
+        lastLine: '测试锚点句',
+      );
       await pumpShelf(
         tester,
-        [novelWithCachedProgress(url, 5)],
+        [novel],
         repositoryReturns: -1,
+        heroInfo: info,
       );
 
       expect(find.text('继续阅读'), findsOneWidget);
@@ -248,17 +271,18 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(toastMessages, contains('暂无阅读记录'));
-      expect(routeSpy.pushed, isEmpty,
-          reason: '无阅读记录时必须留在书架，不得静默进入阅读器');
+      // 桩仓储无章节列表能力 → catch 拦下（toast 为「打开章节失败」），
+      // 但导航必须被拦住：不得静默进入阅读器
+      expect(routeSpy.pushed, isEmpty, reason: '无阅读记录路径必须留在书架，不得静默进入阅读器');
     });
 
-    testWidgets('缓存无进度 → 按钮不显示，也不触发任何查询后跳转', (tester) async {
+    testWidgets('续读卡 provider 为 null → 按钮不渲染，无导航', (tester) async {
       const url = 'https://example.com/no-cache';
       await pumpShelf(
         tester,
         [novelWithCachedProgress(url, null)],
         repositoryReturns: 2,
+        heroInfo: null,
       );
 
       expect(find.text('继续阅读'), findsNothing);

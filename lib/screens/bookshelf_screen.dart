@@ -858,38 +858,41 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
           countFor(ShelfFilter.site(shelf.domain)),
           _filter.kind == ShelfFilterKind.site &&
               _filter.siteHost == shelf.domain,
-          () => setState(
-              () => _filter = ShelfFilter.site(shelf.domain!)),
+          () => setState(() => _filter = ShelfFilter.site(shelf.domain!)),
         ),
-      const Spacer(),
-      // 排序 chip
-      chip(
-        _sort == ShelfSort.recent ? '最近阅读' : '书名',
-        visibleCountForSort(allNovels, totals),
-        false,
-        () => setState(() => _sort =
-            _sort == ShelfSort.recent ? ShelfSort.title : ShelfSort.recent),
-        icon: Icons.swap_vert_rounded,
-      ),
     ];
+
+    // 排序 chip（行尾）
+    final Widget sortChip = chip(
+      _sort == ShelfSort.recent ? '最近阅读' : '书名',
+      visibleCountForSort(allNovels, totals),
+      false,
+      () => setState(() => _sort =
+          _sort == ShelfSort.recent ? ShelfSort.title : ShelfSort.recent),
+      icon: Icons.swap_vert_rounded,
+    );
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(22, 14, 16, 12),
       child: Row(
         children: [
+          // 注意：此处行在横向 SingleChildScrollView 里，宽度无界——
+          // 不能放 Spacer/Expanded（flex 在无界约束下无法求解，布局必炸；
+          // 曾与「Spacer 被 Padding 包住→FlexParentData 崩」叠加导致
+          // release 启动 ANR，P3 实证）。排序 chip 直接跟随即可。
           for (final chipWidget in chips)
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: chipWidget,
             ),
+          sortChip,
         ],
       ),
     );
   }
 
-  int visibleCountForSort(
-      List<Novel> novels, Map<String, int> totals) {
+  int visibleCountForSort(List<Novel> novels, Map<String, int> totals) {
     return novels.length;
   }
 
