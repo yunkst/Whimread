@@ -7,7 +7,7 @@ part of 'reader_state_providers.dart';
 // **************************************************************************
 
 String _$chapterContentStateNotifierHash() =>
-    r'a4cf69659df2f0b0f63aa8569d393be81edfc9cd';
+    r'9cad043ba3bc81af4526b7a58322566f87a8e406';
 
 /// ChapterContentStateNotifier
 ///
