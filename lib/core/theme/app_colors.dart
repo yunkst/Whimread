@@ -198,7 +198,7 @@ class AppColors extends ThemeExtension<AppColors> {
     galleryOnDark: Color(0xFFFFFFFF),
     // 聊天 · 暖纸色系
     chatInputBackground: Color(0xFFEBE3D2),
-    chatHintText: Color(0xFF9C8A6E),
+    chatHintText: Color(0xFF706047),
     chatButtonPrimary: Color(0xFFB8843A),
     // 阅读风语义色 · 晨读书馆
     paper: Color(0xFFFFFDF8),
@@ -212,7 +212,7 @@ class AppColors extends ThemeExtension<AppColors> {
     surface2: Color(0xFFF8F3EA),
     surface3: Color(0xFFEEE6D6),
     ink2: Color(0xFF5E5548),
-    ink3: Color(0xFF8F8574),
+    ink3: Color(0xFF746956),
     line: Color(0x1A322818),
     line2: Color(0x38322818),
     accent2: kBrandSeedColor,

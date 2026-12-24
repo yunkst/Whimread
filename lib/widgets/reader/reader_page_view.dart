@@ -88,8 +88,9 @@ class ReaderPageView extends StatefulWidget {
   // ─── UI 2.0 P2 划词（长按选句）───────────────────────────────
 
   /// 长按选句回调：[charOffset] 为 trim 后段落文本内的字符偏移
-  final void Function(int paragraphIndex, int charOffset,
-      Offset globalPosition)? onSentenceLongPress;
+  final void Function(
+          int paragraphIndex, int charOffset, Offset globalPosition)?
+      onSentenceLongPress;
 
   /// 当前选区（本章内的段落序号 + trim 坐标；null = 无）
   final ({int paragraphIndex, int start, int end})? activeSelection;
@@ -150,6 +151,11 @@ class _ReaderPageViewState extends State<ReaderPageView>
   List<ReaderPageLayout> _pages = const [ReaderPageLayout([])];
   String? _layoutKey;
   String? _lastLayoutChapterKey;
+  Size _laidOutContentSize = Size.zero;
+  String? _laidOutSettingsKey;
+  List<String>? _contentKeySource;
+  late String _cachedContentKey;
+  bool _relayoutScheduled = false;
   int _page = 0;
   bool _anchorApplied = false;
   // 首次排版落定即视为一次 settle（父层写入场进度/恢复提示）
@@ -187,25 +193,23 @@ class _ReaderPageViewState extends State<ReaderPageView>
       widget.controller?._attach(this);
     }
     if (widget.chapterKey != old.chapterKey) {
-      // 换章：清缓存键 → build 里重排回第 0 页；新章锚点（若父层传入）
-      // 允许重新生效
-      _layoutKey = null;
+      // 换章：保留旧排版到新正文完成后的帧末重排，避免 build 期同步量页。
       _anchorApplied = false;
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
     } else if (widget.settings.layoutKey != old.settings.layoutKey) {
-      // 排版变化：重排；保持当前页首行的兜底在 _relayout 里统一处理
-      _layoutKey = null;
+      // 排版变化：保留当前页，帧末重排并在 _relayout 中保持页首行。
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
     } else if (!_anchorApplied &&
         widget.initialAnchor != old.initialAnchor &&
         widget.initialAnchor?.chapterUrl == widget.chapterKey) {
-      // 入场锚点异步晚于首帧到达：强制重排以应用锚点（此前 key 相同
-      // 直接 return，锚点永不生效且可能后续重排突然跳回旧位置）。
-      _layoutKey = null;
+      // 入场锚点异步晚于首帧到达：帧末重排以应用锚点。
+      _incomingPage = null;
+      _busy = false;
+      _turnCtrl.value = 1.0;
     }
   }
 
@@ -221,17 +225,50 @@ class _ReaderPageViewState extends State<ReaderPageView>
   Size _viewport = Size.zero;
   Size _contentSize = Size.zero;
 
+  String _contentKey() {
+    final paragraphs = widget.rawParagraphs;
+    if (!identical(paragraphs, _contentKeySource)) {
+      _contentKeySource = paragraphs;
+      _cachedContentKey = '${paragraphs.length}:${Object.hashAll(paragraphs)}';
+    }
+    return _cachedContentKey;
+  }
+
+  String _currentLayoutKey() {
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    return '${widget.chapterKey}|${widget.settings.layoutKey}|'
+        '${_contentSize.width.round()}x${_contentSize.height.round()}|'
+        '$textScaler|${_contentKey()}';
+  }
+
+  /// 首次排版同步完成；后续正文/设置/视口变化延到帧末，保留旧页一帧。
+  void _requestRelayout() {
+    if (_viewport == Size.zero) return;
+    final key = _currentLayoutKey();
+    if (key == _layoutKey || _relayoutScheduled) return;
+    // 视口/排版参数变化必须同帧重排：旧页是按旧几何量出的，直接套到新
+    // 约束下可能溢出。仅正文/章节变化延至帧末，保留旧页一帧。
+    final bool geometryChanged = _laidOutContentSize != _contentSize ||
+        _laidOutSettingsKey != widget.settings.layoutKey;
+    if (_layoutKey == null || geometryChanged) {
+      _relayout();
+      return;
+    }
+    _relayoutScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _relayoutScheduled = false;
+      if (!mounted || _currentLayoutKey() == _layoutKey) return;
+      _relayout();
+      setState(() {});
+    });
+  }
+
   void _relayout() {
     if (_viewport == Size.zero) return;
     final TextScaler textScaler = MediaQuery.textScalerOf(context);
     // 正文内容也进 key：按标注重写/AI 局部替换后内容变化但排版参数/尺寸
     // 不变时必须重排（此前 key 不变直接 return，分页仍显示旧正文）。
-    final String contentKey =
-        '${widget.rawParagraphs.length}:${Object.hashAll(widget.rawParagraphs)}';
-    final String key =
-        '${widget.chapterKey}|${widget.settings.layoutKey}|'
-        '${_contentSize.width.round()}x${_contentSize.height.round()}|'
-        '$textScaler|$contentKey';
+    final String key = _currentLayoutKey();
     if (key == _layoutKey) return;
     // 同章判定必须在重排前做（_lastLayoutChapterKey 随后更新）：
     // 字号排版变化、以及键盘/系统栏隐显引起的视口高度变化都走这里，
@@ -244,6 +281,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
         : null;
     _lastLayoutChapterKey = widget.chapterKey;
     _layoutKey = key;
+    _laidOutContentSize = _contentSize;
+    _laidOutSettingsKey = widget.settings.layoutKey;
 
     _display = [
       for (final String raw in widget.rawParagraphs)
@@ -305,9 +344,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
       final np = ReaderPaginator.positionForPage(_pages, next);
       if (np != null && np.$1 == paragraphIndex) {
         final int dNext = (np.$2 - charOffset).abs();
-        final int dCur = pos.$1 == paragraphIndex
-            ? (charOffset - pos.$2).abs()
-            : 1 << 30;
+        final int dCur =
+            pos.$1 == paragraphIndex ? (charOffset - pos.$2).abs() : 1 << 30;
         if (dNext < dCur) return next;
       }
     }
@@ -441,7 +479,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
       setState(() {
         _dragDir = dir;
         _incomingPage = target;
-        _incomingIsBase = dir < 0 && widget.settings.pageMode == ReaderPageMode.cover;
+        _incomingIsBase =
+            dir < 0 && widget.settings.pageMode == ReaderPageMode.cover;
       });
     }
     if (_dragDir != 0) setState(() {});
@@ -456,8 +495,7 @@ class _ReaderPageViewState extends State<ReaderPageView>
       if (mounted) setState(() => _incomingPage = null);
       return;
     }
-    final double pageW =
-        _contentSize.width == 0 ? 1 : _contentSize.width;
+    final double pageW = _contentSize.width == 0 ? 1 : _contentSize.width;
     final double progress = (_dragDx.abs() / pageW).clamp(0.0, 1.0);
     final bool fast = d.velocity.pixelsPerSecond.dx.abs() > 500;
     final bool commit = fast || progress > 0.25;
@@ -528,16 +566,14 @@ class _ReaderPageViewState extends State<ReaderPageView>
         (_viewport.height - widget.pageInsets.vertical)
             .clamp(1.0, double.infinity),
       );
-      _relayout();
+      _requestRelayout();
       if (_pages.isEmpty) _pages = const [ReaderPageLayout([])];
 
       final double pageW = _viewport.width - widget.pageInsets.horizontal;
       final bool turning = _incomingPage != null;
       final double turnT = turning
           ? (_dragging
-              ? (_dragDx.abs() /
-                      (pageW == 0 ? 1 : pageW))
-                  .clamp(0.0, 1.0)
+              ? (_dragDx.abs() / (pageW == 0 ? 1 : pageW)).clamp(0.0, 1.0)
               : CurvedAnimation(
                   parent: _turnCtrl,
                   curve: AppMotion.layerEmphasized,
@@ -670,15 +706,14 @@ class _ReaderPageViewState extends State<ReaderPageView>
     final double fontSize = widget.settings.fontSize;
     final List<Widget> children = <Widget>[];
     for (final ReaderPageSlice slice in page.slices) {
-      final ({int start, int end})? sliceSelection =
-          (widget.activeSelection != null &&
-                  widget.activeSelection!.paragraphIndex ==
-                      slice.paragraphIndex)
-              ? (
-                  start: widget.activeSelection!.start,
-                  end: widget.activeSelection!.end,
-                )
-              : null;
+      final ({int start, int end})? sliceSelection = (widget.activeSelection !=
+                  null &&
+              widget.activeSelection!.paragraphIndex == slice.paragraphIndex)
+          ? (
+              start: widget.activeSelection!.start,
+              end: widget.activeSelection!.end,
+            )
+          : null;
       children.add(ParagraphWidget(
         key: ValueKey(
             'pp_${widget.chapterKey}_${slice.paragraphIndex}_${slice.start}'),
@@ -698,8 +733,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
                 widget.onSentenceLongPress!(slice.paragraphIndex, offset, pos),
         selection: sliceSelection,
         selectionColor: widget.selectionColor,
-        marks: widget.marksByChapter[slice.paragraphIndex] ??
-            const <ReaderMark>[],
+        marks:
+            widget.marksByChapter[slice.paragraphIndex] ?? const <ReaderMark>[],
         markHighlightColor: widget.markHighlightColor,
         onMarkTap: widget.onMarkTap,
       ));

@@ -79,8 +79,7 @@ class _ReaderBottomBarState extends State<ReaderBottomBar> {
   double get _sliderValue {
     final total = widget.totalChapters;
     if (total <= 1) return 0;
-    return _dragValue ??
-        (widget.currentIndex / (total - 1)).clamp(0.0, 1.0);
+    return _dragValue ?? (widget.currentIndex / (total - 1)).clamp(0.0, 1.0);
   }
 
   void _commit(double v) {
@@ -236,40 +235,43 @@ class _BarAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color tone = amber ? ink : inkDim;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        height: 46,
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SizedBox(
-              height: 20,
-              child: textGlyph != null
-                  ? Text(
-                      textGlyph!,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.2,
-                        color: tone,
-                        letterSpacing: -0.5,
-                      ),
-                    )
-                  : Icon(icon, size: 20, color: tone),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                color: amber ? ink : inkDim,
-                fontWeight: amber ? FontWeight.w600 : FontWeight.w400,
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                height: 20,
+                child: textGlyph != null
+                    ? Text(
+                        textGlyph!,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                          color: tone,
+                          letterSpacing: -0.5,
+                        ),
+                      )
+                    : Icon(icon, size: 20, color: tone),
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: amber ? ink : inkDim,
+                  fontWeight: amber ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -312,6 +314,7 @@ class ReaderTopBar extends StatelessWidget {
             children: [
               IconButton(
                 icon: Icon(Icons.arrow_back_rounded, size: 22, color: ink),
+                tooltip: '返回',
                 onPressed: onBack,
               ),
               Expanded(
@@ -331,14 +334,14 @@ class ReaderTopBar extends StatelessWidget {
                       '《$bookTitle》 · $chapterPercent%',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(fontSize: 10.5, color: inkDim),
+                      style: TextStyle(fontSize: 10.5, color: inkDim),
                     ),
                   ],
                 ),
               ),
               IconButton(
                 icon: Icon(Icons.more_horiz_rounded, size: 22, color: ink),
+                tooltip: '更多功能',
                 onPressed: onMore,
               ),
             ],

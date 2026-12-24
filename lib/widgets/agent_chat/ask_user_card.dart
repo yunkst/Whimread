@@ -18,6 +18,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_colors.dart';
 import '../../services/novel_agent/agent_event.dart';
 import '../../services/novel_agent/ask_user_registry.dart'
     show normalizeAskUserOption;
@@ -203,11 +204,15 @@ class _AskUserCardState extends State<AskUserCard> {
             children: [
               Icon(headerIcon, size: 14, color: headerColor),
               const SizedBox(width: 6),
-              Text(
-                '问用户 · $headerText',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: headerColor,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  '问用户 · $headerText',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: headerColor,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
@@ -273,10 +278,9 @@ class _AskUserCardState extends State<AskUserCard> {
         style: theme.textTheme.bodyMedium,
         minLines: 1,
         maxLines: 4,
-        textInputAction: args.multiSelect ? TextInputAction.newline : TextInputAction.send,
-        onSubmitted: args.multiSelect
-            ? null
-            : (_) => _answerFromFreeText(args),
+        textInputAction:
+            args.multiSelect ? TextInputAction.newline : TextInputAction.send,
+        onSubmitted: args.multiSelect ? null : (_) => _answerFromFreeText(args),
         decoration: InputDecoration(
           isDense: true,
           hintText: args.options.isEmpty
@@ -313,71 +317,85 @@ class _AskUserCardState extends State<AskUserCard> {
     final accent = theme.colorScheme.primary;
     final borderColor =
         selected ? accent.withValues(alpha: 0.6) : theme.dividerColor;
-    final fillColor =
-        selected ? accent.withValues(alpha: 0.06) : Colors.transparent;
+    final fillColor = selected
+        ? accent.withValues(alpha: 0.06)
+        : context.appColors.ink.withValues(alpha: 0);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () {
-        if (args.multiSelect) {
-          setState(() {
-            selected ? _picked.remove(option.label) : _picked.add(option.label);
-          });
-        } else {
-          // 单选点击即答
-          _answer(selected: [option.label], freeText: null);
-        }
-      },
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: fillColor,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: option.label,
+        hint: option.description,
+        child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: borderColor),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              args.multiSelect
-                  ? (selected
-                      ? Icons.check_box
-                      : Icons.check_box_outline_blank)
-                  : (selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked),
-              size: 18,
-              color: selected ? accent : accent.withValues(alpha: 0.55),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
+          onTap: () {
+            if (args.multiSelect) {
+              setState(() {
+                selected
+                    ? _picked.remove(option.label)
+                    : _picked.add(option.label);
+              });
+            } else {
+              // 单选点击即答
+              _answer(selected: [option.label], freeText: null);
+            }
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: fillColor,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor),
+              ),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    option.label,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurface,
-                      height: 1.35,
-                      fontWeight:
-                          selected ? FontWeight.w600 : FontWeight.w400,
+                  Icon(
+                    args.multiSelect
+                        ? (selected
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank)
+                        : (selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked),
+                    size: 18,
+                    color: selected ? accent : accent.withValues(alpha: 0.55),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          option.label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurface,
+                            height: 1.35,
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        ),
+                        if (option.description != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            option.description!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  if (option.description != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      option.description!,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -385,7 +403,6 @@ class _AskUserCardState extends State<AskUserCard> {
 
   Widget _buildSendButton(AskUserArgs args) {
     return IconButton(
-      visualDensity: VisualDensity.compact,
       icon: const Icon(Icons.send, size: 18),
       tooltip: '提交回答',
       onPressed: () => _answerFromFreeText(args),
@@ -397,8 +414,7 @@ class _AskUserCardState extends State<AskUserCard> {
     final enabled = _picked.isNotEmpty || freeText.isNotEmpty;
     return FilledButton.tonal(
       style: FilledButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(48, 48),
       ),
       onPressed: enabled
           ? () => _answer(
@@ -547,7 +563,8 @@ class _AskUserCardState extends State<AskUserCard> {
         width: double.infinity,
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          color:
+              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(

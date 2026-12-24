@@ -23,7 +23,8 @@ void main() {
     novel('雾江渡棺', 'custom://custom_novel_1', lastReadChapterIndex: 2),
     novel('长街灯影', 'https://site-a.example.com/book/2', lastReadChapterIndex: 1),
     novel('山河故人', 'https://site-b.example.com/book/3'),
-    novel('读完的一本', 'https://site-a.example.com/book/4', lastReadChapterIndex: 8),
+    novel('读完的一本', 'https://site-a.example.com/book/4',
+        lastReadChapterIndex: 8),
   ];
 
   // 章节总数：长街灯影 8 章（读到 1 = 在读）、读完的一本 8 章（读完）、其余无总数
@@ -33,6 +34,33 @@ void main() {
     'https://site-b.example.com/book/3': 0,
     'https://site-a.example.com/book/4': 8,
   };
+
+  test('一次派生同时输出可见列表、章节总数与各筛选计数', () {
+    final view = deriveShelfView(
+      novels: novels,
+      filter: const ShelfFilter.reading(),
+      sort: ShelfSort.recent,
+      query: '长街',
+      lastReadTimes: const {'https://site-a.example.com/book/2': 100},
+      totals: totals,
+      countedFilters: const [
+        ShelfFilter.all(),
+        ShelfFilter.original(),
+        ShelfFilter.reading(),
+        ShelfFilter.finished(),
+        ShelfFilter.site('site-a.example.com'),
+      ],
+    );
+
+    expect(view.totalCount, 4);
+    expect(view.visible.map((n) => n.title), ['长街灯影']);
+    expect(view.totals, totals);
+    expect(view.countOf(const ShelfFilter.all()), 4);
+    expect(view.countOf(const ShelfFilter.original()), 1);
+    expect(view.countOf(const ShelfFilter.reading()), 1);
+    expect(view.countOf(const ShelfFilter.finished()), 1);
+    expect(view.countOf(const ShelfFilter.site('site-a.example.com')), 2);
+  });
 
   test('原创筛选：只留 custom:// 前缀', () {
     final out = applyShelfView(
@@ -125,8 +153,7 @@ void main() {
       },
       totals: totals,
     );
-    expect(out.map((n) => n.title).toList(),
-        ['读完的一本', '雾江渡棺', '山河故人', '长街灯影'],
+    expect(out.map((n) => n.title).toList(), ['读完的一本', '雾江渡棺', '山河故人', '长街灯影'],
         reason: '有记录的按 lastReadTime 降序在前，无记录 tie 按书名');
   });
 

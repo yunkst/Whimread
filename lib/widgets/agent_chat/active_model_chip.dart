@@ -32,27 +32,30 @@ class ActiveModelChip extends ConsumerWidget {
           ),
         ),
         borderRadius: BorderRadius.circular(999),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: colors.error.withValues(alpha: 0.5)),
-            color: colors.error.withValues(alpha: 0.08),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, size: 12, color: colors.error),
-              const SizedBox(width: 4),
-              Text(
-                '未配置 AI ›',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: colors.error,
-                  fontWeight: FontWeight.w600,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: colors.error.withValues(alpha: 0.5)),
+              color: colors.error.withValues(alpha: 0.08),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.error_outline, size: 12, color: colors.error),
+                const SizedBox(width: 4),
+                Text(
+                  '未配置 AI ›',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: colors.error,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -65,43 +68,48 @@ class ActiveModelChip extends ConsumerWidget {
         errorKind == AgentErrorKind.quotaExhausted ||
         errorKind == AgentErrorKind.notConfigured;
     final dotColor = hasConfigError ? colors.error : colors.success;
-    final label = active.model.isEmpty ? active.name : '${active.name} · ${active.model}';
+    final label =
+        active.model.isEmpty ? active.name : '${active.name} · ${active.model}';
 
     return InkWell(
       onTap: () => showAgentModelPickerSheet(context),
       borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: colors.divider),
-          color: colors.paper,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 5),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 140),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: colors.inkSoft,
-                  fontWeight: FontWeight.w500,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.divider),
+            color: colors.paper,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration:
+                    BoxDecoration(color: dotColor, shape: BoxShape.circle),
               ),
-            ),
-            const SizedBox(width: 2),
-            Icon(Icons.expand_more, size: 13, color: colors.inkSoft),
-          ],
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: colors.inkSoft,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.expand_more, size: 13, color: colors.inkSoft),
+            ],
+          ),
         ),
       ),
     );

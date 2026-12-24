@@ -23,6 +23,7 @@ import '../../core/theme/app_typography.dart';
 /// Agent 聊天消息气泡
 class AgentMessageBubble extends ConsumerWidget {
   final AgentChatMessage message;
+
   /// 流式 segments（当前回合进行中时非空，历史消息为 null）
   final List<AgentChatSegment>? streamingSegments;
   final bool showTimestamp;
@@ -53,7 +54,8 @@ class AgentMessageBubble extends ConsumerWidget {
       // user / assistant 的区分由背景色（_getBubbleColor）和时间戳 Row 对齐承担。
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       child: Column(
-        crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment:
+            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -73,8 +75,7 @@ class AgentMessageBubble extends ConsumerWidget {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: context.appColors.avatarShadow
-                      .withValues(alpha: 0.05),
+                  color: context.appColors.avatarShadow.withValues(alpha: 0.05),
                   blurRadius: 4,
                   offset: const Offset(0, 2),
                 ),
@@ -82,13 +83,15 @@ class AgentMessageBubble extends ConsumerWidget {
             ),
             child: isUser
                 ? _buildContent(context)
-                : _buildAssistantContent(context, ref, effectiveSegments, isStreaming),
+                : _buildAssistantContent(
+                    context, ref, effectiveSegments, isStreaming),
           ),
           if (showTimestamp) ...[
             const SizedBox(height: 2),
             Row(
               mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+              mainAxisAlignment:
+                  isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
               children: [
                 Text(
                   _formatTime(message.timestamp),
@@ -127,12 +130,15 @@ class AgentMessageBubble extends ConsumerWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(4),
         onTap: onRollback,
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: Icon(
-            Icons.undo,
-            size: 14,
-            color: muted,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Icon(
+              Icons.undo,
+              size: 14,
+              color: muted,
+            ),
           ),
         ),
       ),
@@ -166,9 +172,14 @@ class AgentMessageBubble extends ConsumerWidget {
                   maxWidth: 200,
                   maxHeight: 200,
                 ),
-                child: MediaView(
-                  mediaId: seg.mediaId,
-                  onTap: () => _showImageFullScreen(context, seg.mediaId),
+                child: Semantics(
+                  image: true,
+                  button: true,
+                  label: '聊天图片，点击查看大图',
+                  child: MediaView(
+                    mediaId: seg.mediaId,
+                    onTap: () => _showImageFullScreen(context, seg.mediaId),
+                  ),
                 ),
               ),
             )
@@ -233,40 +244,44 @@ class AgentMessageBubble extends ConsumerWidget {
                   ? AskUserCard(
                       call: s.call,
                       awaitingAnswer: isStreaming,
-                      onAnswer: (selected, freeText) => ref
-                          .read(currentSessionProvider)
-                          ?.answerAskUser(
-                            s.call.id,
-                            selected: selected,
-                            freeText: freeText,
-                          ),
+                      onAnswer: (selected, freeText) =>
+                          ref.read(currentSessionProvider)?.answerAskUser(
+                                s.call.id,
+                                selected: selected,
+                                freeText: freeText,
+                              ),
                     )
                   : s.call.name == 'dispatch_subagent'
-                  ? SubagentToolCard(
-                      sessionId: sessionId,
-                      toolCallId: s.call.id,
-                      task: (s.call.arguments['task'] as String?) ?? '',
-                      onTap: () {
-                        Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => SubagentDetailScreen(
-                            sessionId: sessionId,
-                            toolCallId: s.call.id,
-                          ),
-                        ));
-                      },
-                    )
-                  : AgentToolCallCard(
-                      call: s.call,
-                      onRetry: () => ref
-                          .read(currentSessionProvider)
-                          ?.retryToolCall(s.call.id),
-                    ),
+                      ? SubagentToolCard(
+                          sessionId: sessionId,
+                          toolCallId: s.call.id,
+                          task: (s.call.arguments['task'] as String?) ?? '',
+                          onTap: () {
+                            Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => SubagentDetailScreen(
+                                sessionId: sessionId,
+                                toolCallId: s.call.id,
+                              ),
+                            ));
+                          },
+                        )
+                      : AgentToolCallCard(
+                          call: s.call,
+                          onRetry: () => ref
+                              .read(currentSessionProvider)
+                              ?.retryToolCall(s.call.id),
+                        ),
             ),
           ImageSegment s => ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 200, maxHeight: 200),
-              child: MediaView(
-                mediaId: s.mediaId,
-                onTap: () => _showImageFullScreen(context, s.mediaId),
+              child: Semantics(
+                image: true,
+                button: true,
+                label: '聊天图片，点击查看大图',
+                child: MediaView(
+                  mediaId: s.mediaId,
+                  onTap: () => _showImageFullScreen(context, s.mediaId),
+                ),
               ),
             ),
           // CompactionMarkerSegment 在 assistant 流式气泡中不渲染（由独立 CompactionMarkerCard 负责，Task 7）
@@ -412,59 +427,72 @@ class _AgentToolCallCardState extends State<AgentToolCallCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 标题栏（可点击展开/折叠）
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
+          Semantics(
+            button: true,
+            label: '${_expanded ? '收起' : '展开'}工具 ${call.name}',
             onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 第一行：状态图标 + 工具名 + 展开箭头
-                  Row(
+            excludeSemantics: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(statusIcon, size: 14, color: statusColor),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          call.name,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontFamily: 'monospace',
-                            color: statusColor,
-                            fontWeight: FontWeight.w500,
+                      // 第一行：状态图标 + 工具名 + 展开箭头
+                      Row(
+                        children: [
+                          Icon(statusIcon, size: 14, color: statusColor),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              call.name,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontFamily: 'monospace',
+                                color: statusColor,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                          Icon(
+                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            size: 16,
+                            color: context.appColors.inkSoft
+                                .withValues(alpha: 0.6),
+                          ),
+                        ],
                       ),
-                      Icon(
-                        _expanded ? Icons.expand_less : Icons.expand_more,
-                        size: 16,
-                        color: context.appColors.inkSoft.withValues(alpha: 0.6),
-                      ),
+                      // 第二行：实时生成字数。独立占行避免挤掉第一行的工具名/展开箭头。
+                      // 与第一行文字左侧对齐：图标 14 + 间距 6 = 20
+                      Builder(builder: (_) {
+                        final progressLine = _progressLine(call);
+                        if (progressLine == null) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 2, 8, 0),
+                          child: Text(
+                            progressLine,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontFamily: 'monospace',
+                              color: statusColor.withValues(alpha: 0.75),
+                              fontSize: 11,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }),
                     ],
                   ),
-                  // 第二行：实时生成字数。独立占行避免挤掉第一行的工具名/展开箭头。
-                  // 与第一行文字左侧对齐：图标 14 + 间距 6 = 20
-                  Builder(builder: (_) {
-                    final progressLine = _progressLine(call);
-                    if (progressLine == null) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 2, 8, 0),
-                      child: Text(
-                        progressLine,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
-                          color: statusColor.withValues(alpha: 0.75),
-                          fontSize: 11,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }),
-                ],
+                ),
               ),
             ),
           ),
@@ -526,8 +554,7 @@ class _AgentToolCallCardState extends State<AgentToolCallCard> {
       parseSideStoryEntry(widget.call.result);
 
   /// 解析工具结果中的媒体画廊数据（图片或视频，缓存）
-  MediaGalleryData? get _mediaGallery =>
-      parseMediaGallery(widget.call.result);
+  MediaGalleryData? get _mediaGallery => parseMediaGallery(widget.call.result);
 
   /// 解析工具结果中的游戏入口数据（create_text_game 成功时非空）
   TextGameEntryData? get _textGameEntry =>
@@ -565,7 +592,8 @@ class _AgentToolCallCardState extends State<AgentToolCallCard> {
             ),
           ],
           // 重试按钮：仅对已结束工具（completed / error / rejected）显示
-          if (call.status != AgentToolStatus.running && widget.onRetry != null) ...[
+          if (call.status != AgentToolStatus.running &&
+              widget.onRetry != null) ...[
             const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerRight,
@@ -586,9 +614,8 @@ class _AgentToolCallCardState extends State<AgentToolCallCard> {
         icon: const Icon(Icons.refresh, size: 14),
         label: const Text('重试', style: TextStyle(fontSize: 12)),
         style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
-          minimumSize: const Size(0, 28),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          minimumSize: const Size(48, 48),
         ),
       ),
     );
@@ -613,7 +640,8 @@ class _AgentToolCallCardState extends State<AgentToolCallCard> {
           width: double.infinity,
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.6),
+            color:
+                theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.6),
             borderRadius: BorderRadius.circular(4),
           ),
           constraints: const BoxConstraints(maxHeight: 240),

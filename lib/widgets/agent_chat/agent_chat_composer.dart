@@ -110,25 +110,45 @@ class _AgentChatComposerState extends ConsumerState<AgentChatComposer> {
                           const BoxConstraints(maxWidth: 80, maxHeight: 80),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: MediaView(
-                          mediaId: widget.attachedMediaId!,
-                          boxFit: BoxFit.cover,
+                        child: Semantics(
+                          image: true,
+                          label: '待发送图片',
+                          child: MediaView(
+                            mediaId: widget.attachedMediaId!,
+                            boxFit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     ),
                     Positioned(
                       top: 0,
                       right: 0,
-                      child: GestureDetector(
-                        onTap: () => widget.onClearAttachment?.call(null),
-                        child: Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            color: colors.inkSoft,
-                            shape: BoxShape.circle,
+                      child: Tooltip(
+                        message: '移除附件',
+                        child: Semantics(
+                          button: true,
+                          label: '移除附件',
+                          onTap: () => widget.onClearAttachment?.call(null),
+                          excludeSemantics: true,
+                          child: GestureDetector(
+                            onTap: () => widget.onClearAttachment?.call(null),
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: colors.inkSoft,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(AgentIcons.close,
+                                      size: 16, color: colors.agentOnBrand),
+                                ),
+                              ),
+                            ),
                           ),
-                          child: Icon(AgentIcons.close,
-                              size: 16, color: colors.agentOnBrand),
                         ),
                       ),
                     ),
@@ -207,8 +227,8 @@ class _SendButton extends StatelessWidget {
             : colors.chatButtonPrimary)
         : colors.divider;
     return Container(
-      width: 34,
-      height: 34,
+      width: 44,
+      height: 44,
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         color: bg,

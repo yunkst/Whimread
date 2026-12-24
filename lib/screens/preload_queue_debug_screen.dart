@@ -96,17 +96,18 @@ class _PreloadQueueDebugScreenState
 
   Color _statColor(_StatCard card) {
     final colorScheme = Theme.of(context).colorScheme;
+    final colors = context.appColors;
     switch (card) {
       case _StatCard.queue:
         return colorScheme.primary;
       case _StatCard.status:
         final isProcessing = _stats['is_processing'] == true;
-        return isProcessing ? Colors.orange : Colors.green;
+        return isProcessing ? colors.warning : colors.success;
       case _StatCard.processed:
-        return Colors.green;
+        return colors.success;
       case _StatCard.failed:
         final count = _stats['total_failed'] as int? ?? 0;
-        return count > 0 ? Colors.red : colorScheme.outline;
+        return count > 0 ? colors.error : colorScheme.outline;
     }
   }
 
@@ -145,7 +146,8 @@ class _PreloadQueueDebugScreenState
               style: const TextStyle(fontSize: 11),
             ),
           ),
-          title: Text(task.displayTitle),
+          title: Text(task.displayTitle,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
           trailing: Text(
             '第${task.chapterIndex + 1}章',
             style: Theme.of(context).textTheme.bodySmall,
@@ -184,8 +186,8 @@ class _PreloadQueueDebugScreenState
                 color: isPaused
                     ? colorScheme.error
                     : isProcessing
-                        ? Colors.orange
-                        : Colors.green,
+                        ? context.appColors.warning
+                        : context.appColors.success,
               ),
               const SizedBox(width: 8),
               Text(
@@ -207,8 +209,9 @@ class _PreloadQueueDebugScreenState
       children.add(
         ListTile(
           dense: true,
-          leading: const Icon(Icons.play_arrow, color: Colors.orange),
-          title: Text(current.displayTitle),
+          leading: Icon(Icons.play_arrow, color: context.appColors.warning),
+          title: Text(current.displayTitle,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: const Text('正在获取内容…'),
         ),
       );
@@ -221,7 +224,7 @@ class _PreloadQueueDebugScreenState
         ListTile(
           dense: true,
           leading: Icon(Icons.book, size: 20, color: colorScheme.primary),
-          title: Text(lastNovel, overflow: TextOverflow.ellipsis),
+          title: Text(lastNovel, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: const Text('最后活跃小说'),
         ),
       );
@@ -250,6 +253,7 @@ class _PreloadQueueDebugScreenState
                 Icon(Icons.menu_book, size: 20, color: colorScheme.primary),
             title: Text(
               novelUrl,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -261,7 +265,8 @@ class _PreloadQueueDebugScreenState
               ),
               child: Text(
                 '第$chapterNum章',
-                style: TextStyle(fontSize: 12, color: colorScheme.onPrimaryContainer),
+                style: TextStyle(
+                    fontSize: 12, color: colorScheme.onPrimaryContainer),
               ),
             ),
           ),
@@ -273,7 +278,8 @@ class _PreloadQueueDebugScreenState
       return _buildEmpty('暂无活跃任务');
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }
 
   Widget _buildProcessedDetail() {
@@ -287,8 +293,10 @@ class _PreloadQueueDebugScreenState
         final entry = history[index];
         return ListTile(
           dense: true,
-          leading: const Icon(Icons.check_circle, color: Colors.green, size: 20),
-          title: Text(entry.displayTitle),
+          leading: Icon(Icons.check_circle,
+              color: context.appColors.success, size: 20),
+          title: Text(entry.displayTitle,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(_formatTime(entry.time)),
         );
       },
@@ -306,14 +314,16 @@ class _PreloadQueueDebugScreenState
         final entry = history[index];
         return ListTile(
           dense: true,
-          leading: const Icon(Icons.error, color: Colors.red, size: 20),
-          title: Text(entry.displayTitle),
+          leading: Icon(Icons.error, color: context.appColors.error, size: 20),
+          title: Text(entry.displayTitle,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: entry.error != null
               ? Text(
                   entry.error!,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.red.shade300, fontSize: 12),
+                  style: TextStyle(
+                      color: context.appColors.onErrorContainer, fontSize: 12),
                 )
               : null,
         );
@@ -368,6 +378,7 @@ class _PreloadQueueDebugScreenState
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: '刷新统计',
             onPressed: _refreshStats,
           ),
         ],
@@ -456,48 +467,56 @@ class _PreloadQueueDebugScreenState
     final color = _statColor(card);
     final isSelected = _selectedIndex == index;
 
-    return InkWell(
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${card.label}：${_statValue(card)}',
       onTap: () => setState(() => _selectedIndex = index),
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? color.withValues(alpha: 0.18)
-              : colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(12),
-          border: isSelected
-              ? Border.all(color: colorScheme.primary, width: 2)
-              : null,
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Row(
-          children: [
-            Icon(card.icon, color: color, size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    card.label,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                  FittedBox(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _statValue(card),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: color,
-                          ),
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => setState(() => _selectedIndex = index),
+        borderRadius: BorderRadius.circular(12),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? color.withValues(alpha: 0.18)
+                : colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+            border: isSelected
+                ? Border.all(color: colorScheme.primary, width: 2)
+                : null,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Icon(card.icon, color: color, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card.label,
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
-                  ),
-                ],
+                    FittedBox(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _statValue(card),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: color,
+                                ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

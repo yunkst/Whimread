@@ -128,7 +128,8 @@ class _AgentMemoryManagementScreenState
   Future<void> _deleteMemory(Map<String, dynamic> memory) async {
     final id = memory['id'] as int;
     final content = memory['content'] as String;
-    final preview = content.length > 40 ? '${content.substring(0, 40)}...' : content;
+    final preview =
+        content.length > 40 ? '${content.substring(0, 40)}...' : content;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -236,8 +237,7 @@ class _AgentMemoryManagementScreenState
       onRefresh: _loadMemories,
       child: ListView.builder(
         itemCount: _memories.length,
-        itemBuilder: (context, index) =>
-            _buildMemoryCard(_memories[index]),
+        itemBuilder: (context, index) => _buildMemoryCard(_memories[index]),
       ),
     );
   }
@@ -249,7 +249,8 @@ class _AgentMemoryManagementScreenState
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.psychology_outlined,
-              size: 64, color: context.appColors.inkSoft.withValues(alpha: 0.5)),
+              size: 64,
+              color: context.appColors.inkSoft.withValues(alpha: 0.5)),
           const SizedBox(height: 16),
           Text(
             '该场景暂无记忆',
@@ -301,6 +302,7 @@ class _AgentMemoryManagementScreenState
           ),
         ),
         trailing: PopupMenuButton<String>(
+          tooltip: '记忆操作',
           onSelected: (value) {
             switch (value) {
               case 'edit':

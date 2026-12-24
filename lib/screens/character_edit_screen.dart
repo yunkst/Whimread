@@ -56,27 +56,20 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
     super.initState();
     final c = widget.existing;
     _nameController = TextEditingController(text: c?.name ?? '');
-    _ageController =
-        TextEditingController(text: c?.age?.toString() ?? '');
-    _occupationController =
-        TextEditingController(text: c?.occupation ?? '');
-    _personalityController =
-        TextEditingController(text: c?.personality ?? '');
+    _ageController = TextEditingController(text: c?.age?.toString() ?? '');
+    _occupationController = TextEditingController(text: c?.occupation ?? '');
+    _personalityController = TextEditingController(text: c?.personality ?? '');
     _appearanceController =
         TextEditingController(text: c?.appearanceFeatures ?? '');
     _bodyTypeController = TextEditingController(text: c?.bodyType ?? '');
-    _clothingController =
-        TextEditingController(text: c?.clothingStyle ?? '');
+    _clothingController = TextEditingController(text: c?.clothingStyle ?? '');
     _backgroundController =
         TextEditingController(text: c?.backgroundStory ?? '');
-    _speechStyleController =
-        TextEditingController(text: c?.speechStyle ?? '');
+    _speechStyleController = TextEditingController(text: c?.speechStyle ?? '');
     _currentStateController =
         TextEditingController(text: c?.currentState ?? '');
-    _facePromptsController =
-        TextEditingController(text: c?.facePrompts ?? '');
-    _bodyPromptsController =
-        TextEditingController(text: c?.bodyPrompts ?? '');
+    _facePromptsController = TextEditingController(text: c?.facePrompts ?? '');
+    _bodyPromptsController = TextEditingController(text: c?.bodyPrompts ?? '');
     _gender = c?.gender;
     _aliases = List<String>.from(c?.aliases ?? const []);
   }
@@ -135,7 +128,6 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
             const SizedBox(height: 12),
             _buildAliasesField(),
             const SizedBox(height: 24),
-
             _buildSectionTitle('性格'),
             _buildMultilineField(
               controller: _personalityController,
@@ -144,7 +136,6 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
               maxLines: 3,
             ),
             const SizedBox(height: 24),
-
             _buildSectionTitle('外貌'),
             _buildMultilineField(
               controller: _appearanceController,
@@ -167,7 +158,6 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
               maxLines: 2,
             ),
             const SizedBox(height: 24),
-
             _buildSectionTitle('背景'),
             _buildMultilineField(
               controller: _backgroundController,
@@ -188,7 +178,6 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
               maxLines: 4,
             ),
             const SizedBox(height: 24),
-
             _buildAiPromptsSection(),
             const SizedBox(height: 32),
           ],
@@ -308,11 +297,15 @@ class _CharacterEditScreenState extends ConsumerState<CharacterEditScreen> {
         children: [
           Icon(Icons.auto_awesome, size: 18, color: context.appColors.info),
           const SizedBox(width: 6),
-          Text(
-            'AI 生图提示词',
-            style: AppTypography.novelTitle.copyWith(
-              fontSize: 15,
-              color: context.appColors.ink,
+          Expanded(
+            child: Text(
+              'AI 生图提示词',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.novelTitle.copyWith(
+                fontSize: 15,
+                color: context.appColors.ink,
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -546,9 +539,10 @@ class _InputChipListState extends State<InputChipList> {
           runSpacing: 4,
           children: [
             ...widget.values.map((v) => InputChip(
-                  label: Text(v),
-                  onDeleted: () =>
-                      widget.onChanged(widget.values.where((e) => e != v).toList()),
+                  label: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  deleteButtonTooltipMessage: '删除别名 $v',
+                  onDeleted: () => widget
+                      .onChanged(widget.values.where((e) => e != v).toList()),
                 )),
             SizedBox(
               width: 160,

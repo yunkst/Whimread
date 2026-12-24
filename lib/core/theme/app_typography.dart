@@ -161,4 +161,36 @@ class AppTypography {
     fontSize: 12,
     height: 1.35,
   );
+
+  /// Material 3 字阶：UI 默认无衬线，标题使用品牌衬线。
+  /// 页面应优先从 `Theme.of(context).textTheme` 取样式，避免各页重写字号。
+  static TextTheme materialTextTheme(TextTheme base) {
+    TextStyle ui(TextStyle style) => style.apply(
+          fontFamily: sans,
+          fontFamilyFallback: sansFallback,
+        );
+    TextStyle serifStyle(TextStyle style) =>
+        style.copyWith(fontWeight: FontWeight.w600).apply(
+              fontFamily: serif,
+              fontFamilyFallback: serifFallback,
+            );
+
+    return base.copyWith(
+      displayLarge: serifStyle(base.displayLarge!),
+      displayMedium: serifStyle(base.displayMedium!),
+      displaySmall: serifStyle(base.displaySmall!),
+      headlineLarge: serifStyle(base.headlineLarge!),
+      headlineMedium: serifStyle(base.headlineMedium!),
+      headlineSmall: serifStyle(base.headlineSmall!),
+      titleLarge: serifStyle(base.titleLarge!),
+      titleMedium: ui(base.titleMedium!),
+      titleSmall: ui(base.titleSmall!),
+      bodyLarge: ui(base.bodyLarge!),
+      bodyMedium: ui(base.bodyMedium!),
+      bodySmall: ui(base.bodySmall!),
+      labelLarge: ui(base.labelLarge!),
+      labelMedium: ui(base.labelMedium!),
+      labelSmall: ui(base.labelSmall!),
+    );
+  }
 }

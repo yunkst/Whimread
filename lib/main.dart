@@ -16,8 +16,8 @@ import 'core/providers/ui_providers.dart';
 import 'core/providers/agent_scenario_provider.dart';
 import 'core/providers/resource_bootstrap_providers.dart';
 import 'core/theme/app_colors.dart';
-import 'core/theme/app_typography.dart';
 import 'utils/toast_utils.dart';
+import 'widgets/common/confirm_dialog.dart';
 import 'services/logger_service.dart';
 import 'services/llm_logger/llm_logger.dart';
 import 'services/native_crash_reporter.dart' show NativeCrashReporter;
@@ -58,27 +58,17 @@ Future<bool> _confirmDestructiveTool(
     final s = '$v';
     summary.add('$k: ${s.length > 80 ? '${s.substring(0, 80)}…' : s}');
   });
-  final approved = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (dialogContext) => AlertDialog(
-      title: Text('确认${ToolConfirmation.displayName(toolName)}？'),
-      content: Text(
-        'AI 请求执行高风险操作，可能不可恢复。\n'
+  final approved = await ConfirmDialog.show(
+    context,
+    title: '确认${ToolConfirmation.displayName(toolName)}？',
+    message: 'AI 请求执行高风险操作，可能不可恢复。\n'
         '${summary.isEmpty ? '' : '\n${summary.join('\n')}\n'}'
         '\n是否允许执行？',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('拒绝'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('允许执行'),
-        ),
-      ],
-    ),
+    confirmText: '允许执行',
+    cancelText: '拒绝',
+    icon: Icons.warning_amber_rounded,
+    isDangerous: true,
+    barrierDismissible: false,
   );
   return approved == true;
 }
@@ -245,17 +235,7 @@ class NovelReaderApp extends ConsumerWidget {
   /// loading/error 兜底场景使用固定 dark 主题（同样注入 AppColors.dark），
   /// 保证 `context.appColors` 永远命中真实扩展而非兜底值。
   ThemeData _buildFallbackThemeData() {
-    return ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        // 书馆美学种子色，与 ThemeState 默认一致，避免启动闪蓝
-        seedColor: kBrandSeedColor,
-        brightness: Brightness.dark,
-      ),
-      useMaterial3: true,
-      fontFamily: AppTypography.sans,
-      fontFamilyFallback: AppTypography.sansFallback,
-      extensions: const <ThemeExtension<dynamic>>[AppColors.dark],
-    );
+    return const ThemeState(themeMode: AppThemeMode.dark).getDarkTheme();
   }
 
   @override
@@ -385,6 +365,11 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
     with SingleTickerProviderStateMixin {
   /// 放行后首页淡入时长：短到不拖慢感知，足够盖掉首页首帧构建的抖动。
   static const _revealDuration = Duration(milliseconds: 420);
+  static const _timeoutSkipDelay = Duration(seconds: 5);
+
+  Timer? _timeoutSkipTimer;
+  bool _timeoutElapsed = false;
+  bool _releasedByTimeout = false;
 
   late final AnimationController _revealController =
       AnimationController(vsync: this, duration: _revealDuration)
@@ -402,10 +387,18 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
   void initState() {
     super.initState();
     unawaited(ref.read(resourceBootstrapNotifierProvider.notifier).bootstrap());
+    _timeoutSkipTimer = Timer(_timeoutSkipDelay, () {
+      if (!mounted) return;
+      final state = ref.read(resourceBootstrapNotifierProvider);
+      if (!state.completed && state.checking) {
+        setState(() => _timeoutElapsed = true);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _timeoutSkipTimer?.cancel();
     _revealController.dispose();
     super.dispose();
   }
@@ -413,6 +406,10 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(resourceBootstrapNotifierProvider);
+
+    // 超时放行只改变 UI 门卫，不调用 skip()：原 bootstrap 任务继续 watched，
+    // 避免在 manifest/资源校验仍在运行时再启动一份重复的后台下载。
+    if (_releasedByTimeout) return _buildRevealingChild();
 
     if (!state.completed) {
       if (!state.checking) {
@@ -426,11 +423,38 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
             .any((s) => s.status != ResourceItemStatus.checking);
         if (needsUi) return const ResourceBootstrapScreen();
       }
-      // 校验中 → 开屏层继续遮
-      return const AppStartupSplash();
+      // 校验中 → 开屏层继续遮；超过 5 秒给出不打断后台任务的放行入口。
+      return Stack(
+        children: [
+          const Positioned.fill(child: AppStartupSplash()),
+          if (_timeoutElapsed)
+            Positioned.fill(
+              child: SafeArea(
+                child: Align(
+                  alignment: Alignment.bottomRight,
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.dark.ink,
+                      ),
+                      onPressed: _releaseAfterTimeout,
+                      child: const Text('跳过'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
     }
 
     return _buildRevealingChild();
+  }
+
+  void _releaseAfterTimeout() {
+    _timeoutSkipTimer?.cancel();
+    setState(() => _releasedByTimeout = true);
   }
 
   /// 放行进首页：首页在开屏层之上淡入，替代硬切。

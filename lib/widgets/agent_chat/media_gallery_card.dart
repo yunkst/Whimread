@@ -92,8 +92,10 @@ class _MultiGalleryState extends State<_MultiGallery> {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: SizedBox(
-            height: 320,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320),
+            child: AspectRatio(
+              aspectRatio: 1,
             child: PageView.builder(
               itemCount: total,
               onPageChanged: (i) => setState(() => _index = i),
@@ -104,6 +106,7 @@ class _MultiGalleryState extends State<_MultiGallery> {
               ),
             ),
           ),
+        ),
         ),
         const SizedBox(height: 6),
         Text(
@@ -143,6 +146,10 @@ class _GallerySlot extends StatelessWidget {
   Widget build(BuildContext context) {
     return AspectRatio(
       aspectRatio: 1,
+      child: Semantics(
+        image: true,
+        button: true,
+        label: 'AI 生成图片 ${index + 1}，共 ${allItems.length} 张',
       child: MediaView(
         mediaId: item.mediaId,
         onTap: () => MediaPreviewScreen.openGallery(
@@ -150,6 +157,7 @@ class _GallerySlot extends StatelessWidget {
           allItems.map((e) => e.mediaId).toList(),
           initialIndex: index,
         ),
+      ),
       ),
     );
   }

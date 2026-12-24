@@ -46,41 +46,134 @@ class ThemeState {
   }
 
   /// 生成亮色主题数据 · 晨读书馆
-  ThemeData getLightTheme() {
-    final base = ColorScheme.fromSeed(
-      seedColor: seedColor,
-      brightness: Brightness.light,
-    );
-    return ThemeData(
-      colorScheme: base.copyWith(
-        surface: AppColors.light.paper,
-        onSurface: AppColors.light.ink,
-      ),
-      scaffoldBackgroundColor: AppColors.light.paper,
-      useMaterial3: true,
-      // 全局默认字体：无衬线 + 中文 fallback 链（项目内嵌 NotoSansSC）
-      fontFamily: AppTypography.sans,
-      fontFamilyFallback: AppTypography.sansFallback,
-      extensions: const <ThemeExtension<dynamic>>[AppColors.light],
-    );
-  }
+  ThemeData getLightTheme() => _buildTheme(Brightness.light);
 
   /// 生成暗色主题数据 · 暗夜书馆
-  ThemeData getDarkTheme() {
+  ThemeData getDarkTheme() => _buildTheme(Brightness.dark);
+
+  ThemeData _buildTheme(Brightness brightness) {
+    final colors =
+        brightness == Brightness.dark ? AppColors.dark : AppColors.light;
     final base = ColorScheme.fromSeed(
       seedColor: seedColor,
-      brightness: Brightness.dark,
+      brightness: brightness,
+    ).copyWith(
+      surface: colors.paper,
+      onSurface: colors.ink,
+    );
+    final radius = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
     );
     return ThemeData(
-      colorScheme: base.copyWith(
-        surface: AppColors.dark.paper,
-        onSurface: AppColors.dark.ink,
-      ),
-      scaffoldBackgroundColor: AppColors.dark.paper,
+      colorScheme: base,
+      scaffoldBackgroundColor: colors.paper,
       useMaterial3: true,
       fontFamily: AppTypography.sans,
       fontFamilyFallback: AppTypography.sansFallback,
-      extensions: const <ThemeExtension<dynamic>>[AppColors.dark],
+      textTheme: AppTypography.materialTextTheme(
+        brightness == Brightness.dark
+            ? ThemeData.dark().textTheme
+            : ThemeData.light().textTheme,
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: colors.surface,
+        foregroundColor: colors.ink,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleTextStyle: AppTypography.title.copyWith(
+          fontSize: 18,
+          color: colors.ink,
+        ),
+        iconTheme: IconThemeData(color: colors.ink2),
+      ),
+      cardTheme: CardThemeData(
+        color: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: radius,
+        margin: EdgeInsets.zero,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: radius,
+        titleTextStyle: AppTypography.head.copyWith(color: colors.ink),
+        contentTextStyle: AppTypography.body.copyWith(color: colors.ink2),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: colors.surface,
+        modalBackgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: false,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colors.surface,
+        indicatorColor: colors.ink,
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => AppTypography.caption.copyWith(
+            color: states.contains(WidgetState.selected)
+                ? colors.ink
+                : colors.ink2,
+          ),
+        ),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? colors.surface
+                : colors.ink2,
+          ),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: colors.surface2,
+        selectedColor: colors.ink,
+        side: BorderSide(color: colors.line2),
+        shape: const StadiumBorder(),
+        labelStyle: AppTypography.label.copyWith(color: colors.ink),
+        secondaryLabelStyle:
+            AppTypography.label.copyWith(color: colors.surface),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: colors.ink,
+        contentTextStyle: AppTypography.body.copyWith(
+          fontSize: 14,
+          color: colors.surface,
+        ),
+        behavior: SnackBarBehavior.floating,
+        shape: radius,
+        elevation: 2,
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: colors.ink,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        textStyle: AppTypography.caption.copyWith(color: colors.surface),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: colors.surface2,
+        hintStyle: AppTypography.body.copyWith(color: colors.ink2),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.line2),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.line2),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: colors.ink2,
+        titleTextStyle: AppTypography.body.copyWith(color: colors.ink),
+        subtitleTextStyle: AppTypography.caption.copyWith(color: colors.ink2),
+      ),
+      dividerTheme: DividerThemeData(color: colors.line2, thickness: 1),
+      extensions: <ThemeExtension<dynamic>>[colors],
     );
   }
 
@@ -195,5 +288,4 @@ class ThemeNotifier extends _$ThemeNotifier {
       throw Exception('保存主题模式失败: $e');
     }
   }
-
 }

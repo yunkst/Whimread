@@ -8,6 +8,7 @@ import 'log_viewer_screen.dart';
 import 'llm_provider_management_screen.dart';
 import '../widgets/common/beta_tag.dart';
 import '../widgets/common/library_app_bar.dart';
+import '../widgets/common/confirm_dialog.dart';
 import 'preload_queue_debug_screen.dart';
 import '../services/app_update_service.dart';
 import '../services/logger_service.dart';
@@ -85,8 +86,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     try {
       final updateService = AppUpdateService();
-      final previewEnabled =
-          await AppUpdateService.isPreviewChannelEnabled();
+      final previewEnabled = await AppUpdateService.isPreviewChannelEnabled();
 
       final latestVersion = await updateService.checkForUpdate(
         forceCheck: true,
@@ -276,7 +276,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: const [
-          Text('生图模型管理'),
+          Flexible(child: Text('生图模型管理')),
           SizedBox(width: 6),
           BetaTag(),
         ],
@@ -306,8 +306,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return themeAsync.when(
       data: (themeState) {
         return ListTile(
-          leading:
-              Icon(Icons.palette_outlined, color: appColors.agentAccent),
+          leading: Icon(Icons.palette_outlined, color: appColors.agentAccent),
           title: const Text('主题模式'),
           subtitle: Text(_getThemeModeText(themeState.themeMode)),
           trailing: const Icon(Icons.arrow_forward_ios),
@@ -315,14 +314,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         );
       },
       loading: () => ListTile(
-        leading:
-            Icon(Icons.palette_outlined, color: appColors.agentAccent),
+        leading: Icon(Icons.palette_outlined, color: appColors.agentAccent),
         title: const Text('主题模式'),
         subtitle: const Text('加载中...'),
       ),
       error: (_, __) => ListTile(
-        leading:
-            Icon(Icons.palette_outlined, color: appColors.agentAccent),
+        leading: Icon(Icons.palette_outlined, color: appColors.agentAccent),
         title: const Text('主题模式'),
         subtitle: const Text('加载失败'),
       ),
@@ -332,7 +329,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// 「修复数据库」设置项：进行中时 leading 换小转圈并禁点。
   Widget _buildRepairDatabaseTile(AppColors appColors) {
     return ListTile(
-      leading: _busyLeading(_isRepairing, Icons.build_outlined, appColors.success),
+      leading:
+          _busyLeading(_isRepairing, Icons.build_outlined, appColors.success),
       title: const Text('修复数据库'),
       subtitle: const Text('补全缺失的表和列（不影响现有数据）'),
       trailing: _isRepairing ? null : const Icon(Icons.arrow_forward_ios),
@@ -365,8 +363,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// 「媒体缓存」设置项
   Widget _buildMediaCacheTile(AppColors appColors) {
     return ListTile(
-      leading:
-          Icon(Icons.photo_library_outlined, color: appColors.warning),
+      leading: Icon(Icons.photo_library_outlined, color: appColors.warning),
       title: const Text('媒体缓存'),
       subtitle: const Text('管理 AI 生成图/视频与上传图片缓存'),
       trailing: const Icon(Icons.arrow_forward_ios),
@@ -404,8 +401,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// 「检查更新」设置项：检查中时 leading 换小转圈并禁点。
   Widget _buildCheckUpdateTile(AppColors appColors) {
     return ListTile(
-      leading:
-          _busyLeading(_isCheckingUpdate, Icons.system_update_alt, appColors.neutral),
+      leading: _busyLeading(
+          _isCheckingUpdate, Icons.system_update_alt, appColors.neutral),
       title: const Text('检查更新'),
       subtitle: Text(
         _isPreviewChannel ? '当前通道：预览版' : '查看是否有新版本可用',
@@ -493,26 +490,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// 「开启预览版通道」确认对话框（文案与橙色确认按钮保持原样）。
   Future<bool?> _showPreviewChannelConfirmDialog() {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('⚠️ 开启预览版通道'),
-        content: const Text(
-          '预览版极不稳定，可能存在崩溃、数据丢失等问题，强烈不建议开启。\n\n'
+    return ConfirmDialog.show(
+      context,
+      title: '⚠️ 开启预览版通道',
+      message: '预览版极不稳定，可能存在崩溃、数据丢失等问题，强烈不建议开启。\n\n'
           '仅建议开发者和测试人员在专用设备上使用。\n\n'
           '确定要继续开启吗？',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认开启', style: TextStyle(color: Colors.orange)),
-          ),
-        ],
-      ),
+      confirmText: '确认开启',
+      confirmColor: context.appColors.warning,
+      icon: Icons.warning_amber_rounded,
     );
   }
 
@@ -547,23 +533,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   /// 「修复数据库」确认对话框（文案保持原样）。
   Future<bool?> _showRepairDatabaseConfirmDialog() {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('修复数据库'),
-        content: const Text(
-            '将重新执行所有数据库迁移，补全缺失的表和列。\n此操作不会删除现有数据。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认修复'),
-          ),
-        ],
-      ),
+    return ConfirmDialog.show(
+      context,
+      title: '修复数据库',
+      message: '将重新执行所有数据库迁移，补全缺失的表和列。\n此操作不会删除现有数据。',
+      confirmText: '确认修复',
+      icon: Icons.build_circle_outlined,
     );
   }
 }

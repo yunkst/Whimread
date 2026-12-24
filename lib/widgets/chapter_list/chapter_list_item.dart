@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_colors.dart';
 import '../../models/chapter.dart';
 import 'chapter_title.dart';
 import 'chapter_badge.dart';
@@ -44,16 +45,16 @@ class ChapterListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final colors = context.appColors;
     return Container(
       decoration: BoxDecoration(
-        color: isUserChapter
-            ? colorScheme.primary.withValues(alpha: 0.05)
-            : null,
+        color:
+            isUserChapter ? colorScheme.primary.withValues(alpha: 0.05) : null,
         border: Border(
           left: BorderSide(
             color: isUserChapter
                 ? colorScheme.primary.withValues(alpha: 0.3)
-                : Colors.transparent,
+                : colors.paper.withValues(alpha: 0),
             width: 3,
           ),
         ),
@@ -74,26 +75,26 @@ class ChapterListItem extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 8),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.12),
+                    color: colors.warningContainer,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: Colors.amber.withValues(alpha: 0.4),
+                      color: colors.warning.withValues(alpha: 0.4),
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.mode_comment_outlined,
-                          size: 11, color: Colors.amber.shade700),
+                          size: 11, color: colors.onWarningContainer),
                       const SizedBox(width: 3),
                       Text(
                         '批注 $markCount',
                         style: TextStyle(
                           fontSize: 11,
-                          color: Colors.amber.shade700,
+                          color: colors.onWarningContainer,
                         ),
                       ),
                     ],
@@ -105,37 +106,46 @@ class ChapterListItem extends StatelessWidget {
             if (sideStoryCount > 0)
               Padding(
                 padding: const EdgeInsets.only(left: 8),
-                child: InkWell(
+                child: Semantics(
+                  button: true,
+                  label: '查看本章的 $sideStoryCount 篇番外',
                   onTap: onSideStoryTap,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: colorScheme.primary.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.auto_stories,
-                            size: 11, color: colorScheme.primary),
-                        const SizedBox(width: 3),
-                        Text(
-                          '番外 $sideStoryCount',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                color: colorScheme.primary,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 11,
-                              ),
+                  excludeSemantics: true,
+                  child: InkWell(
+                    onTap: onSideStoryTap,
+                    borderRadius: BorderRadius.circular(12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: colorScheme.primary.withValues(alpha: 0.4),
+                          ),
                         ),
-                      ],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.auto_stories,
+                                size: 11, color: colorScheme.primary),
+                            const SizedBox(width: 3),
+                            Text(
+                              '番外 $sideStoryCount',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

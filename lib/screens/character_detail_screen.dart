@@ -44,8 +44,7 @@ class CharacterDetailScreen extends ConsumerStatefulWidget {
       _CharacterDetailScreenState();
 }
 
-class _CharacterDetailScreenState
-    extends ConsumerState<CharacterDetailScreen> {
+class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
   late Character _character;
 
   @override
@@ -61,6 +60,8 @@ class _CharacterDetailScreenState
       appBar: AppBar(
         title: Text(
           _character.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: AppTypography.chapterTitle.copyWith(fontSize: 18),
         ),
         actions: [
@@ -96,13 +97,13 @@ class _CharacterDetailScreenState
             const SizedBox(height: 16),
             _buildTitleBlock(),
             const SizedBox(height: 20),
-            _buildInfoCard('性格', Icons.psychology_outlined,
-                _character.personality),
+            _buildInfoCard(
+                '性格', Icons.psychology_outlined, _character.personality),
             const SizedBox(height: 12),
             _buildAppearanceCard(),
             const SizedBox(height: 12),
-            _buildInfoCard('背景', Icons.history_edu_outlined,
-                _character.backgroundStory),
+            _buildInfoCard(
+                '背景', Icons.history_edu_outlined, _character.backgroundStory),
             const SizedBox(height: 12),
             _buildAiPromptsCard(),
             const SizedBox(height: 12),
@@ -127,17 +128,28 @@ class _CharacterDetailScreenState
         decoration: BoxDecoration(
           color: genderColor.withValues(alpha: 0.18),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: genderColor.withValues(alpha: 0.5), width: 2),
+          border:
+              Border.all(color: genderColor.withValues(alpha: 0.5), width: 2),
         ),
-        child: AvatarMedia(
-          mediaId: mediaId,
-          name: _character.name,
-          genderColor: genderColor,
-          borderRadius: 14,
-          fontSize: 72,
-          onTap: hasMedia
-              ? () => MediaPreviewScreen.open(context, mediaId)
-              : null,
+        child: Semantics(
+          image: hasMedia,
+          button: hasMedia,
+          label: hasMedia
+              ? '${_character.name}的头像，点击查看大图'
+              : '${_character.name}的头像占位',
+          onTap:
+              hasMedia ? () => MediaPreviewScreen.open(context, mediaId) : null,
+          excludeSemantics: hasMedia,
+          child: AvatarMedia(
+            mediaId: mediaId,
+            name: _character.name,
+            genderColor: genderColor,
+            borderRadius: 14,
+            fontSize: 72,
+            onTap: hasMedia
+                ? () => MediaPreviewScreen.open(context, mediaId)
+                : null,
+          ),
         ),
       ),
     );
@@ -156,6 +168,8 @@ class _CharacterDetailScreenState
         Text(
           c.name,
           textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: AppTypography.chapterTitle.copyWith(
             fontSize: 22,
             color: context.appColors.ink,
@@ -165,6 +179,9 @@ class _CharacterDetailScreenState
           const SizedBox(height: 6),
           Text(
             subtitleParts.join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: AppTypography.metaItalic.copyWith(
               color: context.appColors.inkSoft,
             ),
@@ -180,8 +197,7 @@ class _CharacterDetailScreenState
                 .map((a) => Chip(
                       label: Text(a),
                       padding: EdgeInsets.zero,
-                      labelPadding:
-                          const EdgeInsets.symmetric(horizontal: 4),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                       visualDensity: VisualDensity.compact,
                     ))
                 .toList(),
@@ -222,11 +238,9 @@ class _CharacterDetailScreenState
             ),
             const SizedBox(height: 8),
             Text(
-              (content == null || content.isEmpty)
-                  ? '—'
-                  : content,
+              (content == null || content.isEmpty) ? '—' : content,
               style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                fontSize: 14, height: 1.6, color: context.appColors.ink),
+                  fontSize: 14, height: 1.6, color: context.appColors.ink),
             ),
           ],
         ),
@@ -272,8 +286,9 @@ class _CharacterDetailScreenState
             ),
             const SizedBox(height: 8),
             if (!hasAny)
-              Text('—', style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                fontSize: 14, height: 1.6, color: context.appColors.ink))
+              Text('—',
+                  style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                      fontSize: 14, height: 1.6, color: context.appColors.ink))
             else
               ...rows.map((r) => _appearanceRow(r)),
           ],
@@ -294,15 +309,15 @@ class _CharacterDetailScreenState
             child: Text(
               r.label,
               style: AppTypography.metaItalic.copyWith(
-                    color: context.appColors.inkSoft,
-                  ),
+                color: context.appColors.inkSoft,
+              ),
             ),
           ),
           Expanded(
             child: Text(
               empty ? '—' : r.value!,
               style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                fontSize: 14, height: 1.6, color: context.appColors.ink),
+                  fontSize: 14, height: 1.6, color: context.appColors.ink),
             ),
           ),
         ],
@@ -332,11 +347,15 @@ class _CharacterDetailScreenState
                 Icon(Icons.auto_awesome,
                     size: 18, color: context.appColors.info),
                 const SizedBox(width: 6),
-                Text('AI 生图提示词',
-                    style: AppTypography.novelTitle.copyWith(
-                      fontSize: 15,
-                      color: context.appColors.ink,
-                    )),
+                Expanded(
+                  child: Text('AI 生图提示词',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.novelTitle.copyWith(
+                        fontSize: 15,
+                        color: context.appColors.ink,
+                      )),
+                ),
                 const SizedBox(width: 6),
                 Container(
                   padding:
@@ -358,8 +377,7 @@ class _CharacterDetailScreenState
               ],
             ),
             const SizedBox(height: 8),
-            if (hasFace)
-              _promptLine('面部', c.facePrompts),
+            if (hasFace) _promptLine('面部', c.facePrompts),
             if (hasFace && hasBody) const SizedBox(height: 6),
             if (hasBody) _promptLine('身材', c.bodyPrompts),
           ],
@@ -376,13 +394,13 @@ class _CharacterDetailScreenState
           width: 48,
           child: Text(label,
               style: AppTypography.metaItalic.copyWith(
-                    color: context.appColors.inkSoft,
-                  )),
+                color: context.appColors.inkSoft,
+              )),
         ),
         Expanded(
           child: Text(value ?? '',
               style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                fontSize: 14, height: 1.6, color: context.appColors.ink)),
+                  fontSize: 14, height: 1.6, color: context.appColors.ink)),
         ),
       ],
     );
@@ -414,11 +432,15 @@ class _CharacterDetailScreenState
                 Icon(Icons.photo_library_outlined,
                     size: 18, color: context.appColors.agentAccent),
                 const SizedBox(width: 6),
-                Text(
-                  images.isEmpty ? '图集' : '图集（${images.length}）',
-                  style: AppTypography.novelTitle.copyWith(
-                    fontSize: 15,
-                    color: context.appColors.ink,
+                Expanded(
+                  child: Text(
+                    images.isEmpty ? '图集' : '图集（${images.length}）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.novelTitle.copyWith(
+                      fontSize: 15,
+                      color: context.appColors.ink,
+                    ),
                   ),
                 ),
                 const Spacer(),
@@ -433,7 +455,6 @@ class _CharacterDetailScreenState
                     icon: const Icon(Icons.add_photo_alternate_outlined,
                         size: 20),
                     tooltip: '从相册添加',
-                    visualDensity: VisualDensity.compact,
                     onPressed: _onAddGalleryImage,
                   ),
               ],
@@ -459,17 +480,27 @@ class _CharacterDetailScreenState
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (context, i) {
                     final image = images[i];
-                    return GestureDetector(
+                    return Semantics(
+                      image: true,
+                      button: true,
+                      label: '${_character.name}的图集图片 ${i + 1}',
+                      hint: '点击查看大图，长按设为头像或移除',
                       onTap: () =>
                           MediaPreviewScreen.open(context, image.mediaId),
                       onLongPress: () => _showGalleryItemActions(image),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: 104,
-                          child: MediaView(
-                            mediaId: image.mediaId,
-                            boxFit: BoxFit.cover,
+                      excludeSemantics: true,
+                      child: GestureDetector(
+                        onTap: () =>
+                            MediaPreviewScreen.open(context, image.mediaId),
+                        onLongPress: () => _showGalleryItemActions(image),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: SizedBox(
+                            width: 104,
+                            child: MediaView(
+                              mediaId: image.mediaId,
+                              boxFit: BoxFit.cover,
+                            ),
                           ),
                         ),
                       ),
@@ -624,8 +655,9 @@ class _CharacterDetailScreenState
       // 重新读取最新数据
       try {
         final repo = ref.read(characterRepositoryProvider);
-        final latest =
-            _character.id == null ? null : await repo.getCharacter(_character.id!);
+        final latest = _character.id == null
+            ? null
+            : await repo.getCharacter(_character.id!);
         if (latest != null && mounted) {
           setState(() => _character = latest);
         } else if (mounted) {

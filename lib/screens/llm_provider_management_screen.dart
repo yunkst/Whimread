@@ -50,7 +50,8 @@ class _LlmProviderManagementScreenState
   Future<void> _setActive(LlmProviderConfig config) async {
     final state = ref.read(llmProvidersProvider);
     if (config.id == null || state.active?.id == config.id) return;
-    final ok = await ref.read(llmProvidersProvider.notifier).setActive(config.id!);
+    final ok =
+        await ref.read(llmProvidersProvider.notifier).setActive(config.id!);
     if (!mounted) return;
     if (ok) {
       ToastUtils.showSuccess('已切换到 ${config.name}', context: context);
@@ -65,8 +66,8 @@ class _LlmProviderManagementScreenState
     final result = await notifier.refreshOne(config);
     if (!mounted || result == null) return;
     if (result.ok) {
-      ToastUtils.showSuccess(
-          '连接成功 · 发现 ${result.models.length} 个模型', context: context);
+      ToastUtils.showSuccess('连接成功 · 发现 ${result.models.length} 个模型',
+          context: context);
     } else {
       ToastUtils.showError(result.errorMessage ?? '连接失败');
     }
@@ -109,7 +110,8 @@ class _LlmProviderManagementScreenState
 
   Future<void> _duplicate(LlmProviderConfig config) async {
     if (config.id == null) return;
-    final id = await ref.read(llmProvidersProvider.notifier).duplicate(config.id!);
+    final id =
+        await ref.read(llmProvidersProvider.notifier).duplicate(config.id!);
     if (!mounted) return;
     if (id != null) {
       ToastUtils.showSuccess('已复制为「${config.name} 副本」', context: context);
@@ -256,8 +258,8 @@ class _LlmProviderManagementScreenState
             colors.paper,
           ],
         ),
-        border: Border.all(
-            color: colors.chatButtonPrimary.withValues(alpha: 0.32)),
+        border:
+            Border.all(color: colors.chatButtonPrimary.withValues(alpha: 0.32)),
         boxShadow: [
           BoxShadow(
             color: colors.chatButtonPrimary.withValues(alpha: 0.12),
@@ -287,8 +289,10 @@ class _LlmProviderManagementScreenState
           ),
           const SizedBox(height: 8),
           Text(active.name,
-              style: AppTypography.novelTitle.copyWith(
-                  fontSize: 17, color: colors.ink)),
+              style: AppTypography.novelTitle
+                  .copyWith(fontSize: 17, color: colors.ink),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
           const SizedBox(height: 2),
           Text(
             LlmProviderConfig.normalizeApiUrl(active.apiUrl),
@@ -329,31 +333,36 @@ class _LlmProviderManagementScreenState
           Divider(height: 1, color: colors.divider),
           InkWell(
             onTap: () => _openEditor(config: active),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                children: [
-                  Text('当前模型',
-                      style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      active.model.isEmpty ? '未设置' : active.model,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: colors.ink,
-                        fontFamily: 'JetBrainsMono',
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Text('编辑 ›',
-                      style: TextStyle(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    Text('当前模型',
+                        style:
+                            TextStyle(fontSize: 12.5, color: colors.inkSoft)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        active.model.isEmpty ? '未设置' : active.model,
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: colors.agentAccent)),
-                ],
+                          color: colors.ink,
+                          fontFamily: 'JetBrainsMono',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text('编辑 ›',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.agentAccent)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -369,7 +378,7 @@ class _LlmProviderManagementScreenState
       child: Material(
         color: isActive
             ? colors.chatButtonPrimary.withValues(alpha: 0.08)
-            : Colors.transparent,
+            : colors.paper.withValues(alpha: 0),
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -385,14 +394,13 @@ class _LlmProviderManagementScreenState
                     shape: BoxShape.circle,
                     color: isActive ? colors.chatButtonPrimary : null,
                     border: Border.all(
-                      color: isActive
-                          ? colors.chatButtonPrimary
-                          : colors.divider,
+                      color:
+                          isActive ? colors.chatButtonPrimary : colors.divider,
                       width: 1.5,
                     ),
                   ),
                   child: isActive
-                      ? const Icon(Icons.check, size: 13, color: Colors.white)
+                      ? Icon(Icons.check, size: 13, color: colors.onSemantic)
                       : null,
                 ),
                 const SizedBox(width: 12),
@@ -456,7 +464,8 @@ class _StatusChip extends StatelessWidget {
   final String label;
   final Color color;
   final bool dot;
-  const _StatusChip({required this.label, required this.color, this.dot = false});
+  const _StatusChip(
+      {required this.label, required this.color, this.dot = false});
 
   @override
   Widget build(BuildContext context) {
@@ -477,13 +486,17 @@ class _StatusChip extends StatelessWidget {
             ),
             const SizedBox(width: 5),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              color: color,
-              fontWeight: FontWeight.w600,
-              fontFamily: 'JetBrainsMono',
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: color,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'JetBrainsMono',
+              ),
             ),
           ),
         ],

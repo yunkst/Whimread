@@ -29,6 +29,7 @@ class ToastUtils {
       message,
       backgroundColor: _resolveColor(context, (c) => c.success, Colors.green),
       duration: duration,
+      context: context,
     );
   }
 
@@ -42,6 +43,7 @@ class ToastUtils {
       message,
       backgroundColor: _resolveColor(context, (c) => c.error, Colors.red),
       duration: duration,
+      context: context,
     );
   }
 
@@ -53,9 +55,9 @@ class ToastUtils {
   }) {
     _showToast(
       message,
-      backgroundColor:
-          _resolveColor(context, (c) => c.warning, Colors.orange),
+      backgroundColor: _resolveColor(context, (c) => c.warning, Colors.orange),
       duration: duration,
+      context: context,
     );
   }
 
@@ -69,6 +71,7 @@ class ToastUtils {
       message,
       backgroundColor: _resolveColor(context, (c) => c.info, Colors.blue),
       duration: duration,
+      context: context,
     );
   }
 
@@ -82,9 +85,9 @@ class ToastUtils {
     _showToast(
       message,
       backgroundColor: backgroundColor ??
-          _resolveColor(
-              context, (c) => c.neutral, const Color(0xFF616161)),
+          _resolveColor(context, (c) => c.neutral, const Color(0xFF616161)),
       duration: duration,
+      context: context,
     );
   }
 
@@ -115,7 +118,29 @@ class ToastUtils {
     String message, {
     required Color backgroundColor,
     Duration? duration,
+    BuildContext? context,
   }) {
+    // 有页面上下文时统一使用 Material 3 的浮动 SnackBar，避免与系统
+    // Toast 在位置、样式和无障碍行为上形成双轨。无 context 的 provider
+    // 调用仍保留 Fluttertoast 兜底。
+    final messenger =
+        context == null ? null : ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: TextStyle(
+              color: _resolveColor(context, (c) => c.onSemantic, Colors.white),
+            ),
+          ),
+          backgroundColor: backgroundColor,
+          duration: duration ?? const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     final toastLength =
         duration != null && (duration.inSeconds >= 3 || duration.inMinutes >= 1)
             ? Toast.LENGTH_LONG

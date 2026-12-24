@@ -209,6 +209,7 @@ class _ChapterSearchScreenState extends ConsumerState<ChapterSearchScreen> {
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear),
+                        tooltip: '清空输入',
                         onPressed: () {
                           _searchController.clear();
                         },

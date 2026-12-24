@@ -17,6 +17,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/constants/app_motion.dart';
+
 import '../../core/providers/text_game_providers.dart';
 import '../../models/text_game.dart';
 import '../../widgets/agent_chat/model_picker_sheet.dart';
@@ -64,8 +66,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
       1;
 
   bool _showGmView(TextGamePlayState state, bool showGmThinking) =>
-      showGmThinking &&
-      (state.gmThinking.isNotEmpty || state.gmAction != null);
+      showGmThinking && (state.gmThinking.isNotEmpty || state.gmAction != null);
 
   /// 历史播种：页面进入时定稿链里已有的内容一律视为已播过，
   /// 保证动画只为"本次到访期间新出现的内容"播放，历史永不重播
@@ -121,7 +122,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
       if (position.maxScrollExtent - position.pixels > 480) return;
       _scrollController.animateTo(
         position.maxScrollExtent,
-        duration: const Duration(milliseconds: 240),
+        duration: AppMotion.base + AppMotion.fast,
         curve: Curves.easeOutCubic,
       );
     });
@@ -175,9 +176,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
           IconButton(
             tooltip: showGmThinking ? '隐藏 GM 思考' : '显示 GM 思考',
             icon: Icon(
-              showGmThinking
-                  ? Icons.psychology
-                  : Icons.psychology_outlined,
+              showGmThinking ? Icons.psychology : Icons.psychology_outlined,
             ),
             onPressed: () =>
                 ref.read(gmThinkingVisibleProvider.notifier).toggle(),
@@ -205,10 +204,8 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
               const PopupMenuItem(
                   value: 'model_picker', child: Text('AI 模型选择')),
               if (!state.isEmptyGame)
-                const PopupMenuItem(
-                    value: 'restart', child: Text('重新开始')),
-              const PopupMenuItem(
-                  value: 'delete', child: Text('删除游戏')),
+                const PopupMenuItem(value: 'restart', child: Text('重新开始')),
+              const PopupMenuItem(value: 'delete', child: Text('删除游戏')),
             ],
           ),
         ],
@@ -227,8 +224,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
                       itemBuilder: (_, i) {
                         final n = state.transcript.length;
                         if (i < n) {
-                          return _buildSegment(
-                              context, state.transcript[i], i);
+                          return _buildSegment(context, state.transcript[i], i);
                         }
                         if (_showGmView(state, showGmThinking) && i == n) {
                           return _GmBehindTheScenesView(
@@ -378,8 +374,8 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
     TextGamePlayController controller,
   ) {
     final theme = Theme.of(context);
-    final manualImage = state.game?.settings.rules.imagePolicy ==
-        GameImagePolicy.manual;
+    final manualImage =
+        state.game?.settings.rules.imagePolicy == GameImagePolicy.manual;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
@@ -396,8 +392,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
               tooltip: '生成当前场景插图',
               onPressed: state.agentRunning
                   ? null
-                  : () => controller
-                      .sendInput('生成当前场景的插图（只生成插图，不要推进剧情）'),
+                  : () => controller.sendInput('生成当前场景的插图（只生成插图，不要推进剧情）'),
               icon: const Icon(Icons.palette_outlined),
             ),
           Expanded(
@@ -483,8 +478,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('重新开始'),
-        content: Text(
-            '清空「${game.title}」的全部剧情，回到「开始游戏」前？\n\n'
+        content: Text('清空「${game.title}」的全部剧情，回到「开始游戏」前？\n\n'
             '设定会保留：世界观、开场、参战角色、玩法规则与世界与剧情线条目'
             '不受影响。剧情记录删除后不可恢复；运行中的回合会先中断。'),
         actions: [
@@ -530,7 +524,7 @@ class _EllipsisDotsState extends State<_EllipsisDots>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1200),
+    duration: AppMotion.layer * 3 + AppMotion.fast,
   )..repeat();
 
   @override

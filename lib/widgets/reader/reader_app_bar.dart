@@ -66,35 +66,40 @@ class ReaderAppBar extends StatelessWidget implements PreferredSizeWidget {
           if (!isEditMode && sideStoryCount != null && sideStoryCount! > 0)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: InkWell(
-                onTap: onSideStoryTap,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: context.appColors.agentAccent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: context.appColors.agentAccent.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.bookmark,
-                          size: 12, color: context.appColors.agentAccent),
-                      const SizedBox(width: 3),
-                      Text(
-                        '番外 $sideStoryCount',
-                        style: AppTypography.metaItalic.copyWith(
-                          fontSize: 12,
-                          fontFamily: AppTypography.sans,
-                          fontStyle: FontStyle.normal,
-                          color: context.appColors.agentAccent,
-                        ),
+              child: Tooltip(
+                message: '查看本章番外',
+                child: InkWell(
+                  onTap: onSideStoryTap,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color:
+                          context.appColors.agentAccent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: context.appColors.agentAccent
+                            .withValues(alpha: 0.4),
                       ),
-                    ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.bookmark,
+                            size: 12, color: context.appColors.agentAccent),
+                        const SizedBox(width: 3),
+                        Text(
+                          '番外 $sideStoryCount',
+                          style: AppTypography.metaItalic.copyWith(
+                            fontSize: 12,
+                            fontFamily: AppTypography.sans,
+                            fontStyle: FontStyle.normal,
+                            color: context.appColors.agentAccent,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

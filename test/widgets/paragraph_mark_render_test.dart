@@ -76,6 +76,13 @@ void main() {
       }
       if (w is GestureDetector) return checkWidget(w.child);
       if (w is Padding) return checkWidget(w.child);
+      if (w is SizedBox) return checkWidget(w.child);
+      if (w is Center) return checkWidget(w.child);
+      if (w is Tooltip) return checkWidget(w.child);
+      if (w is MergeSemantics) return checkWidget(w.child);
+      if (w is Semantics) return checkWidget(w.child);
+      if (w is ConstrainedBox) return checkWidget(w.child);
+      if (w is ExcludeSemantics) return checkWidget(w.child);
       return false;
     }
 
@@ -132,8 +139,7 @@ void main() {
     );
   }
 
-  testWidgets('划线标记：selectedText 范围荧光笔高亮 + 尾随琥珀气泡',
-      (tester) async {
+  testWidgets('划线标记：selectedText 范围荧光笔高亮 + 尾随琥珀气泡', (tester) async {
     await tester.pumpWidget(host(
       paragraph: '船头坐着个胖和尚，看见刀背上有七道缺口，便问来由。',
       marks: [mark(selStart: 13, selEnd: 21, selectedText: '刀背上有七道缺口')],

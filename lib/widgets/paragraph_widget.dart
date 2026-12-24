@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../models/reader_mark.dart';
 import 'reader/paragraph_metrics.dart';
@@ -220,8 +221,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           _editableController.text != widget.paragraph) {
         _editableController.value = TextEditingValue(
           text: widget.paragraph,
-          selection:
-              TextSelection.collapsed(offset: widget.paragraph.length),
+          selection: TextSelection.collapsed(offset: widget.paragraph.length),
         );
       }
       return;
@@ -364,9 +364,8 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
         // opaque：长按段落右侧空白区也要能触发选句（句边界取不到有效句
         // 时回调方自行忽略）
         behavior: HitTestBehavior.opaque,
-        onLongPressStart: widget.onLongPressAt != null
-            ? _handleLongPressStart
-            : null,
+        onLongPressStart:
+            widget.onLongPressAt != null ? _handleLongPressStart : null,
         onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
         child: Container(
           padding: const EdgeInsets.symmetric(
@@ -375,8 +374,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           ),
           child: Text(
             widget._renderText,
-            style: widget._effectiveStyle
-                .copyWith(color: effectiveColor),
+            style: widget._effectiveStyle.copyWith(color: effectiveColor),
             textAlign: widget.textAlign,
           ),
         ),
@@ -401,8 +399,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           }
           return Text(
             _displayedNew,
-            style: widget._effectiveStyle
-                .copyWith(color: effectiveColor),
+            style: widget._effectiveStyle.copyWith(color: effectiveColor),
           );
         },
       );
@@ -411,8 +408,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
       // 极少发生的瞬态：fadeController 已 dispose 但仍在揭示态 → 直接显示打字机当前字符
       textChild = Text(
         _displayedNew,
-        style: widget._effectiveStyle
-            .copyWith(color: effectiveColor),
+        style: widget._effectiveStyle.copyWith(color: effectiveColor),
       );
     } else {
       final TextStyle base =
@@ -433,9 +429,8 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onLongPressStart: widget.onLongPressAt != null
-          ? _handleLongPressStart
-          : null,
+      onLongPressStart:
+          widget.onLongPressAt != null ? _handleLongPressStart : null,
       onLongPress: widget.onLongPressAt == null ? widget.onLongPress : null,
       child: Container(
         padding: const EdgeInsets.symmetric(
@@ -505,8 +500,8 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
     for (final ReaderMark m in marks) {
       final range = _markRenderRange(m, render);
       if (range == null) continue;
-      final int idx = ranges.indexWhere((r) =>
-          r.start <= range.end && range.start <= r.end);
+      final int idx = ranges
+          .indexWhere((r) => r.start <= range.end && range.start <= r.end);
       if (idx >= 0) {
         final r = ranges[idx];
         ranges[idx] = (
@@ -542,13 +537,11 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
       final int e = sorted[i + 1];
       if (e <= s) continue;
       TextStyle style = base;
-      final bool selCovered =
-          sel != null && s >= sel.start && e <= sel.end;
+      final bool selCovered = sel != null && s >= sel.start && e <= sel.end;
       if (selCovered) {
         style = style.copyWith(backgroundColor: widget.selectionColor);
       } else {
-        final bool markCovered =
-            ranges.any((r) => s >= r.start && e <= r.end);
+        final bool markCovered = ranges.any((r) => s >= r.start && e <= r.end);
         if (markCovered) {
           style = style.copyWith(backgroundColor: markColor);
         }
@@ -559,32 +552,54 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
     // 首个标记区间末尾的尾随琥珀气泡图标（设计稿 .nd：50% 50% 50% 2px 圆角）
     if (ranges.isNotEmpty && widget.onMarkTap != null) {
       final firstMark = ranges.first.mark;
-      final double bubble = (widget.fontSize * 0.95)
-          .clamp(14.0, 22.0);
+      final double bubble = (widget.fontSize * 0.95).clamp(14.0, 22.0);
       spans.add(WidgetSpan(
         alignment: PlaceholderAlignment.middle,
         child: Padding(
           padding: const EdgeInsets.only(left: 2),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) =>
-                widget.onMarkTap!(firstMark, details.globalPosition),
-            child: Container(
-              width: bubble,
-              height: bubble,
-              decoration: const BoxDecoration(
-                color: Color(0xFFB8843A),
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(999),
-                  topRight: Radius.circular(999),
-                  bottomRight: Radius.circular(999),
-                  bottomLeft: Radius.circular(2),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Tooltip(
+                message: '查看批注',
+                child: MergeSemantics(
+                  child: Semantics(
+                    button: true,
+                    label: '查看此段批注',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (details) =>
+                          widget.onMarkTap!(firstMark, details.globalPosition),
+                      child: ConstrainedBox(
+                        constraints:
+                            const BoxConstraints(minWidth: 44, minHeight: 44),
+                        child: Center(
+                          child: Container(
+                            width: bubble,
+                            height: bubble,
+                            decoration: BoxDecoration(
+                              color: context.appColors.agentAccent,
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(999),
+                                topRight: Radius.circular(999),
+                                bottomRight: Radius.circular(999),
+                                bottomLeft: Radius.circular(2),
+                              ),
+                            ),
+                            child: ExcludeSemantics(
+                              child: Icon(
+                                Icons.mode_comment_outlined,
+                                size: bubble * 0.58,
+                                color: context.appColors.onSemantic,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              child: Icon(
-                Icons.mode_comment_outlined,
-                size: bubble * 0.58,
-                color: const Color(0xFFFFFDF9),
               ),
             ),
           ),

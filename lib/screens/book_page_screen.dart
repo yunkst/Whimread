@@ -10,8 +10,6 @@ import '../core/providers/chapter_mutation_provider.dart';
 import '../core/providers/database_providers.dart';
 import '../core/providers/side_story_providers.dart';
 import '../core/providers/reader_mark_signal_providers.dart';
-import '../core/providers/character_providers.dart';
-import '../core/providers/text_game_providers.dart';
 import '../core/providers/bookshelf_mutation_provider.dart';
 import '../utils/error_helper.dart';
 import '../services/logger_service.dart';
@@ -23,13 +21,15 @@ import '../widgets/novel/novel_cover.dart';
 import '../widgets/agent_chat/companion_panel.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
-import '../widgets/chapter_list/chapter_list_item.dart';
-import '../widgets/chapter_list/reorderable_chapter_item.dart';
-import '../widgets/chapter_list/empty_chapters_view.dart';
 import '../constants/chapter_constants.dart';
 import '../utils/toast_utils.dart';
 import '../widgets/common/confirm_dialog.dart';
 import '../widgets/common/library_app_bar.dart';
+import '../widgets/book_page/book_page_chapters_tab.dart';
+import '../widgets/book_page/book_page_characters_tab.dart';
+import '../widgets/book_page/book_page_settings_tab.dart';
+import '../widgets/book_page/book_page_side_stories_tab.dart';
+import '../widgets/book_page/book_page_interactions_tab.dart';
 import 'reader_screen.dart';
 import 'chapter_search_screen.dart';
 import 'background_setting_screen.dart';
@@ -236,11 +236,88 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                       Expanded(
                         child: TabBarView(
                           children: [
-                            _buildChaptersTab(state, notifier),
-                            _buildCharactersTab(),
-                            _buildSettingsTab(context),
-                            _buildSideStoriesTab(context),
-                            _buildInteractionsTab(),
+                            BookPageChaptersTab(
+                              novel: widget.novel,
+                              state: state,
+                              notifier: notifier,
+                              scrollController: _scrollController,
+                              sideStoryCounts: _sideStoryCounts,
+                              markCounts: _markCounts,
+                              onToggleReordering: () {
+                                final wasReordering = state.isReorderingMode;
+                                notifier.toggleReorderingMode();
+                                if (wasReordering) {
+                                  ToastUtils.show('已退出重排模式');
+                                }
+                              },
+                              onSearch: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      ChapterSearchScreen(novel: widget.novel),
+                                ),
+                              ),
+                              onRefresh: _refreshChaptersFromSource,
+                              onCreateChapter: () =>
+                                  _showInsertChapterDialog(0),
+                              onChapterTap: (chapter) =>
+                                  _navigateToReader(chapter, state),
+                              onSideStoryTap: _openChapterSideStories,
+                              onChapterLongPress: (_) => ref
+                                  .read(chapterListProvider(widget.novel)
+                                      .notifier)
+                                  .toggleReorderingMode(),
+                              onInsertChapter: _showInsertChapterDialog,
+                              onDeleteChapter: (chapter, index) =>
+                                  _showDeleteChapterDialog(chapter, index),
+                            ),
+                            BookPageCharactersTab(
+                              novel: widget.novel,
+                              onManageCharacters: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      CharacterListScreen(novel: widget.novel),
+                                ),
+                              ),
+                            ),
+                            BookPageSettingsTab(
+                              onOpenOutline: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      OutlineScreen(novel: widget.novel),
+                                ),
+                              ),
+                              onOpenBackground: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => BackgroundSettingScreen(
+                                      novel: widget.novel),
+                                ),
+                              ),
+                            ),
+                            BookPageSideStoriesTab(
+                              isOriginal:
+                                  widget.novel.url.startsWith('custom://'),
+                              onOpenSideStories: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      SideStoryListScreen(novel: widget.novel),
+                                ),
+                              ),
+                            ),
+                            BookPageInteractionsTab(
+                              novelId: _novelId ?? widget.novel.id,
+                              onOpenGame: (gameId) => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      TextGamePlayScreen(gameId: gameId),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -503,407 +580,6 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     );
   }
 
-  /// 目录页签：工具行（重排/搜索/刷新 + 读到第 N 章）+ 章节列表 + 分页栏
-  Widget _buildChaptersTab(ChapterListState state, ChapterList notifier) {
-    final c = context.appColors;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 6, 16, 0),
-          child: Row(
-            children: [
-              Text(
-                state.lastReadChapterIndex >= 0
-                    ? '读到 第 ${state.lastReadChapterIndex + 1} 章'
-                    : '未开始阅读',
-                style: TextStyle(fontSize: 12, color: c.inkSoft),
-              ),
-              const Spacer(),
-              IconButton(
-                icon: Icon(state.isReorderingMode
-                    ? Icons.check_rounded
-                    : Icons.reorder_rounded),
-                tooltip: state.isReorderingMode ? '完成重排' : '重排章节',
-                color: state.isReorderingMode ? c.success : c.inkSoft,
-                onPressed: () {
-                  final bool wasReordering = state.isReorderingMode;
-                  notifier.toggleReorderingMode();
-                  if (wasReordering) ToastUtils.show('已退出重排模式');
-                },
-              ),
-              IconButton(
-                icon: Icon(Icons.search_rounded, size: 20, color: c.inkSoft),
-                tooltip: '搜索章节内容',
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        ChapterSearchScreen(novel: widget.novel),
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: Icon(Icons.refresh_rounded, size: 20, color: c.inkSoft),
-                tooltip: '刷新目录',
-                onPressed: _refreshChaptersFromSource,
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: state.chapters.isEmpty
-              ? EmptyChaptersView(
-                  novel: widget.novel,
-                  onCreateChapter: () => _showInsertChapterDialog(0),
-                  onLoadFromSource: () =>
-                      notifier.refreshChapters(forceRefresh: true),
-                )
-              : state.isReorderingMode
-                  ? _buildReorderableChapterList(state, notifier)
-                  : _buildNormalChapterList(state),
-        ),
-        if (!state.isReorderingMode &&
-            state.chapters.isNotEmpty &&
-            state.totalPages > 1)
-          _buildPaginationControl(state, notifier),
-      ],
-    );
-  }
-
-  /// 人物页签：人物卡网格（简版）+ 管理入口
-  Widget _buildCharactersTab() {
-    final c = context.appColors;
-    final charactersAsync = ref.watch(characterListProvider(widget.novel.url));
-    return Column(
-      children: [
-        Expanded(
-          child: charactersAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(
-                child: Text('加载失败: $e',
-                    style: TextStyle(fontSize: 13, color: c.inkSoft))),
-            data: (characters) {
-              if (characters.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.people_outline, size: 36, color: c.inkSoft),
-                      const SizedBox(height: 10),
-                      Text('还没有人物卡',
-                          style: TextStyle(fontSize: 14, color: c.ink)),
-                      const SizedBox(height: 4),
-                      Text('让 AI 读完全书，自动梳理人物、别名与关系。',
-                          style: TextStyle(fontSize: 12, color: c.inkSoft)),
-                    ],
-                  ),
-                );
-              }
-              return GridView.builder(
-                padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 1.5,
-                ),
-                itemCount: characters.length,
-                itemBuilder: (context, index) {
-                  final ch = characters[index];
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: c.surface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: c.line),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(ch.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: c.ink)),
-                        const SizedBox(height: 4),
-                        Text(
-                          [
-                            if (ch.gender != null && ch.gender!.isNotEmpty)
-                              ch.gender!,
-                            if (ch.age != null) '${ch.age} 岁',
-                            if (ch.occupation != null &&
-                                ch.occupation!.isNotEmpty)
-                              ch.occupation!,
-                          ].where((s) => s.isNotEmpty).join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: c.inkSoft),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 8, 22, 14),
-            child: SizedBox(
-              height: 40,
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        CharacterListScreen(novel: widget.novel),
-                  ),
-                ),
-                icon: Icon(Icons.people_outline, size: 16, color: c.ink),
-                label:
-                    Text('管理人物卡', style: TextStyle(fontSize: 13, color: c.ink)),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: c.line2),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 设定页签：大纲 / 背景设定 条目（点击进现有编辑页）
-  Widget _buildSettingsTab(BuildContext context) {
-    final c = context.appColors;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
-      children: [
-        _settingEntry(
-          icon: Icons.layers_rounded,
-          title: '大纲',
-          subtitle: '章节梗概与情节走向',
-          c: c,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => OutlineScreen(novel: widget.novel),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _settingEntry(
-          icon: Icons.sticky_note_2_outlined,
-          title: '背景设定',
-          subtitle: '地点、器物与事件',
-          c: c,
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) =>
-                  BackgroundSettingScreen(novel: widget.novel),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _settingEntry({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required AppColors c,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: c.surface,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.line),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: c.surface2,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 20, color: c.accent2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: c.ink)),
-                    Text(subtitle,
-                        style: TextStyle(fontSize: 12, color: c.inkSoft)),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, size: 20, color: c.inkSoft),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 番外页签：番外列表入口 + AI 写番外引导
-  Widget _buildSideStoriesTab(BuildContext context) {
-    final c = context.appColors;
-    final bool isOriginal = widget.novel.url.startsWith('custom://');
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.auto_stories_rounded, size: 36, color: c.inkSoft),
-          const SizedBox(height: 10),
-          Text(isOriginal ? '沿着原作时间线，写一个支线故事' : '还没有番外',
-              style: TextStyle(fontSize: 14, color: c.ink)),
-          const SizedBox(height: 4),
-          Text(
-            isOriginal
-                ? '选定一章作为锚点，让 AI 展开番外。'
-                : '选定一章作为锚点，让 AI 沿着原作的时间线写一个支线故事。',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: c.inkSoft),
-          ),
-          const SizedBox(height: 14),
-          Material(
-            color: c.accent2.withValues(alpha: 0.13),
-            borderRadius: BorderRadius.circular(999),
-            child: InkWell(
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      SideStoryListScreen(novel: widget.novel),
-                ),
-              ),
-              borderRadius: BorderRadius.circular(999),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                child: Text('番外列表',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: c.agentAccent)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 互动页签：本书文字游戏
-  Widget _buildInteractionsTab() {
-    final c = context.appColors;
-    final gamesState = ref.watch(textGamesProvider);
-    final int? novelId = _novelId ?? widget.novel.id;
-    final mine = gamesState.games
-        .where((g) =>
-            novelId != null &&
-            g.sourceNovelId != null &&
-            g.sourceNovelId == novelId)
-        .toList();
-    if (mine.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.videogame_asset_outlined, size: 36, color: c.inkSoft),
-            const SizedBox(height: 10),
-            Text('还没有基于本书的文字游戏', style: TextStyle(fontSize: 14, color: c.ink)),
-            const SizedBox(height: 4),
-            Text('到「文字游戏」页创建一个，把这本书玩起来。',
-                style: TextStyle(fontSize: 12, color: c.inkSoft)),
-          ],
-        ),
-      );
-    }
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(22, 12, 22, 20),
-      itemCount: mine.length,
-      itemBuilder: (context, index) {
-        final g = mine[index];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Material(
-            color: c.surface,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: g.id == null
-                  ? null
-                  : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              TextGamePlayScreen(gameId: g.id!),
-                        ),
-                      ),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: c.line),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.videogame_asset_outlined,
-                        size: 22, color: c.accent2),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(g.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.ink)),
-                          Text('文字游戏 · 点击继续游玩',
-                              style: TextStyle(fontSize: 12, color: c.inkSoft)),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.chevron_right, size: 20, color: c.inkSoft),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   /// 作品页 ⋯ 菜单：加入/移出书架 / 刷新章节 / 清除缓存 / 编辑书名 / 设置封面
   Widget _buildOverflowMenu(
     ChapterListState state,
@@ -1092,7 +768,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
         ToastUtils.show('宿主小说不存在（可能已删除）');
         return;
       }
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => BookPageScreen(novel: mainNovel),
@@ -1126,205 +802,6 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     } catch (_) {
       // 解析失败不阻断页面，副标题回退为「原章节已移除」
     }
-  }
-
-  Widget _buildNormalChapterList(ChapterListState state) {
-    final pageChapters = _getCurrentPageChapters(state);
-
-    return ListView.builder(
-      controller: _scrollController,
-      itemCount: pageChapters.length,
-      itemBuilder: (context, index) {
-        final chapter = pageChapters[index];
-        // 计算在全部章节中的实际索引
-        final globalIndex =
-            (state.currentPage - 1) * ChapterConstants.chaptersPerPage + index;
-        final isLastRead = globalIndex == state.lastReadChapterIndex;
-        final isUserChapter = chapter.isUserInserted;
-
-        return ChapterListItem(
-          chapter: chapter,
-          isLastRead: isLastRead,
-          isUserChapter: isUserChapter,
-          isCached: chapter.isCached,
-          isRead: chapter.isRead,
-          sideStoryCount: _sideStoryCounts[chapter.url] ?? 0,
-          markCount: _markCounts[chapter.url] ?? 0,
-          onSideStoryTap: () => _openChapterSideStories(chapter),
-          onTap: () => _navigateToReader(chapter, state),
-          onLongPress: () => ref
-              .read(chapterListProvider(widget.novel).notifier)
-              .toggleReorderingMode(),
-          onInsert: () => _showInsertChapterDialog(index),
-          onDelete: chapter.isUserInserted
-              ? () => _showDeleteChapterDialog(chapter, index)
-              : null,
-        );
-      },
-    );
-  }
-
-  /// 构建可重排的章节列表
-  Widget _buildReorderableChapterList(
-    ChapterListState state,
-    ChapterList notifier,
-  ) {
-    return ReorderableListView.builder(
-      itemCount: state.chapters.length,
-      onReorder: (oldIndex, newIndex) =>
-          notifier.reorderChapters(oldIndex, newIndex),
-      itemBuilder: (context, index) {
-        final chapter = state.chapters[index];
-        final isLastRead = index == state.lastReadChapterIndex;
-        final isUserChapter = chapter.isUserInserted;
-
-        return ReorderableChapterListItem(
-          key: ValueKey(chapter.url),
-          chapter: chapter,
-          index: index,
-          isLastRead: isLastRead,
-          isUserChapter: isUserChapter,
-          isCached: chapter.isCached,
-          isRead: chapter.isRead,
-        );
-      },
-    );
-  }
-
-  /// 构建分页控制栏
-  Widget _buildPaginationControl(ChapterListState state, ChapterList notifier) {
-    final colors = context.appColors;
-    final colorScheme = Theme.of(context).colorScheme;
-
-    final isFirstPage = state.currentPage <= 1;
-    final isLastPage = state.currentPage >= state.totalPages;
-
-    // 次级按钮（首页 / 末页）：小图标 + 浅色
-    Widget buildSecondaryButton({
-      required IconData icon,
-      required VoidCallback? onPressed,
-      required String tooltip,
-    }) {
-      return IconButton(
-        icon: Icon(icon, size: 20),
-        onPressed: onPressed,
-        tooltip: tooltip,
-        constraints: const BoxConstraints(minHeight: 36, minWidth: 36),
-        padding: EdgeInsets.zero,
-        color: colorScheme.onSurfaceVariant,
-        disabledColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-      );
-    }
-
-    // 主按钮（上一页 / 下一页）：圆形琥珀色背景
-    Widget buildPrimaryButton({
-      required IconData icon,
-      required VoidCallback? onPressed,
-      required String tooltip,
-    }) {
-      final enabled = onPressed != null;
-      return Tooltip(
-        message: tooltip,
-        child: Material(
-          color: enabled
-              ? colors.agentAccent
-              : colors.agentAccent.withValues(alpha: 0.3),
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: SizedBox(
-              height: 36,
-              width: 36,
-              child: Icon(
-                icon,
-                size: 22,
-                color: colors.agentOnBrand,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Card(
-      elevation: 1,
-      color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-      ),
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // 首页按钮
-            buildSecondaryButton(
-              icon: Icons.first_page,
-              onPressed: isFirstPage ? null : () => notifier.goToPage(1),
-              tooltip: '首页',
-            ),
-            const SizedBox(width: 4),
-            // 上一页按钮（主按钮）
-            buildPrimaryButton(
-              icon: Icons.chevron_left,
-              onPressed: isFirstPage
-                  ? null
-                  : () => notifier.goToPage(state.currentPage - 1),
-              tooltip: '上一页',
-            ),
-            // 页码显示
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                '第 ${state.currentPage} / ${state.totalPages} 页',
-                style: AppTypography.metaItalic.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            // 下一页按钮（主按钮）
-            buildPrimaryButton(
-              icon: Icons.chevron_right,
-              onPressed: isLastPage
-                  ? null
-                  : () => notifier.goToPage(state.currentPage + 1),
-              tooltip: '下一页',
-            ),
-            const SizedBox(width: 4),
-            // 末页按钮
-            buildSecondaryButton(
-              icon: Icons.last_page,
-              onPressed:
-                  isLastPage ? null : () => notifier.goToPage(state.totalPages),
-              tooltip: '末页',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 获取当前页章节
-  List<Chapter> _getCurrentPageChapters(ChapterListState state) {
-    if (state.chapters.isEmpty) return [];
-
-    // 修复：计算最大页数，确保 currentPage 不超过实际页数
-    final maxPage =
-        (state.chapters.length / ChapterConstants.chaptersPerPage).ceil();
-    final currentPage = state.currentPage.clamp(1, maxPage);
-
-    final startIndex = (currentPage - 1) * ChapterConstants.chaptersPerPage;
-    final endIndex = (startIndex + ChapterConstants.chaptersPerPage)
-        .clamp(0, state.chapters.length);
-
-    // 防御性检查：确保 startIndex < endIndex
-    if (startIndex >= endIndex) {
-      return [];
-    }
-
-    return state.chapters.sublist(startIndex, endIndex);
   }
 
   /// 切换书架状态（移出走统一级联 + 二次确认；加入走 toggleBookshelf）

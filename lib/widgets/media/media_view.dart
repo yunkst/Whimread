@@ -120,7 +120,8 @@ class _MediaViewState extends ConsumerState<MediaView> {
         backgroundColor: widget.fullscreen
             ? Colors.white.withValues(alpha: 0.15)
             : theme.colorScheme.surfaceContainerHigh,
-        foregroundColor: widget.fullscreen ? Colors.white : theme.colorScheme.primary,
+        foregroundColor:
+            widget.fullscreen ? Colors.white : theme.colorScheme.primary,
         minimumSize: const Size(32, 32),
       ),
     );
@@ -142,7 +143,8 @@ class _MediaViewState extends ConsumerState<MediaView> {
         ],
       );
       if (widget.fullscreen) {
-        return Container(color: Colors.black, alignment: Alignment.center, child: content);
+        return Container(
+            color: Colors.black, alignment: Alignment.center, child: content);
       }
       return Container(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
@@ -161,7 +163,8 @@ class _MediaViewState extends ConsumerState<MediaView> {
       ),
     );
     if (widget.fullscreen) {
-      return Container(color: Colors.black, alignment: Alignment.center, child: loading);
+      return Container(
+          color: Colors.black, alignment: Alignment.center, child: loading);
     }
     return Container(
       color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
@@ -202,32 +205,65 @@ class _ImageContent extends StatelessWidget {
         ),
       );
     }
-    // 嵌入模式（boxFit 非 null，如头像）：无全屏角标
+    // 嵌入模式（boxFit 非 null，如头像）：按显示尺寸解码，避免 1024px
+    // 生图在小头像里全尺寸解码；全屏模式保留原图供 PhotoView 放大。
     if (boxFit != null) {
-      final image = Image.file(file, fit: boxFit);
+      final image = LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.hasBoundedWidth
+            ? (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context))
+                .round()
+            : null;
+        final height = constraints.hasBoundedHeight
+            ? (constraints.maxHeight * MediaQuery.devicePixelRatioOf(context))
+                .round()
+            : null;
+        return Image.file(
+          file,
+          fit: boxFit,
+          cacheWidth: width,
+          cacheHeight: height,
+          gaplessPlayback: true,
+          semanticLabel: '图片预览',
+        );
+      });
       return onTap == null
           ? image
           : GestureDetector(onTap: onTap, child: image);
     }
     return GestureDetector(
       onTap: onTap,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.file(file, fit: BoxFit.contain),
-          Positioned(
-            right: 6,
-            bottom: 6,
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final decodeWidth = constraints.hasBoundedWidth
+              ? (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context))
+                  .round()
+              : null;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.file(
+                file,
+                fit: BoxFit.contain,
+                cacheWidth: decodeWidth,
+                gaplessPlayback: true,
+                semanticLabel: '图片预览，点击全屏查看',
               ),
-              child: const Icon(Icons.fullscreen, size: 14, color: Colors.white),
-            ),
-          ),
-        ],
+              Positioned(
+                right: 6,
+                bottom: 6,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Icon(Icons.fullscreen,
+                      size: 14, color: Colors.white),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

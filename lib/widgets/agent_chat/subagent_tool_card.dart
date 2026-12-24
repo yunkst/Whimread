@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/subagent_providers.dart';
+import '../../core/theme/app_colors.dart';
 import '../../services/novel_agent/subagent_run.dart';
 
 class SubagentToolCard extends ConsumerWidget {
@@ -42,8 +43,7 @@ class SubagentToolCard extends ConsumerWidget {
 
     final state = run?.state;
     final summary = run?.progressSummary ?? '派发中…';
-    final isClickable =
-        onTap != null && state != SubagentRunState.completed;
+    final isClickable = onTap != null && state != SubagentRunState.completed;
 
     return Card(
       elevation: 0,
@@ -51,36 +51,42 @@ class SubagentToolCard extends ConsumerWidget {
         side: BorderSide(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: InkWell(
-        onTap: isClickable ? onTap : null,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      child: MergeSemantics(
+        child: Semantics(
+          button: isClickable,
+          label: isClickable ? '查看子任务详情：$task' : '子任务：$task',
+          child: InkWell(
+            onTap: isClickable ? onTap : null,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _iconForState(context, state),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '子 Agent: $task',
-                      style: Theme.of(context).textTheme.titleSmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  Row(
+                    children: [
+                      _iconForState(context, state),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '子 Agent: $task',
+                          style: Theme.of(context).textTheme.titleSmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    summary,
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                summary,
-                style: Theme.of(context).textTheme.bodySmall,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -88,6 +94,7 @@ class SubagentToolCard extends ConsumerWidget {
   }
 
   Widget _iconForState(BuildContext context, SubagentRunState? state) {
+    final colors = context.appColors;
     switch (state) {
       case null:
       case SubagentRunState.pending:
@@ -98,16 +105,16 @@ class SubagentToolCard extends ConsumerWidget {
           child: CircularProgressIndicator(
             strokeWidth: 2,
             color: state == SubagentRunState.running
-                ? Theme.of(context).colorScheme.primary
-                : Colors.grey,
+                ? colors.chatButtonPrimary
+                : colors.inkSoft,
           ),
         );
       case SubagentRunState.completed:
-        return const Icon(Icons.check_circle, size: 16, color: Colors.green);
+        return Icon(Icons.check_circle, size: 16, color: colors.success);
       case SubagentRunState.failed:
-        return const Icon(Icons.error, size: 16, color: Colors.red);
+        return Icon(Icons.error, size: 16, color: colors.error);
       case SubagentRunState.cancelled:
-        return const Icon(Icons.cancel, size: 16, color: Colors.orange);
+        return Icon(Icons.cancel, size: 16, color: colors.warning);
     }
   }
 }

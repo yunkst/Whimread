@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// 启动链路统一背景色（暗夜书馆炭纸）。
-///
-/// Android/iOS 原生启动屏背景与此对齐：进程启动 → Flutter 首帧 →
-/// 资源校验 → 首页淡入的整条链路里没有一次背景色跳变，
-/// 从根源上消除启动期的白屏/闪烁。
-const Color kStartupSplashBackground = Color(0xFF241F16);
+import '../core/theme/app_colors.dart';
+
+/// 启动链路统一背景色（暗夜书馆炭纸），与原生启动屏保持一致。
+final Color kStartupSplashBackground = AppColors.dark.paper;
 
 /// 品牌开屏层。
 ///
@@ -13,9 +11,8 @@ const Color kStartupSplashBackground = Color(0xFF241F16);
 /// onboarding 状态读取、启动资源校验都发生在这一层之后，用户看到
 /// 的是一段连续的品牌动画，而不是白屏与 spinner 交替闪烁。
 ///
-/// 全部使用静态色值（不读 Theme），保证亮/暗主题、主题加载前后
-/// 渲染像素完全一致；资源快路径（缓存全命中）下开屏层仅停留
-/// 数百毫秒，随首页淡入自然过渡，不额外增加等待。
+/// 全部使用 AppColors 品牌令牌；主题未注入时沿用暗夜书馆启动底色，
+/// 与原生启动屏保持一致。
 class AppStartupSplash extends StatefulWidget {
   const AppStartupSplash({super.key});
 
@@ -45,8 +42,9 @@ class _AppStartupSplashState extends State<AppStartupSplash>
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return ColoredBox(
-      color: kStartupSplashBackground,
+      color: colors.paper,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 450),
@@ -59,22 +57,22 @@ class _AppStartupSplashState extends State<AppStartupSplash>
             children: [
               ScaleTransition(scale: _breatheScale, child: _brandMark),
               const SizedBox(height: 24),
-              const Text(
+              Text(
                 '随心阅读',
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 4,
-                  color: Color(0xFFE8DCC4),
+                  color: colors.ink,
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 'WHIMREAD',
                 style: TextStyle(
                   fontSize: 11,
                   letterSpacing: 6,
-                  color: Color(0xFFB5A482),
+                  color: colors.inkSoft,
                 ),
               ),
             ],
@@ -85,28 +83,33 @@ class _AppStartupSplashState extends State<AppStartupSplash>
   }
 
   /// 品牌标记：琥珀渐变圆角方块 + 书本图标（渐变与 Agent FAB 同源）。
-  Widget get _brandMark => Container(
-        width: 92,
-        height: 92,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFB8843A), Color(0xFFD9A05B)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x33B8843A),
-              blurRadius: 48,
-              spreadRadius: 8,
-            ),
-          ],
+  Widget get _brandMark {
+    final colors = context.appColors;
+    return Container(
+      width: 92,
+      height: 92,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [colors.agentAccent, colors.chatButtonPrimary],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-        child: const Icon(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: colors.agentAccent.withValues(alpha: 0.2),
+            blurRadius: 48,
+            spreadRadius: 8,
+          ),
+        ],
+      ),
+      child: ExcludeSemantics(
+        child: Icon(
           Icons.auto_stories,
           size: 46,
-          color: Color(0xFF241F16),
+          color: colors.paper,
         ),
-      );
+      ),
+    );
+  }
 }

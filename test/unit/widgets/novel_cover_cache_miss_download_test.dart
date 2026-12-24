@@ -29,12 +29,73 @@ import '../../helpers/path_provider_fake.dart';
 
 /// 1x1 透明 PNG（transparent_image 同款字节），可通过 ui 编解码
 final Uint8List _png1x1 = Uint8List.fromList(<int>[
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
 ]);
 
 void main() {
@@ -94,8 +155,8 @@ void main() {
 
   // ── 探针测试：分离验证两段底层链路 ──
   test('探针: 1x1 PNG 字节可被解码', () async {
-    final codec =
-        await ui.instantiateImageCodec(_png1x1, targetWidth: 1, targetHeight: 1);
+    final codec = await ui.instantiateImageCodec(_png1x1,
+        targetWidth: 1, targetHeight: 1);
     final frame = await codec.getNextFrame();
     expect(frame.image.width, 1);
     frame.image.dispose();
@@ -110,13 +171,11 @@ void main() {
     expect(resp.headers['content-type'], 'image/png');
 
     final file = await CoverCacheService.instance.prefetch(url);
-    expect(file, isNotNull,
-        reason: 'prefetch 应经 HttpOverrides 假客户端下载并写缓存');
+    expect(file, isNotNull, reason: 'prefetch 应经 HttpOverrides 假客户端下载并写缓存');
     expect(requestedUrls.map((u) => u.toString()), contains(url));
   });
 
-  testWidgets('缓存未命中 + coverUrl 非空 → 首帧渲染 NetworkImage（发起下载）',
-      (tester) async {
+  testWidgets('缓存未命中 + coverUrl 非空 → 首帧渲染 NetworkImage（发起下载）', (tester) async {
     const url = 'https://fake.test/cover-a.png';
     await tester.pumpWidget(host(Novel(
       title: '测试书A',
@@ -127,7 +186,12 @@ void main() {
     await tester.pump();
 
     expect(
-      find.byWidgetPredicate((w) => w is Image && w.image is NetworkImage),
+      find.byWidgetPredicate((w) {
+        if (w is! Image) return false;
+        final provider = w.image;
+        return provider is NetworkImage ||
+            (provider is ResizeImage && provider.imageProvider is NetworkImage);
+      }),
       findsOneWidget,
       reason: '缓存未命中时必须走网络加载，而不是程序化封面（回归锁）',
     );
@@ -142,8 +206,7 @@ void main() {
     await tearTree(tester);
   });
 
-  testWidgets('下载成功 → 回写缓存 → 重新挂载走 Image.file 且不再请求网络',
-      (tester) async {
+  testWidgets('下载成功 → 回写缓存 → 重新挂载走 Image.file 且不再请求网络', (tester) async {
     const url = 'https://fake.test/cover-b.png';
     final novel = Novel(
       title: '测试书B',
@@ -174,8 +237,7 @@ void main() {
     );
     final hitsAfterFirstLoad =
         requestedUrls.where((u) => u.toString() == url).length;
-    expect(hitsAfterFirstLoad, 2,
-        reason: '图片加载与 prefetch 下载应各请求一次（无重复下载）');
+    expect(hitsAfterFirstLoad, 2, reason: '图片加载与 prefetch 下载应各请求一次（无重复下载）');
 
     await tearTree(tester);
   });
@@ -204,12 +266,12 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 60));
       });
       await tester.pump();
-      hasFileImage = tester
-          .widgetList<Image>(find.byType(Image))
-          .any((w) => w.image is FileImage);
+      hasFileImage = tester.widgetList<Image>(find.byType(Image)).any((w) =>
+          w.image is FileImage ||
+          (w.image is ResizeImage &&
+              (w.image as ResizeImage).imageProvider is FileImage));
     }
-    expect(hasFileImage, true,
-        reason: '缓存命中后最终应渲染本地文件（Image.file）');
+    expect(hasFileImage, true, reason: '缓存命中后最终应渲染本地文件（Image.file）');
 
     await tearTree(tester);
   });

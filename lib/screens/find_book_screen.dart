@@ -26,11 +26,13 @@ class FindBookScreen extends ConsumerStatefulWidget {
 
 class _FindBookScreenState extends ConsumerState<FindBookScreen> {
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
   String? _webUrl;
 
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -98,6 +100,7 @@ class _FindBookScreenState extends ConsumerState<FindBookScreen> {
             const SizedBox(height: 14),
             TextField(
               controller: _searchController,
+              focusNode: _searchFocusNode,
               textInputAction: TextInputAction.search,
               onSubmitted: _openUrl,
               decoration: InputDecoration(
@@ -126,7 +129,11 @@ class _FindBookScreenState extends ConsumerState<FindBookScreen> {
             if (sitesAsync.isLoading)
               const Center(child: CircularProgressIndicator())
             else if (sites.isEmpty)
-              _EmptyHint(text: '还没有站点，点「管理」添加常用书源')
+              _EmptyHint(
+                text: '还没有站点，点「管理」添加常用书源',
+                actionLabel: '添加站点',
+                onAction: () => _manageSites(context, sites),
+              )
             else
               GridView.count(
                 crossAxisCount: 4,
@@ -195,7 +202,11 @@ class _FindBookScreenState extends ConsumerState<FindBookScreen> {
             if (recentAsync.isLoading)
               const Center(child: CircularProgressIndicator())
             else if ((recentAsync.valueOrNull ?? const []).isEmpty)
-              const _EmptyHint(text: '还没有浏览记录')
+              _EmptyHint(
+                text: '还没有浏览记录',
+                actionLabel: '去搜索',
+                onAction: _searchFocusNode.requestFocus,
+              )
             else
               for (final item in recentAsync.valueOrNull!)
                 ListTile(
@@ -238,7 +249,11 @@ class _FindBookScreenState extends ConsumerState<FindBookScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _ManageSitesSheet(sites: sites),
+      builder: (context) => Padding(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: _ManageSitesSheet(sites: sites),
+      ),
     );
   }
 }
@@ -314,17 +329,32 @@ class _SiteTile extends StatelessWidget {
 
 class _EmptyHint extends StatelessWidget {
   final String text;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
-  const _EmptyHint({required this.text});
+  const _EmptyHint({
+    required this.text,
+    this.actionLabel,
+    this.onAction,
+  });
 
   @override
   Widget build(BuildContext context) {
     final c = context.appColors;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 18),
-      child: Text(text,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(text,
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12.5, color: c.inkSoft)),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 8),
+            TextButton(onPressed: onAction, child: Text(actionLabel!)),
+          ],
+        ],
+      ),
     );
   }
 }

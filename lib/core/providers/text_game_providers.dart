@@ -67,6 +67,63 @@ final textGamesProvider =
   return TextGamesNotifier(ref);
 });
 
+/// 单本作品互动页所需的最小状态。
+///
+/// 仅比较列表展示字段，避免其它作品的游戏创建/删除导致作品页无效重建。
+class NovelTextGamesState {
+  final List<TextGame> games;
+  final bool isLoading;
+  final String? error;
+
+  const NovelTextGamesState({
+    this.games = const [],
+    this.isLoading = false,
+    this.error,
+  });
+
+  static bool _sameGames(List<TextGame> left, List<TextGame> right) {
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (left[i].id != right[i].id || left[i].title != right[i].title) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is NovelTextGamesState &&
+            other.isLoading == isLoading &&
+            other.error == error &&
+            _sameGames(other.games, games);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        isLoading,
+        error,
+        Object.hashAll(games.map((g) => Object.hash(g.id, g.title))),
+      );
+}
+
+/// 按 bookshelf.id 派生作品页互动列表；只在该书游戏列表变化时通知 UI。
+final textGamesForNovelProvider =
+    Provider.autoDispose.family<NovelTextGamesState, int>(
+  (ref, novelId) {
+    final state = ref.watch(textGamesProvider);
+    final games = List<TextGame>.unmodifiable(
+      state.games.where((game) => game.sourceNovelId == novelId),
+    );
+    return NovelTextGamesState(
+      games: games,
+      isLoading: state.isLoading,
+      error: state.error,
+    );
+  },
+);
+
 /// "GM 思考"开关（游玩页显示思维链与幕后动作，SharedPreferences 持久化）
 ///
 /// 纯 UI 展示偏好：思维链不落库不进消息链，开启只影响实时过程展示，

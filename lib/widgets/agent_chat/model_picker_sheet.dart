@@ -204,31 +204,44 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
       child: Row(
         children: [
           Expanded(
-            child: InkWell(
-              onTap: () {
-                final active = ref.read(llmProvidersProvider).active;
-                if (active != null) _manualInput(active);
-              },
-              child: Row(
-                children: [
-                  Icon(Icons.edit_outlined, size: 15, color: colors.inkSoft),
-                  const SizedBox(width: 6),
-                  Text(
-                    '手动输入模型 ID…',
-                    style: TextStyle(fontSize: 12.5, color: colors.inkSoft),
-                  ),
-                ],
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: InkWell(
+                onTap: () {
+                  final active = ref.read(llmProvidersProvider).active;
+                  if (active != null) _manualInput(active);
+                },
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_outlined, size: 15, color: colors.inkSoft),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '手动输入模型 ID…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: colors.inkSoft),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          InkWell(
-            onTap: _openManagement,
-            child: Text(
-              '管理供应商 ›',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: colors.agentAccent,
-                fontWeight: FontWeight.w600,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: InkWell(
+              onTap: _openManagement,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  '管理供应商 ›',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colors.agentAccent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ),
@@ -283,10 +296,12 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
               .toList();
 
       // 搜索时：供应商名命中展示全部模型；否则仅展示命中模型；无命中整组隐藏
-      final visibleModels =
-          (query.isNotEmpty && nameMatches && matched.isEmpty && fetched.isNotEmpty)
-              ? fetched
-              : matched;
+      final visibleModels = (query.isNotEmpty &&
+              nameMatches &&
+              matched.isEmpty &&
+              fetched.isNotEmpty)
+          ? fetched
+          : matched;
       if (query.isNotEmpty && visibleModels.isEmpty && !nameMatches) continue;
 
       groups.add(_ProviderGroup(
@@ -306,6 +321,9 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
             child: Center(
               child: Text(
                 '没有匹配「$_query」的模型',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: colors.inkSoft),
               ),
             ),
@@ -341,15 +359,15 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
                         ),
                         const SizedBox(width: 8),
                         Text('正在获取模型列表…',
-                            style: TextStyle(
-                                fontSize: 12, color: colors.inkSoft)),
+                            style:
+                                TextStyle(fontSize: 12, color: colors.inkSoft)),
                       ],
                     ),
                   )
                 else if (g.allModelsEmpty) ...[
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     child: Text(
                       g.error ?? '该供应商不支持查询模型列表',
                       style: TextStyle(fontSize: 12, color: colors.inkSoft),
@@ -362,7 +380,6 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
                       child: ActionChip(
                         label: const Text('手动输入模型 ID',
                             style: TextStyle(fontSize: 11.5)),
-                        visualDensity: VisualDensity.compact,
                         onPressed: () => _manualInput(g.provider),
                       ),
                     ),
@@ -372,8 +389,8 @@ class _AgentModelPickerSheetState extends ConsumerState<AgentModelPickerSheet> {
                     _ModelRow(
                       model: m,
                       provider: g.provider,
-                      isSelected: active?.id == g.provider.id &&
-                          active?.model == m,
+                      isSelected:
+                          active?.id == g.provider.id && active?.model == m,
                       colors: colors,
                       onTap: () => _select(g.provider, m),
                     ),
@@ -446,12 +463,16 @@ class _ProviderGroupHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
       child: Row(
         children: [
-          Text(
-            provider.name,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: colors.agentAccent,
+          Flexible(
+            child: Text(
+              provider.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: colors.agentAccent,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -497,33 +518,36 @@ class _ModelRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(11),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? colors.chatButtonPrimary.withValues(alpha: 0.10)
-              : null,
-          borderRadius: BorderRadius.circular(11),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                model,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: colors.ink,
-                  fontFamily: 'JetBrainsMono',
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? colors.chatButtonPrimary.withValues(alpha: 0.10)
+                : null,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  model,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: colors.ink,
+                    fontFamily: 'JetBrainsMono',
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
-            ),
-            if (isSelected)
-              Icon(Icons.check_circle,
-                  size: 17, color: colors.chatButtonPrimary),
-          ],
+              if (isSelected)
+                Icon(Icons.check_circle,
+                    size: 17, color: colors.chatButtonPrimary),
+            ],
+          ),
         ),
       ),
     );

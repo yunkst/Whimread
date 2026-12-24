@@ -179,7 +179,8 @@ class _ScenarioMenu extends ConsumerWidget {
             PopupMenuItem(
               value: s.id,
               child: Row(children: [
-                Icon(AgentIcons.quill, size: 16, color: colors.chatButtonPrimary),
+                Icon(AgentIcons.quill,
+                    size: 16, color: colors.chatButtonPrimary),
                 const SizedBox(width: 8),
                 Expanded(child: Text(s.displayName)),
                 if (s.id == currentId)
@@ -240,22 +241,25 @@ class _ContextLine extends ConsumerWidget {
     final Widget chip = InkWell(
       // 未选小说时显示"点击选择"提示；已选小说时仍可点开换书（picker 既可选也可切换）。
       onTap: () => _showNovelPicker(context, ref),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [
-          Icon(AgentIcons.book, size: 13, color: colors.chatButtonPrimary),
-          const SizedBox(width: 5),
-          Expanded(
-            child: Text(
-              label.toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 11,
-                  color: hasNovel ? colors.inkSoft : colors.chatHintText),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(children: [
+            Icon(AgentIcons.book, size: 13, color: colors.chatButtonPrimary),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                label.toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 11,
+                    color: hasNovel ? colors.inkSoft : colors.chatHintText),
+              ),
             ),
-          ),
-        ]),
+          ]),
+        ),
       ),
     );
 

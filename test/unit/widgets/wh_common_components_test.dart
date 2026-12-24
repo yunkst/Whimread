@@ -39,12 +39,12 @@ void main() {
       expect(taps, 0);
     });
 
-    testWidgets('WhButtonSm 紧凑高度 36', (tester) async {
+    testWidgets('WhButtonSm 紧凑视觉但保持 48dp 触控高度', (tester) async {
       await tester.pumpWidget(_host(
         WhButtonSm(label: '取消'),
       ));
       final Size size = tester.getSize(find.byType(WhButtonSm));
-      expect(size.height, 36);
+      expect(size.height, greaterThanOrEqualTo(48));
     });
   });
 

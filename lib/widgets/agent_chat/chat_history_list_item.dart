@@ -48,10 +48,14 @@ class ChatHistoryListItem extends ConsumerWidget {
       ),
       subtitle: Row(
         children: [
-          Text(
-            FormatUtils.formatDateTimeShort(session.updatedAt),
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
+          Flexible(
+            child: Text(
+              FormatUtils.formatDateTimeShort(session.updatedAt),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.outline),
+            ),
           ),
           if (isRunning) ...[
             const SizedBox(width: 8),
@@ -72,6 +76,7 @@ class ChatHistoryListItem extends ConsumerWidget {
         ],
       ),
       trailing: PopupMenuButton<String>(
+        tooltip: '会话操作',
         icon: const Icon(Icons.more_vert, size: 20),
         onSelected: (action) async {
           switch (action) {
@@ -81,7 +86,9 @@ class ChatHistoryListItem extends ConsumerWidget {
             case 'delete':
               final confirmed = await _confirmDelete(context);
               if (confirmed) {
-                await ref.read(chatSessionRepositoryProvider).deleteSession(session.id!);
+                await ref
+                    .read(chatSessionRepositoryProvider)
+                    .deleteSession(session.id!);
                 ref.invalidate(chatSessionsByScenarioProvider(scenarioId));
               }
               break;
@@ -118,7 +125,9 @@ class ChatHistoryListItem extends ConsumerWidget {
       confirmText: '保存',
     );
     if (result != null && result.isNotEmpty && result != session.title) {
-      await ref.read(chatSessionRepositoryProvider).renameSession(session.id!, result);
+      await ref
+          .read(chatSessionRepositoryProvider)
+          .renameSession(session.id!, result);
       ref.invalidate(chatSessionsByScenarioProvider(scenarioId));
     }
   }
@@ -135,7 +144,8 @@ class ChatHistoryListItem extends ConsumerWidget {
             child: const Text('取消'),
           ),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: context.appColors.error),
+            style:
+                TextButton.styleFrom(foregroundColor: context.appColors.error),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),

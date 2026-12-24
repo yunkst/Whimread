@@ -12,6 +12,7 @@ import '../../core/constants/app_spacing.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/reader_palette.dart';
+import '../../utils/haptic_feedback.dart';
 import '../../models/reader_display_settings.dart';
 import '../common/wh_button.dart';
 
@@ -75,30 +76,31 @@ Future<void> showReaderSettingsSheet({
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('阅读设置',
-                                style: AppTypography.head
-                                    .copyWith(color: c.ink)),
+                                style:
+                                    AppTypography.head.copyWith(color: c.ink)),
                             const SizedBox(height: 2),
                             Text(
-                              hasOverride
-                                  ? '仅这本书 · 即改即生效'
-                                  : '默认设置 · 新书沿用',
-                              style: AppTypography.caption
-                                  .copyWith(color: c.ink3),
+                              hasOverride ? '仅这本书 · 即改即生效' : '默认设置 · 新书沿用',
+                              style:
+                                  AppTypography.caption.copyWith(color: c.ink3),
                             ),
                           ],
                         ),
                       ),
-                      Material(
-                        color: c.surface2,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => Navigator.of(sheetContext).maybePop(),
-                          child: SizedBox(
-                            width: 30,
-                            height: 30,
-                            child: Icon(Icons.close_rounded,
-                                size: 16, color: c.ink2),
+                      Tooltip(
+                        message: '关闭阅读设置',
+                        child: Material(
+                          color: c.surface2,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => Navigator.of(sheetContext).maybePop(),
+                            child: SizedBox(
+                              width: 30,
+                              height: 30,
+                              child: Icon(Icons.close_rounded,
+                                  size: 16, color: c.ink2),
+                            ),
                           ),
                         ),
                       ),
@@ -199,7 +201,9 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
         widget.settings != old.settings && widget.settings != _settings) {
       _settings = widget.settings;
     }
-    if (widget.scrollSpeed != old.scrollSpeed) _scrollSpeed = widget.scrollSpeed;
+    if (widget.scrollSpeed != old.scrollSpeed) {
+      _scrollSpeed = widget.scrollSpeed;
+    }
     if (widget.textBrightness != old.textBrightness) {
       _textBrightness = widget.textBrightness;
     }
@@ -245,8 +249,11 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           child: Row(
             children: [
-              for (final (int i, String name)
-                  in const [(0, '字体'), (1, '版式'), (2, '翻页')])
+              for (final (int i, String name) in const [
+                (0, '字体'),
+                (1, '版式'),
+                (2, '翻页')
+              ])
                 Expanded(
                   child: GestureDetector(
                     onTap: () => setState(() => _tab = i),
@@ -260,8 +267,7 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                       child: Text(name,
                           style: AppTypography.label.copyWith(
                               fontSize: 12.5,
-                              color:
-                                  _tab == i ? c.surface : c.ink2)),
+                              color: _tab == i ? c.surface : c.ink2)),
                     ),
                   ),
                 ),
@@ -432,8 +438,7 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                         Text(bg.displayName,
                             style: TextStyle(
                                 fontSize: 10,
-                                color:
-                                    _s.background == bg ? c.ink : c.ink3)),
+                                color: _s.background == bg ? c.ink : c.ink3)),
                       ],
                     ),
                   ),
@@ -514,9 +519,7 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
             activeColor: c.accent2,
             onChanged: _setScrollSpeed,
           ),
-          _label('文字亮度',
-              detail: '${(_textBrightness * 100).round()}%',
-              c: c),
+          _label('文字亮度', detail: '${(_textBrightness * 100).round()}%', c: c),
           Slider(
             value: _textBrightness.clamp(0.0, 1.0),
             min: 0.0,
@@ -607,9 +610,7 @@ class _RoundBtn extends StatelessWidget {
           child: Center(
             child: Text(glyph,
                 style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: ink)),
+                    fontSize: 16, fontWeight: FontWeight.w600, color: ink)),
           ),
         ),
       ),
@@ -776,7 +777,10 @@ class _SwitchRow extends StatelessWidget {
           ),
           Switch(
             value: value,
-            onChanged: onChanged,
+            onChanged: (next) {
+              triggerHapticTap();
+              onChanged(next);
+            },
             activeThumbColor: c.ink,
           ),
         ],

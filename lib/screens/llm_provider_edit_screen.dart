@@ -162,9 +162,8 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
     final existing = widget.existing;
     final now = DateTime.now();
     final repo = ref.read(llmConfigRepositoryProvider);
-    final nextOrder = existing == null
-        ? await repo.getNextSortOrder()
-        : existing.sortOrder;
+    final nextOrder =
+        existing == null ? await repo.getNextSortOrder() : existing.sortOrder;
     final config = LlmProviderConfig(
       id: existing?.id,
       name: name,
@@ -258,10 +257,9 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(
-                _saving
-                    ? '保存中…'
-                    : (_isEdit ? '保存修改' : '保存并设为当前'),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                _saving ? '保存中…' : (_isEdit ? '保存修改' : '保存并设为当前'),
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
               ),
             ),
           ),
@@ -284,8 +282,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
+          Text(label, style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
           const SizedBox(height: 6),
           TextField(
             controller: controller,
@@ -311,8 +308,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
           ),
           if (helper != null) ...[
             const SizedBox(height: 5),
-            Text(helper,
-                style: TextStyle(fontSize: 11, color: colors.inkSoft)),
+            Text(helper, style: TextStyle(fontSize: 11, color: colors.inkSoft)),
           ],
         ],
       ),
@@ -331,7 +327,8 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
                   style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
               const Spacer(),
               if (_isEdit)
-                Text('已保存', style: TextStyle(fontSize: 11, color: colors.inkSoft)),
+                Text('已保存',
+                    style: TextStyle(fontSize: 11, color: colors.inkSoft)),
             ],
           ),
           const SizedBox(height: 6),
@@ -359,7 +356,9 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
               suffixIcon: IconButton(
                 tooltip: _obscureKey ? '显示 Key' : '隐藏 Key',
                 icon: Icon(
-                  _obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  _obscureKey
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
                   size: 18,
                 ),
                 onPressed: () => setState(() => _obscureKey = !_obscureKey),
@@ -382,8 +381,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('默认模型',
-              style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
+          Text('默认模型', style: TextStyle(fontSize: 12.5, color: colors.inkSoft)),
           const SizedBox(height: 6),
           Row(
             children: [
@@ -444,7 +442,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
                       style: const TextStyle(
                           fontSize: 11, fontFamily: 'JetBrainsMono'),
                     ),
-                    visualDensity: VisualDensity.compact,
+                    visualDensity: VisualDensity.standard,
                     onPressed: () => setState(() {
                       _modelController.text = m;
                     }),

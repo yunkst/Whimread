@@ -100,11 +100,17 @@ class _NovelCoverState extends State<NovelCover> {
   Widget _networkImage(double width, double height) {
     final url = _coverUrl;
     if (url == null) return _programmaticFallback();
+    final decodeWidth =
+        (width * MediaQuery.devicePixelRatioOf(context)).round();
     return Image.network(
       url,
       fit: BoxFit.cover,
       width: width,
       height: height,
+      cacheWidth: decodeWidth,
+      cacheHeight: (decodeWidth * height / width).round(),
+      gaplessPlayback: true,
+      semanticLabel: '${widget.novel.title}的封面',
       errorBuilder: (_, __, ___) {
         // 加载失败，下一帧切到程序化封面
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -171,6 +177,8 @@ class _NovelCoverState extends State<NovelCover> {
 
     final width = widget.width;
     final height = width * 4 / 3;
+    final decodeWidth =
+        (width * MediaQuery.devicePixelRatioOf(context)).round();
 
     // 缓存未命中走网络加载（成功后异步回写缓存）；无 coverUrl 由
     // _networkImage 内部回退程序化封面
@@ -180,6 +188,10 @@ class _NovelCoverState extends State<NovelCover> {
             fit: BoxFit.cover,
             width: width,
             height: height,
+            cacheWidth: decodeWidth,
+            cacheHeight: (decodeWidth * height / width).round(),
+            gaplessPlayback: true,
+            semanticLabel: '${widget.novel.title}的封面',
             errorBuilder: (_, __, ___) => _networkImage(width, height),
           )
         : _networkImage(width, height);
@@ -321,14 +333,22 @@ class _CoverPalette {
   }
 
   static const _palettes = <_CoverPalette>[
-    _CoverPalette(Color(0xFF0E1F22), Color(0xFF2E5C4E), Color(0xFF1A2A2A)), // 青墨
-    _CoverPalette(Color(0xFF0A1428), Color(0xFF244B8A), Color(0xFF142444)), // 墨蓝
-    _CoverPalette(Color(0xFF1F0A0A), Color(0xFF7A2424), Color(0xFF3A1414)), // 暗红
-    _CoverPalette(Color(0xFF140A1F), Color(0xFF4A2E6E), Color(0xFF2A1A3A)), // 深紫
-    _CoverPalette(Color(0xFF1F160A), Color(0xFF8A6624), Color(0xFF3A2A14)), // 金棕
-    _CoverPalette(Color(0xFF0F1620), Color(0xFF3E5474), Color(0xFF1F2A3A)), // 冷灰
-    _CoverPalette(Color(0xFF0E1A0E), Color(0xFF2E5C3A), Color(0xFF1A2E1A)), // 苔绿
-    _CoverPalette(Color(0xFF1A0E0E), Color(0xFF8A2E2E), Color(0xFF3A1818)), // 朱砂
+    _CoverPalette(
+        Color(0xFF0E1F22), Color(0xFF2E5C4E), Color(0xFF1A2A2A)), // 青墨
+    _CoverPalette(
+        Color(0xFF0A1428), Color(0xFF244B8A), Color(0xFF142444)), // 墨蓝
+    _CoverPalette(
+        Color(0xFF1F0A0A), Color(0xFF7A2424), Color(0xFF3A1414)), // 暗红
+    _CoverPalette(
+        Color(0xFF140A1F), Color(0xFF4A2E6E), Color(0xFF2A1A3A)), // 深紫
+    _CoverPalette(
+        Color(0xFF1F160A), Color(0xFF8A6624), Color(0xFF3A2A14)), // 金棕
+    _CoverPalette(
+        Color(0xFF0F1620), Color(0xFF3E5474), Color(0xFF1F2A3A)), // 冷灰
+    _CoverPalette(
+        Color(0xFF0E1A0E), Color(0xFF2E5C3A), Color(0xFF1A2E1A)), // 苔绿
+    _CoverPalette(
+        Color(0xFF1A0E0E), Color(0xFF8A2E2E), Color(0xFF3A1818)), // 朱砂
   ];
 }
 
@@ -371,8 +391,7 @@ class _ProgrammaticCoverPainter extends CustomPainter {
         s.replaceFirst(RegExp(r'^第[一二三四五六七八九十百千零\d]+章?\s*'), '');
     String stripMeta(String s) => s.replaceAll(RegExp(r'[第章卷]'), '');
 
-    String toChars(String s) =>
-        String.fromCharCodes(s.runes); // 代理对友好
+    String toChars(String s) => String.fromCharCodes(s.runes); // 代理对友好
 
     final cleaned = stripMeta(stripPrefix(t));
     final chars = toChars(cleaned).split('');
@@ -401,7 +420,8 @@ class _ProgrammaticCoverPainter extends CustomPainter {
           height: isSingle ? 1.0 : 1.25,
           letterSpacing: isSingle ? 0 : 2,
           shadows: const [
-            Shadow(color: Color(0x80000000), blurRadius: 6, offset: Offset(0, 2)),
+            Shadow(
+                color: Color(0x80000000), blurRadius: 6, offset: Offset(0, 2)),
           ],
         ),
       ),

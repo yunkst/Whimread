@@ -14,6 +14,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/navigation/app_navigation.dart';
 import '../core/providers/side_story_mutation_provider.dart';
 import '../core/providers/side_story_providers.dart';
 import '../core/theme/app_colors.dart';
@@ -21,7 +22,6 @@ import '../core/theme/app_typography.dart';
 import '../models/chapter.dart';
 import '../models/novel.dart';
 import '../models/side_story_summary.dart';
-import '../screens/book_page_screen.dart';
 import '../utils/error_helper.dart';
 import '../utils/toast_utils.dart';
 import '../widgets/common/confirm_dialog.dart';
@@ -404,14 +404,7 @@ class _SideStoryCard extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => BookPageScreen(novel: novel),
-            ),
-          );
-        },
+        onTap: () => pushBookPage(context, novel),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           child: Row(
@@ -424,14 +417,17 @@ class _SideStoryCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(6),
                   color: context.appColors.agentAccent,
-                  boxShadow: const [
-                    BoxShadow(blurRadius: 5, color: Colors.black26),
+                  boxShadow: [
+                    BoxShadow(
+                      blurRadius: 5,
+                      color: context.appColors.avatarShadow,
+                    ),
                   ],
                 ),
                 child: Text(
                   novel.title.isEmpty ? '番' : novel.title.characters.first,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: context.appColors.surface,
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
                   ),

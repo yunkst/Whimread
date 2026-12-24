@@ -148,12 +148,10 @@ AgentStatus _withErrorActions(
     message,
     actionLabel: hasPrimary ? primaryLabel : null,
     onAction: hasPrimary ? onPrimary : null,
-    secondaryLabel: secondaryLabel != null && onSecondary != null
-        ? secondaryLabel
-        : null,
-    onSecondaryAction: secondaryLabel != null && onSecondary != null
-        ? onSecondary
-        : null,
+    secondaryLabel:
+        secondaryLabel != null && onSecondary != null ? secondaryLabel : null,
+    onSecondaryAction:
+        secondaryLabel != null && onSecondary != null ? onSecondary : null,
   );
 }
 
@@ -278,14 +276,18 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(status.message,
-                    style: TextStyle(fontSize: 11.5, color: colors.ink)),
+                    style: TextStyle(fontSize: 11.5, color: colors.ink),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
                 if (status.detail != null) ...[
                   const SizedBox(height: 1),
                   Text(status.detail!,
                       style: TextStyle(
                           fontSize: 10.5,
                           color: colors.chatHintText,
-                          fontFamily: 'JetBrainsMono')),
+                          fontFamily: 'JetBrainsMono'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
                 ],
               ],
             ),
@@ -325,26 +327,35 @@ class _AgentStatusStripState extends ConsumerState<AgentStatusStrip> {
             const SizedBox(width: 8),
             Tooltip(
               message: '停止生成',
-              child: GestureDetector(
+              child: Semantics(
+                button: true,
+                label: '停止生成',
                 onTap: widget.onStop,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: colors.error.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(AgentIcons.stop, size: 11, color: colors.error),
-                      const SizedBox(width: 3),
-                      Text('停止',
-                          style: TextStyle(
-                              fontSize: 10.5,
-                              color: colors.error,
-                              fontWeight: FontWeight.w600)),
-                    ],
+                excludeSemantics: true,
+                child: GestureDetector(
+                  onTap: widget.onStop,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: colors.error.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(AgentIcons.stop, size: 11, color: colors.error),
+                          const SizedBox(width: 3),
+                          Text('停止',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: colors.error,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -371,21 +382,33 @@ class _StripButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final colors = context.appColors;
+    return Semantics(
+      button: true,
+      label: label,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: filled ? color : Colors.transparent,
-          border: filled ? null : Border.all(color: color.withValues(alpha: 0.6)),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10.5,
-            color: filled ? Colors.white : color,
-            fontWeight: FontWeight.w600,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: filled ? color : colors.ink.withValues(alpha: 0),
+              border: filled
+                  ? null
+                  : Border.all(color: color.withValues(alpha: 0.6)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: filled ? colors.onSemantic : color,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ),
       ),

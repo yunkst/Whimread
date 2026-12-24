@@ -45,6 +45,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     return PopScope(
       canPop: !_isDownloading && !_isDownloadComplete && !_isInstalling,
       child: AlertDialog(
+        scrollable: true,
         title: Row(
           children: [
             Icon(
@@ -58,11 +59,11 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             ),
           ],
         ),
-        content: SizedBox(
-          width: 300,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // 版本信息
               Text(

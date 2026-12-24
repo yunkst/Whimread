@@ -40,7 +40,8 @@ class AgentFloatingButton extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<AgentFloatingButton> createState() => _AgentFloatingButtonState();
+  ConsumerState<AgentFloatingButton> createState() =>
+      _AgentFloatingButtonState();
 }
 
 class _AgentFloatingButtonState extends ConsumerState<AgentFloatingButton> {
@@ -64,71 +65,80 @@ class _AgentFloatingButtonState extends ConsumerState<AgentFloatingButton> {
         Positioned(
           left: _x,
           bottom: _y,
-          child: GestureDetector(
-            onPanStart: (details) {
-              _isDragging = true;
-              _dragStart = details.globalPosition;
-              _startX = _x;
-              _startY = _y;
-            },
-            onPanUpdate: (details) {
-              if (!_isDragging) return;
-              final dx = details.globalPosition.dx - _dragStart.dx;
-              final dy = details.globalPosition.dy - _dragStart.dy;
+          child: Tooltip(
+            message: widget.overrideOnTap != null ? '打开写作助手' : '打开 AI 助手',
+            child: Semantics(
+              button: true,
+              label: widget.overrideOnTap != null ? '打开写作助手' : '打开 AI 助手',
+              onTap: _handleTap,
+              excludeSemantics: true,
+              child: GestureDetector(
+                onPanStart: (details) {
+                  _isDragging = true;
+                  _dragStart = details.globalPosition;
+                  _startX = _x;
+                  _startY = _y;
+                },
+                onPanUpdate: (details) {
+                  if (!_isDragging) return;
+                  final dx = details.globalPosition.dx - _dragStart.dx;
+                  final dy = details.globalPosition.dy - _dragStart.dy;
 
-              setState(() {
-                _x = (_startX + dx).clamp(0.0, screenSize.width - 56);
-                _y = (_startY - dy).clamp(0.0, screenSize.height - 56);
-              });
-            },
-            onPanEnd: (details) {
-              final dx = (_x - _startX).abs();
-              final dy = (_y - _startY).abs();
+                  setState(() {
+                    _x = (_startX + dx).clamp(0.0, screenSize.width - 56);
+                    _y = (_startY - dy).clamp(0.0, screenSize.height - 56);
+                  });
+                },
+                onPanEnd: (details) {
+                  final dx = (_x - _startX).abs();
+                  final dy = (_y - _startY).abs();
 
-              if (dx < 5 && dy < 5) {
-                _handleTap();
-              }
+                  if (dx < 5 && dy < 5) {
+                    _handleTap();
+                  }
 
-              _isDragging = false;
+                  _isDragging = false;
 
-              setState(() {
-                if (_x < screenSize.width / 2) {
-                  _x = 16.0;
-                } else {
-                  _x = screenSize.width - 56;
-                }
-              });
-            },
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    appColors.agentAccent,
-                    appColors.chatButtonPrimary,
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: appColors.agentAccent.withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: widget.overrideChild ??
-                    Icon(
-                      Icons.auto_awesome,
-                      color: appColors.agentOnBrand,
-                      size: 24,
+                  setState(() {
+                    if (_x < screenSize.width / 2) {
+                      _x = 16.0;
+                    } else {
+                      _x = screenSize.width - 56;
+                    }
+                  });
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        appColors.agentAccent,
+                        appColors.chatButtonPrimary,
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: appColors.agentAccent.withValues(alpha: 0.3),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: appColors.ink.withValues(alpha: 0),
+                    child: widget.overrideChild ??
+                        Icon(
+                          Icons.auto_awesome,
+                          color: appColors.agentOnBrand,
+                          size: 24,
+                        ),
+                  ),
+                ),
               ),
             ),
           ),

@@ -56,8 +56,7 @@ class SideStoryEntryCard extends ConsumerStatefulWidget {
   const SideStoryEntryCard({super.key, required this.data});
 
   @override
-  ConsumerState<SideStoryEntryCard> createState() =>
-      _SideStoryEntryCardState();
+  ConsumerState<SideStoryEntryCard> createState() => _SideStoryEntryCardState();
 }
 
 class _SideStoryEntryCardState extends ConsumerState<SideStoryEntryCard> {
@@ -153,8 +152,8 @@ class _SideStoryEntryCardState extends ConsumerState<SideStoryEntryCard> {
                 ),
                 child: Text(
                   _opening ? '打开中…' : '去阅读',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: context.appColors.onSemantic,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),

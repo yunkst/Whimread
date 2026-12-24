@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,24 +7,12 @@ import '../core/providers/service_providers.dart';
 import '../services/bug_report_service.dart';
 import '../services/logger_service.dart';
 import '../core/theme/app_colors.dart';
-import '../core/theme/app_typography.dart';
 import '../core/theme/log_level_colors.dart';
 import '../utils/toast_utils.dart';
 import '../widgets/common/common_widgets.dart';
 import '../widgets/common/library_app_bar.dart';
-
-/// "全部级别" / "全部分类" 菜单项的 sentinel。
-///
-/// 之所以需要它：Flutter 的 PopupMenuItem 对 value:null 故意跳过点击
-/// （"If itemBuilder returns an item with a null value, the item will not be
-/// selectable."），点 null 不会触发 onSelected。我们用 const Object() 作为
-/// 不可点击之外的另一个稳定值，绕过这条限制，onSelected 里再用 identical
-/// 判别还原成"不过滤"。
-const Object _kNoFilterSentinel = Object();
-
-/// 把菜单回调里的 sentinel 解码回 nullable 过滤值（sentinel → null）。
-T? _decodeNoFilter<T>(Object? value) =>
-    identical(value, _kNoFilterSentinel) ? null : value as T?;
+import '../widgets/log_viewer/log_viewer_content.dart';
+import '../widgets/log_viewer/log_viewer_toolbar.dart';
 
 /// 日志查看页面
 ///
@@ -45,8 +35,13 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
   /// 搜索关键词
   String _searchQuery = '';
 
-  /// 当前显示的日志列表
-  late List<LogEntry> _displayedLogs;
+  /// 内存日志快照；新增日志时只过滤增量，不重滤全量。
+  List<LogEntry> _allLogs = const [];
+  List<LogEntry> _displayedLogs = const [];
+  bool _isLoading = true;
+  Object? _loadError;
+  Timer? _refreshDebounce;
+  Timer? _filterDebounce;
 
   /// 是否正在导出
   bool _isExporting = false;
@@ -54,57 +49,129 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
   @override
   void initState() {
     super.initState();
-    _loadLogs();
-    // 监听日志变化
     LoggerService.logChangeNotifier.addListener(_onLogChanged);
+    _reloadLogs();
   }
 
   @override
   void dispose() {
-    // 移除监听器
+    _refreshDebounce?.cancel();
+    _filterDebounce?.cancel();
     LoggerService.logChangeNotifier.removeListener(_onLogChanged);
     super.dispose();
   }
 
-  /// 日志变化回调
+  /// 高频日志按帧节流；存储读取与过滤均不在 setState 闭包内执行。
   void _onLogChanged() {
-    // 当日志发生变化时重新加载
-    if (mounted) {
-      setState(() {
-        _loadLogs();
-      });
+    _refreshDebounce?.cancel();
+    _refreshDebounce = Timer(const Duration(milliseconds: 32), _syncLogs);
+  }
+
+  LogEntry? _lastFilteredLog;
+  LogLevel? _lastLevel;
+  LogCategory? _lastCategory;
+  String _lastQuery = '';
+
+  bool _matches(LogEntry log) {
+    if (_selectedLevel != null && log.level != _selectedLevel) return false;
+    if (_selectedCategory != null && log.category != _selectedCategory) {
+      return false;
+    }
+    final query = _searchQuery.trim().toLowerCase();
+    if (query.isEmpty) return true;
+    return log.message.toLowerCase().contains(query) ||
+        log.tags.any((tag) => tag.toLowerCase().contains(query));
+  }
+
+  /// 仅追加匹配的新日志；清空、队列淘汰或快照不连续时安全回退全量过滤。
+  void _syncLogs() {
+    if (!mounted) return;
+    try {
+      final logs = ref.read(loggerServiceProvider).getLogs();
+      List<LogEntry>? next;
+      final filterUnchanged = _lastLevel == _selectedLevel &&
+          _lastCategory == _selectedCategory &&
+          _lastQuery == _searchQuery;
+      final canAppend = filterUnchanged &&
+          identical(_displayedLogs.isEmpty ? null : _displayedLogs.last,
+              _lastFilteredLog) &&
+          _allLogs.isNotEmpty &&
+          logs.length >= _allLogs.length &&
+          identical(logs.first, _allLogs.first) &&
+          identical(logs[_allLogs.length - 1], _allLogs.last);
+      var appended = false;
+      if (canAppend) {
+        // 只处理新增条目；未命中当前筛选时不触发重建。
+        final additions = logs.sublist(_allLogs.length).where(_matches);
+        if (additions.isNotEmpty) {
+          _displayedLogs.addAll(additions);
+          appended = true;
+        }
+      } else {
+        next = logs.where(_matches).toList(growable: true);
+      }
+      _allLogs = logs;
+      _lastLevel = _selectedLevel;
+      _lastCategory = _selectedCategory;
+      _lastQuery = _searchQuery;
+      _lastFilteredLog = _displayedLogs.isEmpty ? null : _displayedLogs.last;
+      _loadError = null;
+      if (_isLoading || (next != null && !_sameLogs(next, _displayedLogs))) {
+        setState(() {
+          _isLoading = false;
+          if (next != null) _displayedLogs = next;
+        });
+      } else if (canAppend && appended) {
+        setState(() {});
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadError = e;
+        });
+      }
     }
   }
 
-  /// 从LoggerService加载日志
-  void _loadLogs() {
-    final loggerService = ref.read(loggerServiceProvider);
-    List<LogEntry> logs;
+  bool _sameLogs(List<LogEntry> a, List<LogEntry> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
 
-    if (_searchQuery.isNotEmpty) {
-      // 搜索模式
-      logs = loggerService.searchLogs(
-        _searchQuery,
-        category: _selectedCategory,
-      );
-      if (_selectedLevel != null) {
-        logs = logs.where((log) => log.level == _selectedLevel).toList();
-      }
-    } else if (_selectedLevel != null && _selectedCategory != null) {
-      // 同时按级别和分类过滤
-      logs = loggerService
-          .getLogsByCategory(_selectedCategory!)
-          .where((log) => log.level == _selectedLevel)
-          .toList();
-    } else if (_selectedLevel != null) {
-      logs = loggerService.getLogsByLevel(_selectedLevel);
-    } else if (_selectedCategory != null) {
-      logs = loggerService.getLogsByCategory(_selectedCategory!);
-    } else {
-      logs = loggerService.getLogs();
+  Future<void> _reloadLogs() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    // 让 loading 至少渲染一帧，再读取快照（保留本地同步存储接口）。
+    await Future<void>.delayed(Duration.zero);
+    _syncLogs();
+  }
+
+  /// 搜索防抖；级别/分类切换立即生效，避免额外等待。
+  void _scheduleFilterApply({bool debounce = false}) {
+    _filterDebounce?.cancel();
+    void apply() {
+      if (!mounted) return;
+      setState(() {});
+      _syncLogs();
     }
 
-    _displayedLogs = logs;
+    if (debounce) {
+      _filterDebounce = Timer(const Duration(milliseconds: 200), apply);
+    } else {
+      apply();
+    }
+  }
+
+  void _queueSearch(String value) {
+    _searchQuery = value.trim();
+    _scheduleFilterApply(debounce: true);
   }
 
   /// 判断是否有活跃的过滤器
@@ -115,12 +182,36 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
 
   /// 清除所有过滤器
   void _clearFilters() {
-    setState(() {
-      _selectedLevel = null;
-      _selectedCategory = null;
-      _searchQuery = '';
-      _loadLogs();
-    });
+    _filterDebounce?.cancel();
+    _selectedLevel = null;
+    _selectedCategory = null;
+    _searchQuery = '';
+    _scheduleFilterApply();
+  }
+
+  void _selectLevel(LogLevel? level) {
+    _selectedLevel = level;
+    _scheduleFilterApply();
+  }
+
+  void _selectCategory(LogCategory? category) {
+    _selectedCategory = category;
+    _scheduleFilterApply();
+  }
+
+  void _clearLevel() {
+    _selectedLevel = null;
+    _scheduleFilterApply();
+  }
+
+  void _clearCategory() {
+    _selectedCategory = null;
+    _scheduleFilterApply();
+  }
+
+  void _clearSearch() {
+    _searchQuery = '';
+    _scheduleFilterApply();
   }
 
   /// 复制所有日志到剪贴板
@@ -162,8 +253,7 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
             children: [
               const Text('把下面的文件发给开发者即可定位问题：'),
               const SizedBox(height: 8),
-              SelectableText(file.path,
-                  style: const TextStyle(fontSize: 12)),
+              SelectableText(file.path, style: const TextStyle(fontSize: 12)),
             ],
           ),
           actions: [
@@ -233,9 +323,8 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
     if (confirmed == true && mounted) {
       await ref.read(loggerServiceProvider).clearLogs();
       if (!mounted) return;
-      setState(() {
-        _loadLogs();
-      });
+      _refreshDebounce?.cancel();
+      _scheduleFilterApply();
       ToastUtils.showSuccess('日志已清空');
     }
   }
@@ -244,406 +333,61 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
   Color _getLevelColor(LogLevel level) =>
       LogLevelColors.levelColor(level, context.appColors);
 
-  /// 获取日志分类的颜色
-  Color _getCategoryColor(LogCategory category) =>
-      LogLevelColors.categoryColor(category);
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: LibraryAppBar(
         title: '应用日志',
-        actions: _buildAppBarActions(),
+        actions: buildLogViewerAppBarActions(
+          appColors: context.appColors,
+          isExporting: _isExporting,
+          onSearch: _showSearchDialog,
+          onExportProblemReport: _exportProblemReport,
+          onLevelChanged: _selectLevel,
+          onCategoryChanged: _selectCategory,
+          onExportLogs: _exportLogs,
+          onCopyAllLogs: _copyAllLogs,
+          onClearLogs: _clearLogs,
+        ),
       ),
-      body: _displayedLogs.isEmpty
-          ? _buildEmptyView()
-          : Column(
-              children: [
-                // 过滤状态提示
-                if (_hasActiveFilter) _buildFilterBar(),
-                // 日志列表
-                Expanded(child: _buildLogList()),
-              ],
-            ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════
-  // AppBar 动作按钮
-  // ═══════════════════════════════════════════════════════════════
-
-  /// AppBar 右侧动作按钮组：搜索 / 分类过滤 / 级别过滤 / 导出 / 复制 / 清空。
-  List<Widget> _buildAppBarActions() {
-    return [
-      // 搜索按钮
-      IconButton(
-        icon: const Icon(Icons.search),
-        onPressed: _showSearchDialog,
-        tooltip: '搜索日志',
-      ),
-      // 问题报告按钮（bug 闭环取证：通用日志 + LLM 调用 + 版本合一）
-      IconButton(
-        icon: const Icon(Icons.bug_report_outlined),
-        onPressed: _exportProblemReport,
-        tooltip: '导出问题报告',
-      ),
-      // 分类过滤按钮
-      _buildCategoryFilterButton(),
-      // 级别过滤按钮
-      _buildLevelFilterButton(),
-      // 导出按钮
-      IconButton(
-        icon: _isExporting
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.file_download),
-        onPressed: _isExporting ? null : _exportLogs,
-        tooltip: '导出日志文件',
-      ),
-      // 复制按钮
-      IconButton(
-        icon: const Icon(Icons.copy),
-        onPressed: _copyAllLogs,
-        tooltip: '复制全部日志',
-      ),
-      // 清空按钮
-      IconButton(
-        icon: const Icon(Icons.delete_outline),
-        onPressed: _clearLogs,
-        tooltip: '清空日志',
-      ),
-    ];
-  }
-
-  /// 分类过滤按钮：弹出「全部分类 + 各分类」菜单。
-  Widget _buildCategoryFilterButton() {
-    return PopupMenuButton<Object?>(
-      icon: const Icon(Icons.category_outlined),
-      tooltip: '按分类过滤',
-      onSelected: (value) {
-        setState(() {
-          _selectedCategory = _decodeNoFilter<LogCategory>(value);
-          _loadLogs();
-        });
-      },
-      itemBuilder: (context) => _buildCategoryMenuItems(),
-    );
-  }
-
-  /// 级别过滤按钮：弹出「全部级别 + 各级别」菜单。
-  Widget _buildLevelFilterButton() {
-    return PopupMenuButton<Object?>(
-      icon: const Icon(Icons.filter_list),
-      tooltip: '按级别过滤',
-      onSelected: (value) {
-        setState(() {
-          _selectedLevel = _decodeNoFilter<LogLevel>(value);
-          _loadLogs();
-        });
-      },
-      itemBuilder: (context) => _buildLevelMenuItems(),
-    );
-  }
-
-  /// 分类过滤菜单项（数据驱动构造）：「全部分类」sentinel 项 + 分隔线 +
-  /// 各分类（色点 + 名称）。
-  List<PopupMenuEntry<Object?>> _buildCategoryMenuItems() {
-    return [
-      const PopupMenuItem<Object?>(
-        value: _kNoFilterSentinel,
-        child: Text('全部分类'),
-      ),
-      const PopupMenuDivider(),
-      ...LogCategory.values.map(
-        (category) => PopupMenuItem<Object?>(
-          value: category,
-          child: Row(
-            children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: _getCategoryColor(category),
-                  shape: BoxShape.circle,
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+              ? LogViewerErrorView(error: _loadError!, onRetry: _reloadLogs)
+              : Column(
+                  children: [
+                    // 过滤状态提示
+                    if (_hasActiveFilter)
+                      LogViewerFilterBar(
+                        selectedLevel: _selectedLevel,
+                        selectedCategory: _selectedCategory,
+                        searchQuery: _searchQuery,
+                        resultCount: _displayedLogs.length,
+                        onClearAll: _clearFilters,
+                        onClearLevel: _clearLevel,
+                        onClearCategory: _clearCategory,
+                        onClearSearch: _clearSearch,
+                      ),
+                    // 日志列表（含空态引导）
+                    Expanded(child: _buildLogList()),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(category.label),
-            ],
-          ),
-        ),
-      ),
-    ];
-  }
-
-  /// 级别过滤菜单项（数据驱动构造）：「全部级别」sentinel 项 + 分隔线 +
-  /// 各级别（彩色图标 + 名称）。
-  List<PopupMenuEntry<Object?>> _buildLevelMenuItems() {
-    return [
-      const PopupMenuItem<Object?>(
-        value: _kNoFilterSentinel,
-        child: Text('全部级别'),
-      ),
-      const PopupMenuDivider(),
-      ...LogLevel.values.map(
-        (level) => PopupMenuItem<Object?>(
-          value: level,
-          child: Row(
-            children: [
-              Icon(level.icon, size: 18, color: _getLevelColor(level)),
-              const SizedBox(width: 8),
-              Text(level.label),
-            ],
-          ),
-        ),
-      ),
-    ];
-  }
-
-  // ═══════════════════════════════════════════════════════════════
-  // 主体区域
-  // ═══════════════════════════════════════════════════════════════
-
-  /// 空日志占位视图
-  Widget _buildEmptyView() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.bug_report_outlined,
-            size: 64,
-            color: context.appColors.inkSoft.withValues(alpha: 0.5),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            _hasActiveFilter ? '没有匹配的日志' : '暂无日志',
-            style: AppTypography.bodyProse.copyWith(
-              fontSize: 16,
-              color: context.appColors.inkSoft,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 过滤状态提示栏：当前生效的过滤 Chip + 结果计数。
-  Widget _buildFilterBar() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: Theme.of(context).colorScheme.secondaryContainer,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (_selectedLevel != null) _buildLevelFilterChip(),
-                if (_selectedCategory != null) _buildCategoryFilterChip(),
-                if (_searchQuery.isNotEmpty) _buildSearchFilterChip(),
-                TextButton(
-                  onPressed: _clearFilters,
-                  child: const Text('清除全部'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            '${_displayedLogs.length} 条',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.onSecondaryContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 「级别」过滤 Chip：点删除清掉级别过滤。
-  Widget _buildLevelFilterChip() {
-    return Chip(
-      label: Text(
-        '级别: ${_selectedLevel!.label}',
-        style: const TextStyle(fontSize: 11),
-      ),
-      avatar: Icon(_selectedLevel!.icon,
-          size: 14, color: _getLevelColor(_selectedLevel!)),
-      onDeleted: () {
-        setState(() {
-          _selectedLevel = null;
-          _loadLogs();
-        });
-      },
-      visualDensity: VisualDensity.compact,
-    );
-  }
-
-  /// 「分类」过滤 Chip：点删除清掉分类过滤。
-  Widget _buildCategoryFilterChip() {
-    return Chip(
-      label: Text(
-        '分类: ${_selectedCategory!.label}',
-        style: const TextStyle(fontSize: 11),
-      ),
-      avatar: Container(
-        width: 10,
-        height: 10,
-        decoration: BoxDecoration(
-          color: _getCategoryColor(_selectedCategory!),
-          shape: BoxShape.circle,
-        ),
-      ),
-      onDeleted: () {
-        setState(() {
-          _selectedCategory = null;
-          _loadLogs();
-        });
-      },
-      visualDensity: VisualDensity.compact,
-    );
-  }
-
-  /// 「搜索」过滤 Chip：点删除清掉关键词。
-  Widget _buildSearchFilterChip() {
-    return Chip(
-      label: Text(
-        '搜索: $_searchQuery',
-        style: const TextStyle(fontSize: 11),
-      ),
-      avatar: const Icon(Icons.search, size: 14),
-      onDeleted: () {
-        setState(() {
-          _searchQuery = '';
-          _loadLogs();
-        });
-      },
-      visualDensity: VisualDensity.compact,
     );
   }
 
   /// 日志列表：按时间倒序（最新在最上方）。
   Widget _buildLogList() {
-    return ListView.builder(
-      itemCount: _displayedLogs.length,
-      reverse: true,
-      itemBuilder: (context, index) {
-        final log = _displayedLogs[_displayedLogs.length - 1 - index];
-        return _buildLogCard(log);
-      },
-    );
-  }
-
-  /// 单条日志卡片
-  Widget _buildLogCard(LogEntry log) {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: ListTile(
-        dense: true,
-        leading: Icon(
-          log.level.icon,
-          size: 18,
-          color: _getLevelColor(log.level),
-        ),
-        title: _buildLogItemTitle(log),
-        subtitle: _buildLogItemSubtitle(log),
-        onTap: () => _showLogDetailDialog(log),
-        trailing: const Icon(Icons.chevron_right, size: 18),
-      ),
-    );
-  }
-
-  /// 日志条目标题：消息内容 + 分类/标签 Chip 行。
-  Widget _buildLogItemTitle(LogEntry log) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 消息内容
-        Text(
-          log.message,
-          style: const TextStyle(
-            fontSize: 12,
-            fontFamily: 'monospace',
-          ),
-        ),
-        // 分类标签
-        Wrap(
-          spacing: 4,
-          children: [
-            Chip(
-              label: Text(
-                log.category.label,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              backgroundColor:
-                  _getCategoryColor(log.category).withValues(alpha: 0.2),
-              padding: EdgeInsets.zero,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-            ),
-            ...log.tags.map((tag) => Chip(
-                  label: Text(
-                    tag,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  backgroundColor: Theme.of(context)
-                      .colorScheme
-                      .onSurface
-                      .withValues(alpha: 0.1),
-                  padding: EdgeInsets.zero,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                )),
-          ],
-        ),
-      ],
-    );
-  }
-
-  /// 日志条目副标题：时间戳 + 可选的「查看堆栈信息」链接。
-  Widget _buildLogItemSubtitle(LogEntry log) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          LoggerService.formatTimestamp(log.timestamp),
-          style: Theme.of(context)
-              .textTheme
-              .bodySmall!
-              .copyWith(
-                color:
-                    Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-              ),
-        ),
-        if (log.stackTrace != null && log.stackTrace!.isNotEmpty)
-          InkWell(
-            onTap: () {
-              _showStackTraceDialog(log);
-            },
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '查看堆栈信息',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall!
-                    .copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      decoration: TextDecoration.underline,
-                    ),
-              ),
-            ),
-          ),
-      ],
+    if (_displayedLogs.isEmpty) {
+      return LogViewerEmptyView(
+        hasFilter: _hasActiveFilter,
+        onClearFilters: _clearFilters,
+        onRefresh: _reloadLogs,
+      );
+    }
+    return LogViewerLogList(
+      logs: _displayedLogs,
+      onOpenLog: _showLogDetailDialog,
+      onOpenStackTrace: _showStackTraceDialog,
     );
   }
 
@@ -666,18 +410,18 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.search),
           ),
+          onChanged: _queueSearch,
           onSubmitted: (_) => _applySearch(controller.text),
         ),
         actions: [
           TextButton(
             onPressed: () {
               Navigator.pop(context);
-              if (_searchQuery.isNotEmpty) {
-                setState(() {
-                  _searchQuery = '';
-                  _loadLogs();
-                });
-              }
+              _filterDebounce?.cancel();
+              _selectedLevel = null;
+              _selectedCategory = null;
+              _searchQuery = '';
+              _scheduleFilterApply();
             },
             child: const Text('清除'),
           ),
@@ -692,11 +436,10 @@ class _LogViewerScreenState extends ConsumerState<LogViewerScreen> {
 
   /// 应用搜索
   void _applySearch(String query) {
+    _filterDebounce?.cancel();
     Navigator.pop(context);
-    setState(() {
-      _searchQuery = query.trim();
-      _loadLogs();
-    });
+    _searchQuery = query.trim();
+    _scheduleFilterApply();
   }
 
   /// 显示堆栈信息对话框

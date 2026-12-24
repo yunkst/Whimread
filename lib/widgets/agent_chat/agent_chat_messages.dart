@@ -181,7 +181,6 @@ class _AgentChatMessagesState extends ConsumerState<AgentChatMessages> {
                   for (final p in quickPrompts)
                     ActionChip(
                       label: Text(p, style: const TextStyle(fontSize: 12)),
-                      visualDensity: VisualDensity.compact,
                       onPressed: () => widget.onQuickPrompt!(p),
                     ),
                 ],
@@ -285,6 +284,7 @@ class _AgentChatMessagesState extends ConsumerState<AgentChatMessages> {
           right: 16,
           bottom: 16,
           child: FloatingActionButton.small(
+            tooltip: '回到最新消息',
             onPressed: () {
               _followBottom = true;
               _goToBottom(animated: true);

@@ -68,32 +68,40 @@ class WhButton extends StatelessWidget {
         ],
         Text(
           label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            height: 1.2,
-            color: fg,
-          ),
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+                color: fg,
+              ),
         ),
       ],
     );
 
-    return Material(
-      color: enabled ? bg : bg.withValues(alpha: 0.45),
-      shape: RoundedRectangleBorder(
-        borderRadius: AppRadius.pillBr,
-        side: outline == null
-            ? BorderSide.none
-            : BorderSide(color: enabled ? outline : outline.withValues(alpha: .5)),
-      ),
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: AppRadius.pillBr,
-        child: Container(
-          height: height,
-          padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 14),
-          alignment: Alignment.center,
-          child: content,
+    final effectiveHeight = height < 48 ? 48.0 : height;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: Material(
+        color: enabled ? bg : bg.withValues(alpha: 0.45),
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.pillBr,
+          side: outline == null
+              ? BorderSide.none
+              : BorderSide(
+                  color: enabled ? outline : outline.withValues(alpha: .5)),
+        ),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: AppRadius.pillBr,
+          child: Container(
+            height: effectiveHeight,
+            padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 14),
+            alignment: Alignment.center,
+            child: content,
+          ),
         ),
       ),
     );
@@ -145,11 +153,12 @@ class _WhPressScaleState extends State<WhPressScale> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTapDown: widget.onTap == null
-          ? null
-          : (_) => setState(() => _down = true),
-      onTapUp: widget.onTap == null ? null : (_) => setState(() => _down = false),
-      onTapCancel: widget.onTap == null ? null : () => setState(() => _down = false),
+      onTapDown:
+          widget.onTap == null ? null : (_) => setState(() => _down = true),
+      onTapUp:
+          widget.onTap == null ? null : (_) => setState(() => _down = false),
+      onTapCancel:
+          widget.onTap == null ? null : () => setState(() => _down = false),
       onTap: widget.onTap,
       child: AnimatedScale(
         scale: _down ? 0.97 : 1,

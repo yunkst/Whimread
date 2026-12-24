@@ -44,45 +44,54 @@ class _CompactionMarkerCardState extends State<CompactionMarkerCard> {
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
+          Semantics(
+            button: true,
+            expanded: _expanded,
+            label: '上下文已压缩，丢弃 ${s.droppedMessageCount} 条消息',
             onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              width: double.infinity,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                border: Border.all(
-                  color:
-                      context.appColors.inkSoft.withValues(alpha: 0.3),
-                ),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(AgentIcons.layers,
-                      size: 13, color: context.appColors.chatButtonPrimary),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      '上下文已压缩 · 丢弃 ${s.droppedMessageCount} 条'
-                      '${_expanded ? '' : '  ▾'}',
-                      style: TextStyle(color: context.appColors.ink),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(minHeight: 44),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border.all(
+                    color: context.appColors.inkSoft.withValues(alpha: 0.3),
                   ),
-                ],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(AgentIcons.layers,
+                        size: 13, color: context.appColors.chatButtonPrimary),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '上下文已压缩 · 丢弃 ${s.droppedMessageCount} 条'
+                        '${_expanded ? '' : '  ▾'}',
+                        style: TextStyle(color: context.appColors.ink),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
-            child:
-                _expanded ? _buildExpanded(context, s) : const SizedBox.shrink(),
+            child: _expanded
+                ? _buildExpanded(context, s)
+                : const SizedBox.shrink(),
           ),
         ],
       ),
@@ -98,7 +107,8 @@ class _CompactionMarkerCardState extends State<CompactionMarkerCard> {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: context.appColors.inkSoft.withValues(alpha: 0.3)),
+        border:
+            Border.all(color: context.appColors.inkSoft.withValues(alpha: 0.3)),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -117,7 +127,7 @@ class _CompactionMarkerCardState extends State<CompactionMarkerCard> {
               _stat(
                 '保留消息',
                 '${s.keptMessageCount} 条'
-                '${s.rewrittenCount > 0 ? " (其中 ${s.rewrittenCount} 条 tool result 被改写)" : ""}',
+                    '${s.rewrittenCount > 0 ? " (其中 ${s.rewrittenCount} 条 tool result 被改写)" : ""}',
               ),
             ],
           ),

@@ -30,10 +30,17 @@ class ShelfFilter {
   const ShelfFilter.finished()
       : kind = ShelfFilterKind.finished,
         siteHost = null;
-  const ShelfFilter.site(this.siteHost)
-      : kind = ShelfFilterKind.site;
+  const ShelfFilter.site(this.siteHost) : kind = ShelfFilterKind.site;
 
   static const ShelfFilter defaultFilter = ShelfFilter.all();
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShelfFilter && other.kind == kind && other.siteHost == siteHost;
+
+  @override
+  int get hashCode => Object.hash(kind, siteHost);
 }
 
 /// 排序方式
@@ -93,6 +100,57 @@ bool matchesSearch(Novel novel, String query) {
   if (q.isEmpty) return true;
   return novel.title.toLowerCase().contains(q) ||
       novel.author.toLowerCase().contains(q);
+}
+
+/// 一次书架派生的结果：可见书目、章节总数与各筛选计数。
+///
+/// 搜索输入、书架数据或排序变化时重新计算一次，UI 与 itemBuilder 只读结果，
+/// 避免每个卡片重复统计、过滤、排序或构造 totalsMap。
+class ShelfViewData {
+  final int totalCount;
+  final List<Novel> visible;
+  final Map<String, int> totals;
+  final Map<ShelfFilter, int> counts;
+
+  const ShelfViewData({
+    required this.totalCount,
+    required this.visible,
+    required this.totals,
+    required this.counts,
+  });
+
+  int countOf(ShelfFilter filter) => counts[filter] ?? 0;
+}
+
+/// 派生书架视图（纯函数，可单测；无 Riverpod / BuildContext 依赖）。
+ShelfViewData deriveShelfView({
+  required List<Novel> novels,
+  required ShelfFilter filter,
+  required ShelfSort sort,
+  required String query,
+  required Map<String, int> lastReadTimes,
+  required Map<String, int> totals,
+  required List<ShelfFilter> countedFilters,
+}) {
+  final counts = <ShelfFilter, int>{};
+  for (final candidate in countedFilters) {
+    counts[candidate] = novels
+        .where((n) => matchesShelfFilter(n, candidate, totals[n.url] ?? 0))
+        .length;
+  }
+  return ShelfViewData(
+    totalCount: novels.length,
+    visible: applyShelfView(
+      novels: novels,
+      filter: filter,
+      sort: sort,
+      query: query,
+      lastReadTimes: lastReadTimes,
+      totals: totals,
+    ),
+    totals: totals,
+    counts: counts,
+  );
 }
 
 /// 筛选 + 排序一步到位

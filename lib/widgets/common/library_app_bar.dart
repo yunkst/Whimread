@@ -93,10 +93,15 @@ class LibraryAppBar extends StatelessWidget implements PreferredSizeWidget {
         titleSpacing: 20,
         automaticallyImplyLeading: automaticallyImplyLeading,
         centerTitle: centerTitle,
-        title: Text(
-          title,
-          style: AppTypography.shelfTitle.copyWith(
-            color: colorScheme.onSurface,
+        title: Tooltip(
+          message: title,
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.shelfTitle.copyWith(
+              color: colorScheme.onSurface,
+            ),
           ),
         ),
         actions: actions,
@@ -135,10 +140,15 @@ class LibraryAppBar extends StatelessWidget implements PreferredSizeWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  style: AppTypography.shelfTitle.copyWith(
-                    color: colorScheme.onSurface,
+                Tooltip(
+                  message: title,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.shelfTitle.copyWith(
+                      color: colorScheme.onSurface,
+                    ),
                   ),
                 ),
                 if (subtitle != null)

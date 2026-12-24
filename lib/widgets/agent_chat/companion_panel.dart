@@ -102,7 +102,7 @@ void showCompanionPanel(
           bottom: media.viewInsets.bottom,
           height: media.size.height * heightFactor.value,
           child: Material(
-            color: Colors.transparent,
+            color: context.appColors.ink.withValues(alpha: 0),
             child: CompanionPanelSheet(
               initialDraft: initialDraft,
               initialFull: false,
@@ -125,8 +125,8 @@ void showCompanionPanel(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: const Color(0x2E000000),
+    backgroundColor: context.appColors.ink.withValues(alpha: 0),
+    barrierColor: context.appColors.avatarShadow,
     builder: (sheetContext) => Padding(
       padding:
           EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
@@ -190,8 +190,7 @@ class CompanionPanelSheetState extends ConsumerState<CompanionPanelSheet> {
     final url = ctx.novelUrl;
     if (url == null || url.isEmpty) return;
     try {
-      final novel =
-          await ref.read(novelRepositoryProvider).getNovelByUrl(url);
+      final novel = await ref.read(novelRepositoryProvider).getNovelByUrl(url);
       final id = novel?.id;
       if (id == null) return;
       await session.selectNovel(id);
@@ -290,26 +289,41 @@ class CompanionPanelSheetState extends ConsumerState<CompanionPanelSheet> {
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-              color: Color(0x33000000), blurRadius: 40, offset: Offset(0, -18)),
+              color: c.avatarShadow,
+              blurRadius: 40,
+              offset: const Offset(0, -18)),
         ],
       ),
       child: Column(
         children: [
-          GestureDetector(
-            onTap: _toggleSize,
-            onVerticalDragUpdate: (details) => _onDrag(
-                details.primaryDelta ?? 0, MediaQuery.sizeOf(context).height),
-            behavior: HitTestBehavior.opaque,
-            child: Center(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 10),
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: c.line2,
-                  borderRadius: BorderRadius.circular(2),
+          Tooltip(
+            message: _isFullscreen ? '切换为半屏' : '切换为全屏',
+            child: Semantics(
+              button: true,
+              label: _isFullscreen ? '切换为半屏' : '切换为全屏',
+              onTap: _toggleSize,
+              excludeSemantics: true,
+              child: GestureDetector(
+                onTap: _toggleSize,
+                onVerticalDragUpdate: (details) => _onDrag(
+                    details.primaryDelta ?? 0,
+                    MediaQuery.sizeOf(context).height),
+                behavior: HitTestBehavior.opaque,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: c.line2,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
