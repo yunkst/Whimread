@@ -342,7 +342,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   late ReaderConcatController _concat;
 
   // ========== 章内锚点装载时序 ==========
-  /// 首次内容加载完成后是否尝试恢复锚点（切章/刷新/搜索跳转不恢复）。
+  /// 首次内容加载完成前不展示全局 provider 的遗留状态。
+  ///
+  /// chapterContentStateNotifierProvider 是全局 Provider，可能仍持有上一本/
+  /// 上一章正文或错误。ReaderScreen 首帧早于 initState 的 postFrame 加载，
+  /// 若直接消费该状态会闪烁旧正文或「章节内容为空」，看起来像跳回上次阅读。
+  bool _initialContentReady = false;
+
+  /// 首次内容加载完成时是否尝试恢复锚点（切章/刷新/搜索跳转不恢复）。
   /// 与搜索跳转互斥的装载决策，属阅读页时序，不属拼接控制器。
   bool _anchorRestorePending = true;
 
@@ -447,6 +454,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         category: LogCategory.cache,
         tags: ['initialization', 'load-content'],
       );
+    } finally {
+      if (mounted) {
+        setState(() => _initialContentReady = true);
+      }
     }
   }
 
@@ -1773,12 +1784,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     required bool isPaged,
   }) {
     if (isPaged) {
-      return _buildPagedBody(context, contentState, displaySettings);
+      return _buildPagedBody(
+        context,
+        contentState,
+        displaySettings,
+        forceLoading: !_initialContentReady,
+      );
     }
     // 有划词标注时菜单展示「按标注重写」（替代旧改写悬浮球）
     final bool hasAnnotations = _currentMarks.isNotEmpty;
     Widget content;
-    if (contentState.isLoading) {
+    if (!_initialContentReady || contentState.isLoading) {
       content = const Center(child: CircularProgressIndicator());
     } else if (contentState.errorMessage.isNotEmpty) {
       content = ReaderErrorView(
@@ -2024,14 +2040,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Widget _buildPagedBody(
     BuildContext context,
     ChapterContentState contentState,
-    ReaderDisplaySettings settings,
-  ) {
+    ReaderDisplaySettings settings, {
+    bool forceLoading = false,
+  }) {
     final ReaderBackground palette = settings.background;
     final int currentIndex =
         _currentChapterIndex < 0 ? 0 : _currentChapterIndex;
+    final bool effectiveLoading = forceLoading || contentState.isLoading;
 
     final bool hasContent =
-        !contentState.isLoading && contentState.content.trim().isNotEmpty;
+        !effectiveLoading && contentState.content.trim().isNotEmpty;
     if (hasContent &&
         (_pagedRenderedChapterKey != _currentChapter.url ||
             !identical(_pagedRenderedContent, contentState.content))) {
@@ -2040,7 +2058,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _pagedRenderedParagraphs = _pagedParagraphs(contentState);
       _pagedRenderedChapterIndex = currentIndex;
     }
-    final bool preserveOldPage = contentState.isLoading &&
+    final bool preserveOldPage = effectiveLoading &&
         _pagedRenderedChapterKey != null &&
         _pagedRenderedParagraphs.isNotEmpty;
     final String pageChapterKey =
@@ -2062,7 +2080,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           )
         : null;
     final Widget content = ReaderPagedContent(
-      isLoading: contentState.isLoading,
+      isLoading: effectiveLoading,
       hasContent: hasContent,
       errorMessage: contentState.errorMessage,
       palette: palette,

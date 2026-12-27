@@ -26,6 +26,7 @@ Widget _host({
   VoidCallback? onRequestNextChapter,
   VoidCallback? onRequestPreviousChapter,
   ReadingAnchor? initialAnchor,
+  VoidCallback? onInitialAnchorApplied,
   ReaderPageViewController? controller,
 }) {
   return MaterialApp(
@@ -41,6 +42,7 @@ Widget _host({
             pageInsets: EdgeInsets.zero,
             chapterKey: 'ch-1',
             initialAnchor: initialAnchor,
+            onInitialAnchorApplied: onInitialAnchorApplied,
             onPagesReady: (_) {},
             onPageSettled: onPageSettled,
             onCenterTap: onCenterTap,
@@ -151,6 +153,33 @@ void main() {
     expect(anchor!.paragraphIndex, 1);
     // 锚点 = 当前页首位置（页粒度）：比率落在中点前后一页内
     expect(anchor.paragraphRatio, inExclusiveRange(0.1, 0.55));
+  });
+
+  testWidgets('入场锚点晚于首帧到达：重排并恢复，不只记录标记', (tester) async {
+    final controller = ReaderPageViewController();
+    var applied = 0;
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      onInitialAnchorApplied: () => applied++,
+    ));
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 0);
+
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      initialAnchor: const ReadingAnchor(
+        chapterUrl: 'ch-1',
+        paragraphIndex: 1,
+        paragraphRatio: 0.5,
+      ),
+      onInitialAnchorApplied: () => applied++,
+    ));
+    await tester.pumpAndSettle();
+
+    expect(applied, 1);
+    expect(controller.currentPage, greaterThanOrEqualTo(1));
   });
 
   testWidgets('无动画模式（none）：点击立即换页', (tester) async {

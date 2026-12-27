@@ -9,6 +9,8 @@ Future<void> _pumpCard(
   required double width,
   required double textScale,
   String lastLine = '这是一段很长的上次阅读句子，用于验证续读卡在两倍字体和窄屏下仍然保持完整布局。',
+  VoidCallback? onRead,
+  VoidCallback? onOpenBookPage,
 }) async {
   tester.view.physicalSize = Size(width, 1000);
   tester.view.devicePixelRatio = 1;
@@ -45,8 +47,8 @@ Future<void> _pumpCard(
         body: SingleChildScrollView(
           child: ContinueReadingCard(
             data: data,
-            onRead: () {},
-            onOpenBookPage: () {},
+            onRead: onRead ?? () {},
+            onOpenBookPage: onOpenBookPage ?? () {},
           ),
         ),
       ),
@@ -79,6 +81,24 @@ void main() {
       });
     }
   }
+
+  testWidgets('续读卡书籍详情按钮只打开详情，不触发整卡阅读', (tester) async {
+    var readCount = 0;
+    var detailCount = 0;
+    await _pumpCard(
+      tester,
+      width: 400,
+      textScale: 1,
+      onRead: () => readCount++,
+      onOpenBookPage: () => detailCount++,
+    );
+
+    await tester.tap(find.text('书籍详情'));
+    await tester.pumpAndSettle();
+
+    expect(detailCount, 1);
+    expect(readCount, 0);
+  });
 
   testWidgets('续读卡无上次句子时仍保持按钮完整', (tester) async {
     await _pumpCard(tester, width: 320, textScale: 2, lastLine: '');

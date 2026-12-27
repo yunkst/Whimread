@@ -117,8 +117,7 @@ class _ToolCallDelta {
 class SseParser {
   /// 解析单行 SSE `data:` 帧，提取 (contentChunk, reasoningChunk)。
   ///
-  /// 抽出来的共用骨架，供 [parseSseStreamWithReasoning]（DeepSeek reasoning）
-  /// 与 [parseStreamingResult]（OpenAI tool_calls）复用：
+  /// 抽出来的共用骨架，供 [parseStreamingResult]（OpenAI tool_calls）复用：
   /// - 跳过非 data 行、空 payload、[DONE] 哨兵
   /// - 解析失败只 warn 一次，不影响后续帧
   /// - 返回的字符串列表可能为空（取决于该帧只更新了哪类字段）

@@ -220,10 +220,13 @@ class _ReaderPageViewState extends State<ReaderPageView>
     } else if (!_anchorApplied &&
         widget.initialAnchor != old.initialAnchor &&
         widget.initialAnchor?.chapterUrl == widget.chapterKey) {
-      // 入场锚点异步晚于首帧到达：帧末重排以应用锚点。
+      // 入场锚点异步晚于首帧到达：排版 key 本身没变，必须显式失效并调度
+      // 帧末重排，否则 _requestRelayout 的同 key 守卫会让锚点永远不被应用。
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
+      _layoutKey = null;
+      _requestRelayout();
     }
   }
 

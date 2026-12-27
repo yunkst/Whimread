@@ -10,6 +10,7 @@ import 'package:novel_app/core/providers/chapter_mutation_provider.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/providers/reader_settings_state.dart';
 import 'package:novel_app/core/providers/reading_context_providers.dart';
+import 'package:novel_app/core/providers/reader_state_providers.dart';
 import 'package:novel_app/core/providers/services/network_service_providers.dart';
 import 'package:novel_app/core/providers/side_story_providers.dart';
 import 'package:novel_app/core/theme/app_colors.dart';
@@ -203,7 +204,8 @@ class _Harness {
   final bookmarks = _FakeBookmarkRepository();
   late final ProviderContainer container;
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester,
+      {bool settle = true, int chapterIndex = 0}) async {
     final novel = _novel();
     final chapters = _chapters();
     await tester.pumpWidget(
@@ -214,11 +216,13 @@ class _Harness {
             extensions: const <ThemeExtension<dynamic>>[AppColors.light],
           ),
           home: ReaderScreen(
-              novel: novel, chapter: chapters.first, chapters: chapters),
+              novel: novel,
+              chapter: chapters[chapterIndex],
+              chapters: chapters),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 }
 
@@ -256,6 +260,55 @@ void main() {
     final context = harness.container.read(readingContextProvider);
     expect(context.novelUrl, 'novel-1');
     expect(context.chapterUrl, 'chapter-1');
+  });
+
+  _readerTest('阅读器首帧不展示上一章遗留的空内容错误', (tester) async {
+    final harness = _Harness();
+    addTearDown(harness.container.dispose);
+    var firstFrameEmptyError = false;
+    var observed = false;
+    void observeFirstFrame(Duration _) {
+      if (observed) return;
+      observed = true;
+      firstFrameEmptyError =
+          find.textContaining('章节内容为空').evaluate().isNotEmpty;
+    }
+
+    tester.binding.addPersistentFrameCallback(observeFirstFrame);
+    await harness.pump(tester, settle: false);
+    await tester.pumpAndSettle();
+
+    expect(firstFrameEmptyError, isFalse);
+    expect(find.textContaining('第 1 章第 1 段'), findsOneWidget);
+  });
+
+  _readerTest('阅读器首帧不展示上一章遗留正文', (tester) async {
+    final harness = _Harness();
+    addTearDown(harness.container.dispose);
+    final contentNotifier =
+        harness.container.read(chapterContentStateNotifierProvider.notifier);
+    contentNotifier.setCurrentContext(
+      Chapter(title: '旧章', url: 'old-chapter', chapterIndex: 9),
+      _novel(),
+    );
+    contentNotifier.setContent('第 9 章遗留正文，不应在新阅读器首帧出现。');
+    contentNotifier.setLoading(false);
+
+    var firstFrameStaleContent = false;
+    var observed = false;
+    void observeFirstFrame(Duration _) {
+      if (observed) return;
+      observed = true;
+      firstFrameStaleContent =
+          find.textContaining('第 9 章遗留正文').evaluate().isNotEmpty;
+    }
+
+    tester.binding.addPersistentFrameCallback(observeFirstFrame);
+    await harness.pump(tester, settle: false);
+    await tester.pumpAndSettle();
+
+    expect(firstFrameStaleContent, isFalse);
+    expect(find.textContaining('第 1 章第 1 段'), findsOneWidget);
   });
 
   _readerTest('下一章切换更新正文、上下文与已读状态', (tester) async {

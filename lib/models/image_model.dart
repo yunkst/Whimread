@@ -162,9 +162,6 @@ class ImageModel {
 
   // ===== 模型包定位（v54 语义收敛）=====
 
-  /// 旧版远程设备地址（local_dream 后端已下线，v54 迁移清行；列保留）
-  final String remoteHost;
-
   /// 模型包类型 dbName（sd15cpu / sd15npu / sdxl）——嵌入式引擎据此
   /// 选择画布尺寸与 QNN 依赖。v54 起该列语义唯一（原兼作设备模型 id）。
   final String remoteModelId;
@@ -203,7 +200,6 @@ class ImageModel {
     this.sourcePageUrl = '',
     this.pageSnapshot = '',
     this.errorMessage = '',
-    this.remoteHost = '',
     this.remoteModelId = '',
     this.catalogId = '',
     this.defaultAspectRatio = '',
@@ -250,7 +246,6 @@ class ImageModel {
       sourcePageUrl: (map['source_page_url'] as String?) ?? '',
       pageSnapshot: (map['page_snapshot'] as String?) ?? '',
       errorMessage: (map['error_message'] as String?) ?? '',
-      remoteHost: (map['remote_host'] as String?) ?? '',
       remoteModelId: (map['remote_model_id'] as String?) ?? '',
       catalogId: (map['catalog_id'] as String?) ?? '',
       defaultAspectRatio: (map['default_aspect_ratio'] as String?) ?? '',
@@ -282,7 +277,6 @@ class ImageModel {
     String? sourcePageUrl,
     String? pageSnapshot,
     String? errorMessage,
-    String? remoteHost,
     String? remoteModelId,
     String? catalogId,
     String? defaultAspectRatio,
@@ -312,7 +306,6 @@ class ImageModel {
         sourcePageUrl: sourcePageUrl ?? this.sourcePageUrl,
         pageSnapshot: pageSnapshot ?? this.pageSnapshot,
         errorMessage: errorMessage ?? this.errorMessage,
-        remoteHost: remoteHost ?? this.remoteHost,
         remoteModelId: remoteModelId ?? this.remoteModelId,
         catalogId: catalogId ?? this.catalogId,
         defaultAspectRatio: defaultAspectRatio ?? this.defaultAspectRatio,
