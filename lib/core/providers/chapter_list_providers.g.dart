@@ -184,7 +184,7 @@ class _PreloadProgressProviderElement
   Novel get novel => (origin as PreloadProgressProvider).novel;
 }
 
-String _$chapterListHash() => r'1db4fcdb2c7f3826802f5db4d125a9a552d6d7ca';
+String _$chapterListHash() => r'b34f73ef25904cc2cbbd2ffb9e440dbe189efcd0';
 
 abstract class _$ChapterList
     extends BuildlessAutoDisposeNotifier<ChapterListState> {

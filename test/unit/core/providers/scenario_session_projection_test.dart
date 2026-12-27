@@ -20,9 +20,10 @@ void main() {
   group('ScenarioSession _projectUiMessages compression marker', () {
     test('压缩提示 system 投影为 AgentChatRole.marker', () {
       final agentMsgs = <ChatMessage>[
-        ChatMessage(role: 'system', content:
-            '[上下文压缩|droppedCount=23|keptCount=15|removedChars=420000|'
-            'originalChars=580000|compactedChars=160000|rewrittenCount=8|timestamp=1706000101]\n后续。'),
+        ChatMessage(
+            role: 'system',
+            content: '[上下文压缩|droppedCount=23|keptCount=15|removedChars=420000|'
+                'originalChars=580000|compactedChars=160000|rewrittenCount=8|timestamp=1706000101]\n后续。'),
         ChatMessage(role: 'user', content: '继续'),
       ];
       final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);
@@ -61,8 +62,10 @@ void main() {
 
     test('缺必填字段也降级为 continue', () {
       final agentMsgs = <ChatMessage>[
-        ChatMessage(role: 'system', content:
-            '[上下文压缩|droppedCount=5|keptCount=10|removedChars=100|timestamp=1]\n'),
+        ChatMessage(
+            role: 'system',
+            content:
+                '[上下文压缩|droppedCount=5|keptCount=10|removedChars=100|timestamp=1]\n'),
         ChatMessage(role: 'user', content: 'hi'),
       ];
       final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);
@@ -73,8 +76,10 @@ void main() {
     test('标准 `[上下文压缩` 格式以外的 system 全部 continue', () {
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'system', content: '这是一条普通的系统提示'),
-        ChatMessage(role: 'system', content:
-            '[上下文压缩|droppedCount=1|keptCount=2|removedChars=3|originalChars=4]\n有效但随后还有'),
+        ChatMessage(
+            role: 'system',
+            content:
+                '[上下文压缩|droppedCount=1|keptCount=2|removedChars=3|originalChars=4]\n有效但随后还有'),
         ChatMessage(role: 'user', content: 'hello'),
       ];
       final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);
@@ -91,11 +96,13 @@ void main() {
     test('同一回合的多条 assistant 消息合并为一条，segments 保持时序', () {
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'user', content: '写第一章'),
-        ChatMessage(role: 'assistant', content: '好的，我先查大纲。',
-            toolCalls: [ToolCall(id: 'c1', name: 'read_outline', arguments: {})]),
+        ChatMessage(role: 'assistant', content: '好的，我先查大纲。', toolCalls: [
+          ToolCall(id: 'c1', name: 'read_outline', arguments: {})
+        ]),
         ChatMessage(role: 'tool', content: '大纲内容', toolCallId: 'c1'),
-        ChatMessage(role: 'assistant', content: '大纲读完了，接着创建章节。',
-            toolCalls: [ToolCall(id: 'c2', name: 'create_chapter', arguments: {})]),
+        ChatMessage(role: 'assistant', content: '大纲读完了，接着创建章节。', toolCalls: [
+          ToolCall(id: 'c2', name: 'create_chapter', arguments: {})
+        ]),
         ChatMessage(role: 'tool', content: '已创建', toolCallId: 'c2'),
         ChatMessage(role: 'assistant', content: '章节已创建完毕。'),
       ];
@@ -115,10 +122,30 @@ void main() {
       expect((segs[3] as ToolCallSegment).call.id, 'c2');
       expect((segs[4] as TextSegment).content, '章节已创建完毕。');
       // 工具结果被吸收进工具段，status=completed
-      expect((segs[1] as ToolCallSegment).call.status, AgentToolStatus.completed);
+      expect(
+          (segs[1] as ToolCallSegment).call.status, AgentToolStatus.completed);
       expect((segs[1] as ToolCallSegment).call.result, '大纲内容');
       // 合并后的 content 仍是全部文本拼接（供日志/摘要等复用）
       expect(ui[1].content, '好的，我先查大纲。大纲读完了，接着创建章节。章节已创建完毕。');
+    });
+
+    test('工具结果包含 error 时投影为失败而非完成', () {
+      final agentMsgs = <ChatMessage>[
+        ChatMessage(role: 'user', content: '保存章节'),
+        ChatMessage(role: 'assistant', content: '', toolCalls: [
+          ToolCall(id: 'c1', name: 'save_chapter', arguments: {})
+        ]),
+        ChatMessage(
+          role: 'tool',
+          content: '{"error":"content_too_short","message":"正文过短"}',
+          toolCallId: 'c1',
+        ),
+      ];
+
+      final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);
+      final call = (ui[1].segments.single as ToolCallSegment).call;
+      expect(call.status, AgentToolStatus.error);
+      expect(call.result, contains('content_too_short'));
     });
 
     test('合并后的 segments 形状与流式 _pendingSegments 一致', () {
@@ -126,17 +153,22 @@ void main() {
       // finalize 按协议轮次拆成 3 条 assistant，投影后必须还原成同一形状
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'user', content: '继续'),
-        ChatMessage(role: 'assistant', content: '文本1',
+        ChatMessage(
+            role: 'assistant',
+            content: '文本1',
             toolCalls: [ToolCall(id: 'c1', name: 't', arguments: {})]),
         ChatMessage(role: 'tool', content: 'r1', toolCallId: 'c1'),
-        ChatMessage(role: 'assistant', content: '文本2',
+        ChatMessage(
+            role: 'assistant',
+            content: '文本2',
             toolCalls: [ToolCall(id: 'c2', name: 't', arguments: {})]),
         ChatMessage(role: 'tool', content: 'r2', toolCallId: 'c2'),
         ChatMessage(role: 'assistant', content: '文本3'),
       ];
 
       final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);
-      final shape = ui[1].segments
+      final shape = ui[1]
+          .segments
           .map((s) => s is TextSegment ? 'text' : 'tool')
           .toList();
       expect(shape, ['text', 'tool', 'text', 'tool', 'text']);
@@ -145,12 +177,16 @@ void main() {
     test('user 消息是回合边界：两个回合各自合并成一条', () {
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'user', content: '第一问'),
-        ChatMessage(role: 'assistant', content: '答1',
+        ChatMessage(
+            role: 'assistant',
+            content: '答1',
             toolCalls: [ToolCall(id: 'c1', name: 't', arguments: {})]),
         ChatMessage(role: 'tool', content: 'r1', toolCallId: 'c1'),
         ChatMessage(role: 'assistant', content: '答1收尾'),
         ChatMessage(role: 'user', content: '第二问'),
-        ChatMessage(role: 'assistant', content: '答2',
+        ChatMessage(
+            role: 'assistant',
+            content: '答2',
             toolCalls: [ToolCall(id: 'c2', name: 't', arguments: {})]),
         ChatMessage(role: 'tool', content: 'r2', toolCallId: 'c2'),
         ChatMessage(role: 'assistant', content: '答2收尾'),
@@ -173,9 +209,10 @@ void main() {
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'user', content: '继续'),
         ChatMessage(role: 'assistant', content: '压缩前文本'),
-        ChatMessage(role: 'system', content:
-            '[上下文压缩|droppedCount=1|keptCount=2|removedChars=3|'
-            'originalChars=4|compactedChars=5|rewrittenCount=0|timestamp=6]'),
+        ChatMessage(
+            role: 'system',
+            content: '[上下文压缩|droppedCount=1|keptCount=2|removedChars=3|'
+                'originalChars=4|compactedChars=5|rewrittenCount=0|timestamp=6]'),
         ChatMessage(role: 'assistant', content: '压缩后文本'),
       ];
 
@@ -193,11 +230,9 @@ void main() {
       // partial 落库的 running 工具：投影后不能被误判为 completed
       final agentMsgs = <ChatMessage>[
         ChatMessage(role: 'user', content: '写'),
-        ChatMessage(
-            role: 'assistant',
-            toolCalls: [
-              ToolCall(id: 'c1', name: 't', arguments: {'k': 'v'})
-            ]),
+        ChatMessage(role: 'assistant', toolCalls: [
+          ToolCall(id: 'c1', name: 't', arguments: {'k': 'v'})
+        ]),
       ];
 
       final ui = ScenarioSession.projectUiMessagesForTest(agentMsgs);

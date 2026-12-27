@@ -25,6 +25,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate product site content
+        run: python docs-site/scripts/check_site.py
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

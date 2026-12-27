@@ -367,7 +367,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
           ),
           const SizedBox(height: 5),
           Text(
-            '仅保存在本机安全存储，不会上传；编辑时留空表示保持不变。',
+            '仅保存在本机安全存储，使用时会直接发送给你配置的供应商；编辑时留空表示保持不变。',
             style: TextStyle(fontSize: 11, color: colors.inkSoft),
           ),
         ],

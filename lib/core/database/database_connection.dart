@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
@@ -109,14 +111,21 @@ class DatabaseConnection implements IDatabaseConnection {
   bool get isWebPlatform => kIsWeb;
 
   /// 初始化数据库连接
-  Future<Database> _initDatabase() async {
+  Future<Database> _initDatabase({
+    String? databasePath,
+    bool allowRestoreJournal = false,
+  }) async {
     try {
       if (kIsWeb) {
         throw Exception('Database is not supported on web platform');
       }
 
-      final databasePath = await getDatabasesPath();
-      final path = join(databasePath, 'novel_reader.db');
+      final path =
+          databasePath ?? join(await getDatabasesPath(), 'novel_reader.db');
+      if (!allowRestoreJournal &&
+          await File('$path.restore-journal.json').exists()) {
+        throw StateError('检测到未完成的备份恢复，已阻止打开数据库；请重启应用完成回滚');
+      }
 
       final db = await openDatabase(
         path,
@@ -188,6 +197,43 @@ class DatabaseConnection implements IDatabaseConnection {
       );
       rethrow;
     }
+  }
+
+  /// 当前生产数据库的绝对路径。
+  ///
+  /// 备份/恢复服务用它将 SQLite 主库与 `-wal` / `-shm` 作为一组文件处理。
+  Future<String> get databasePath async {
+    final databasePath = await getDatabasesPath();
+    return join(databasePath, 'novel_reader.db');
+  }
+
+  /// 将 WAL 中已提交事务合并进主库并截断 WAL，确保导出的主库文件一致。
+  /// checkpoint 返回 `busy != 0` 表示仍有事务占用，此时不能安全复制数据库。
+  Future<void> checkpointWal() async {
+    final db = await database;
+    final rows = await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    if (rows.isNotEmpty && (rows.first['busy'] as int? ?? 0) != 0) {
+      throw StateError('SQLite WAL checkpoint 正忙，请稍后重试');
+    }
+  }
+
+  /// 关闭旧连接并按当前 schema 重新打开，供原子替换数据库后使用。
+  ///
+  /// [databasePath] 可显式指定恢复后的文件路径；生产默认使用 sqflite 数据库目录。
+  Future<void> reopen({
+    String? databasePath,
+    bool allowRestoreJournal = false,
+  }) async {
+    await close();
+    if (databasePath == null) {
+      await initialize();
+      return;
+    }
+    _database = await _initDatabase(
+      databasePath: databasePath,
+      allowRestoreJournal: allowRestoreJournal,
+    );
+    _initCompleter = null;
   }
 
   /// 修复数据库：重新执行所有迁移，补全缺失的表/列/索引

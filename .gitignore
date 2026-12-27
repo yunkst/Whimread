@@ -31,6 +31,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+**/.kotlin/
 /coverage/
 
 # Symbolication related
@@ -98,6 +99,10 @@ novel_app/
 .playwright-mcp/
 .superpowers/
 _preflight_test.txt
+# 官网与 E2E 测试报告
+test-results/
+playwright-report/
+docs-site/playwright-report/
 # OCR 模型文件（按 ocr_model_manifest.json 在构建/运行时获取，体积大不入库）
 inference.onnx
 ppocr_keys_v1.txt

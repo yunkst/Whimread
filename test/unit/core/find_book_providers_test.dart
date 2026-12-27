@@ -32,6 +32,34 @@ void main() {
     expect(await prefs.loadSites(), isEmpty);
   });
 
+  test('默认站点使用当前可用域名', () {
+    expect(
+      kDefaultFindBookSites.map((site) => site.url),
+      [
+        'https://fanqienovel.com/',
+        'https://www.zongheng.com/',
+        'https://www.17k.com/',
+        'https://www.jjwxc.net/',
+      ],
+    );
+  });
+
+  test('旧版默认站点自动迁移，自定义列表不被覆盖', () async {
+    const legacy = [
+      FindBookSite(name: '笔岸文学', url: 'https://www.bioan.com/'),
+      FindBookSite(name: '星文网', url: 'https://www.xingwen.tv/'),
+      FindBookSite(name: '沧浪书院', url: 'https://www.canglan.club/'),
+      FindBookSite(name: '旧籍档案', url: 'https://www.jiudang.net/'),
+    ];
+    final prefs = FindBookPrefs(PreferencesService.instance);
+    await prefs.saveSites(legacy);
+    expect(await prefs.loadSites(), kDefaultFindBookSites);
+
+    const custom = [FindBookSite(name: '我的站点', url: 'https://example.com')];
+    await prefs.saveSites(custom);
+    expect(await prefs.loadSites(), custom);
+  });
+
   test('最近访问同 URL 去重置顶，并按 20 条截断', () async {
     final prefs = FindBookPrefs(PreferencesService.instance);
     await prefs.pushRecent(const FindBookRecent(

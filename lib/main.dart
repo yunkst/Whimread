@@ -9,6 +9,7 @@ import 'screens/resource_bootstrap/resource_bootstrap_screen.dart';
 import 'services/app_update_service.dart';
 import 'services/app_resource_manager.dart' show ResourceItemStatus;
 import 'services/app_update_result.dart';
+import 'services/backup_service.dart';
 import 'core/providers/image_model_download_providers.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/providers/onboarding_providers.dart';
@@ -41,7 +42,7 @@ final _seenErrorSignatures = <int>{};
 const String kAppTitle = '随心阅读';
 
 /// 根 Navigator key：供无 BuildContext 的 Agent 工具确认弹窗定位宿主。
-final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 /// 高风险 Agent 工具（删除章节/角色等）的人工确认对话框。
 /// 未注册/取不到 Navigator 时 fail-closed 拒绝执行。
@@ -207,14 +208,42 @@ void main() async {
 
   // 捕获未处理的异步错误
   runZonedGuarded(() async {
+    try {
+      final recovered = await BackupService().recoverInterruptedRestore();
+      if (recovered) {
+        LoggerService.instance
+            .w('已回滚上次中断的备份恢复', tags: ['startup', 'backup', 'recovered']);
+      }
+    } catch (e, stackTrace) {
+      // 保留恢复日志；DatabaseConnection 会拒绝打开半套数据库，避免被
+      // 自动迁移成空库。用户仍可进入设置导出问题报告。
+      LoggerService.instance.e('备份恢复中断回滚失败: $e',
+          stackTrace: stackTrace.toString(),
+          category: LogCategory.database,
+          tags: ['startup', 'backup', 'recovery', 'failed']);
+    }
+
     // 直连供应商模式：客户端不再依赖任何内置后端服务（无设备注册/额度/日志上报）
-    final container = ProviderContainer();
+    var activeContainer = ProviderContainer();
+    applicationRestartHandler = () {
+      // 恢复数据库后不能只刷新当前页面：旧容器中的书架、阅读设置、AI 配置等
+      // 都可能持有旧数据。释放整个容器并重新挂载应用，确保所有 provider 重载。
+      activeContainer.dispose();
+      activeContainer = ProviderContainer();
+      // 同时替换 Navigator 的 GlobalKey，避免旧路由栈被 GlobalKey 复用。
+      appNavigatorKey = GlobalKey<NavigatorState>();
+      runApp(UncontrolledProviderScope(
+        key: ValueKey(activeContainer),
+        container: activeContainer,
+        child: const NovelReaderApp(),
+      ));
+    };
 
     // 生图模型下载/转换的对账（异步执行，不阻塞启动）
-    unawaited(_recoverImageModelDownloads(container));
+    unawaited(_recoverImageModelDownloads(activeContainer));
 
     runApp(UncontrolledProviderScope(
-      container: container,
+      container: activeContainer,
       child: const NovelReaderApp(),
     ));
 
@@ -386,7 +415,11 @@ class _ResourceGateState extends ConsumerState<_ResourceGate>
   @override
   void initState() {
     super.initState();
-    unawaited(ref.read(resourceBootstrapNotifierProvider.notifier).bootstrap());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+          ref.read(resourceBootstrapNotifierProvider.notifier).bootstrap());
+    });
     _timeoutSkipTimer = Timer(_timeoutSkipDelay, () {
       if (!mounted) return;
       final state = ref.read(resourceBootstrapNotifierProvider);

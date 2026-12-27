@@ -6,10 +6,15 @@
 import 'dart:async' as _i3;
 
 import 'package:mockito/mockito.dart' as _i1;
+import 'package:mockito/src/dummies.dart' as _i10;
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart'
-    as _i2;
-import 'package:novel_app/models/novel.dart' as _i4;
-import 'package:novel_app/models/reading_anchor.dart' as _i5;
+    as _i4;
+import 'package:novel_app/models/novel.dart' as _i5;
+import 'package:novel_app/models/reading_anchor.dart' as _i6;
+import 'package:novel_app/models/text_game.dart' as _i8;
+import 'package:novel_app/repositories/text_game_repository.dart' as _i7;
+import 'package:novel_app/services/logger_service.dart' as _i9;
+import 'package:sqflite/sqflite.dart' as _i2;
 
 // ignore_for_file: type=lint
 // ignore_for_file: avoid_redundant_argument_values
@@ -25,22 +30,42 @@ import 'package:novel_app/models/reading_anchor.dart' as _i5;
 // ignore_for_file: camel_case_types
 // ignore_for_file: subtype_of_sealed_class
 
+class _FakeDatabase_0 extends _i1.SmartFake implements _i2.Database {
+  _FakeDatabase_0(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
+class _FakeFuture_1<T1> extends _i1.SmartFake implements _i3.Future<T1> {
+  _FakeFuture_1(
+    Object parent,
+    Invocation parentInvocation,
+  ) : super(
+          parent,
+          parentInvocation,
+        );
+}
+
 /// A class which mocks [INovelRepository].
 ///
 /// See the documentation for Mockito's code generation for more information.
-class MockINovelRepository extends _i1.Mock implements _i2.INovelRepository {
+class MockINovelRepository extends _i1.Mock implements _i4.INovelRepository {
   MockINovelRepository() {
     _i1.throwOnMissingStub(this);
   }
 
   @override
-  _i3.Future<List<_i4.Novel>> getNovels() => (super.noSuchMethod(
+  _i3.Future<List<_i5.Novel>> getNovels() => (super.noSuchMethod(
         Invocation.method(
           #getNovels,
           [],
         ),
-        returnValue: _i3.Future<List<_i4.Novel>>.value(<_i4.Novel>[]),
-      ) as _i3.Future<List<_i4.Novel>>);
+        returnValue: _i3.Future<List<_i5.Novel>>.value(<_i5.Novel>[]),
+      ) as _i3.Future<List<_i5.Novel>>);
 
   @override
   _i3.Future<bool> isInBookshelf(String? novelUrl) => (super.noSuchMethod(
@@ -78,19 +103,19 @@ class MockINovelRepository extends _i1.Mock implements _i2.INovelRepository {
       ) as _i3.Future<int>);
 
   @override
-  _i3.Future<_i5.ReadingAnchor?> getLastReadAnchor(String? novelUrl) =>
+  _i3.Future<_i6.ReadingAnchor?> getLastReadAnchor(String? novelUrl) =>
       (super.noSuchMethod(
         Invocation.method(
           #getLastReadAnchor,
           [novelUrl],
         ),
-        returnValue: _i3.Future<_i5.ReadingAnchor?>.value(),
-      ) as _i3.Future<_i5.ReadingAnchor?>);
+        returnValue: _i3.Future<_i6.ReadingAnchor?>.value(),
+      ) as _i3.Future<_i6.ReadingAnchor?>);
 
   @override
   _i3.Future<int> updateLastReadAnchor(
     String? novelUrl,
-    _i5.ReadingAnchor? anchor,
+    _i6.ReadingAnchor? anchor,
   ) =>
       (super.noSuchMethod(
         Invocation.method(
@@ -148,22 +173,22 @@ class MockINovelRepository extends _i1.Mock implements _i2.INovelRepository {
       ) as _i3.Future<Map<String, int>>);
 
   @override
-  _i3.Future<_i4.Novel?> getNovelByUrl(String? novelUrl) => (super.noSuchMethod(
+  _i3.Future<_i5.Novel?> getNovelByUrl(String? novelUrl) => (super.noSuchMethod(
         Invocation.method(
           #getNovelByUrl,
           [novelUrl],
         ),
-        returnValue: _i3.Future<_i4.Novel?>.value(),
-      ) as _i3.Future<_i4.Novel?>);
+        returnValue: _i3.Future<_i5.Novel?>.value(),
+      ) as _i3.Future<_i5.Novel?>);
 
   @override
-  _i3.Future<_i4.Novel?> getNovelById(int? id) => (super.noSuchMethod(
+  _i3.Future<_i5.Novel?> getNovelById(int? id) => (super.noSuchMethod(
         Invocation.method(
           #getNovelById,
           [id],
         ),
-        returnValue: _i3.Future<_i4.Novel?>.value(),
-      ) as _i3.Future<_i4.Novel?>);
+        returnValue: _i3.Future<_i5.Novel?>.value(),
+      ) as _i3.Future<_i5.Novel?>);
 
   @override
   _i3.Future<String?> getNovelUrlById(int? id) => (super.noSuchMethod(
@@ -205,4 +230,165 @@ class MockINovelRepository extends _i1.Mock implements _i2.INovelRepository {
         ),
         returnValue: _i3.Future<int>.value(0),
       ) as _i3.Future<int>);
+}
+
+/// A class which mocks [TextGameRepository].
+///
+/// See the documentation for Mockito's code generation for more information.
+class MockTextGameRepository extends _i1.Mock
+    implements _i7.TextGameRepository {
+  MockTextGameRepository() {
+    _i1.throwOnMissingStub(this);
+  }
+
+  @override
+  _i3.Future<_i2.Database> get database => (super.noSuchMethod(
+        Invocation.getter(#database),
+        returnValue: _i3.Future<_i2.Database>.value(_FakeDatabase_0(
+          this,
+          Invocation.getter(#database),
+        )),
+      ) as _i3.Future<_i2.Database>);
+
+  @override
+  bool get isWebPlatform => (super.noSuchMethod(
+        Invocation.getter(#isWebPlatform),
+        returnValue: false,
+      ) as bool);
+
+  @override
+  _i3.Future<int> create(_i8.TextGame? game) => (super.noSuchMethod(
+        Invocation.method(
+          #create,
+          [game],
+        ),
+        returnValue: _i3.Future<int>.value(0),
+      ) as _i3.Future<int>);
+
+  @override
+  _i3.Future<_i8.TextGame?> getById(int? id) => (super.noSuchMethod(
+        Invocation.method(
+          #getById,
+          [id],
+        ),
+        returnValue: _i3.Future<_i8.TextGame?>.value(),
+      ) as _i3.Future<_i8.TextGame?>);
+
+  @override
+  _i3.Future<_i8.TextGame?> getByChatSessionId(int? chatSessionId) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #getByChatSessionId,
+          [chatSessionId],
+        ),
+        returnValue: _i3.Future<_i8.TextGame?>.value(),
+      ) as _i3.Future<_i8.TextGame?>);
+
+  @override
+  _i3.Future<List<_i8.TextGame>> listAll() => (super.noSuchMethod(
+        Invocation.method(
+          #listAll,
+          [],
+        ),
+        returnValue: _i3.Future<List<_i8.TextGame>>.value(<_i8.TextGame>[]),
+      ) as _i3.Future<List<_i8.TextGame>>);
+
+  @override
+  _i3.Future<int> update(_i8.TextGame? game) => (super.noSuchMethod(
+        Invocation.method(
+          #update,
+          [game],
+        ),
+        returnValue: _i3.Future<int>.value(0),
+      ) as _i3.Future<int>);
+
+  @override
+  _i3.Future<int> updateStatus(
+    int? id,
+    _i8.TextGameStatus? status,
+  ) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #updateStatus,
+          [
+            id,
+            status,
+          ],
+        ),
+        returnValue: _i3.Future<int>.value(0),
+      ) as _i3.Future<int>);
+
+  @override
+  _i3.Future<int> touchLastPlayed(int? id) => (super.noSuchMethod(
+        Invocation.method(
+          #touchLastPlayed,
+          [id],
+        ),
+        returnValue: _i3.Future<int>.value(0),
+      ) as _i3.Future<int>);
+
+  @override
+  _i3.Future<int> delete(int? id) => (super.noSuchMethod(
+        Invocation.method(
+          #delete,
+          [id],
+        ),
+        returnValue: _i3.Future<int>.value(0),
+      ) as _i3.Future<int>);
+
+  @override
+  _i3.Future<T> guard<T>(
+    String? opTag,
+    _i3.Future<T> Function()? body, {
+    String Function(Object)? message,
+    _i9.LogCategory? category,
+    List<String>? tags,
+  }) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #guard,
+          [
+            opTag,
+            body,
+          ],
+          {
+            #message: message,
+            #category: category,
+            #tags: tags,
+          },
+        ),
+        returnValue: _i10.ifNotNull(
+              _i10.dummyValueOrNull<T>(
+                this,
+                Invocation.method(
+                  #guard,
+                  [
+                    opTag,
+                    body,
+                  ],
+                  {
+                    #message: message,
+                    #category: category,
+                    #tags: tags,
+                  },
+                ),
+              ),
+              (T v) => _i3.Future<T>.value(v),
+            ) ??
+            _FakeFuture_1<T>(
+              this,
+              Invocation.method(
+                #guard,
+                [
+                  opTag,
+                  body,
+                ],
+                {
+                  #message: message,
+                  #category: category,
+                  #tags: tags,
+                },
+              ),
+            ),
+      ) as _i3.Future<T>);
 }

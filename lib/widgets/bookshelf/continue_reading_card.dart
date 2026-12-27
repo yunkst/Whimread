@@ -68,100 +68,121 @@ class ContinueReadingCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           child: Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Transform.translate(
-                  offset: const Offset(0, -38),
-                  child: SizedBox(
-                    width: 82,
-                    child: AspectRatio(
-                      aspectRatio: 3 / 4,
-                      child: NovelCover(
-                        novel: novel,
-                        width: 82,
-                        isReading: true,
-                        isOriginal: novel.url.startsWith('custom://'),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildEyebrow(c),
-                      const SizedBox(height: 4),
-                      Text(
-                        novel.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.novelTitle.copyWith(
-                          fontSize: 19,
-                          color: c.ink,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final textScale = MediaQuery.textScalerOf(context).scale(13);
+                final compact = constraints.maxWidth < 260 || textScale > 18;
+                final coverWidth = compact ? 64.0 : 82.0;
+                final primaryButton =
+                    _pill(label: '继续阅读', primary: true, onTap: onRead, c: c);
+                final detailButton = _pill(
+                    label: '书籍详情', primary: false, onTap: onOpenBookPage, c: c);
+
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Transform.translate(
+                      offset: const Offset(0, -38),
+                      child: SizedBox(
+                        width: coverWidth,
+                        child: AspectRatio(
+                          aspectRatio: 3 / 4,
+                          child: NovelCover(
+                            novel: novel,
+                            width: coverWidth,
+                            isReading: true,
+                            isOriginal: novel.url.startsWith('custom://'),
+                          ),
                         ),
                       ),
-                      if (data.lastLine.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          '"${data.lastLine}"',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildEyebrow(c),
+                          const SizedBox(height: 4),
+                          Text(
+                            novel.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.novelTitle.copyWith(
+                              fontSize: 19,
+                              color: c.ink,
+                            ),
+                          ),
+                          if (data.lastLine.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '"${data.lastLine}"',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
                                     fontSize: 12.5,
                                     height: 1.6,
                                     color: c.inkSoft,
                                   ),
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      _buildProgress(c),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${(data.percent * 100).round()}%',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: c.inkSoft,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          _buildProgress(c),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Text(
+                                '${(data.percent * 100).round()}%',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: c.inkSoft,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  '共 ${data.totalChapters} 章',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                  style:
+                                      TextStyle(fontSize: 11, color: c.inkSoft),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          if (compact)
+                            Column(
+                              children: [
+                                SizedBox(
+                                    width: double.infinity,
+                                    child: primaryButton),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                    width: double.infinity,
+                                    child: detailButton),
+                              ],
+                            )
+                          else
+                            Row(
+                              children: [
+                                Expanded(child: primaryButton),
+                                const SizedBox(width: 10),
+                                Expanded(child: detailButton),
                               ],
                             ),
-                          ),
-                          Text(
-                            '共 ${data.totalChapters} 章',
-                            style: TextStyle(fontSize: 11, color: c.inkSoft),
-                          ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _pill(
-                                label: '继续阅读',
-                                primary: true,
-                                onTap: onRead,
-                                c: c),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _pill(
-                                label: '书籍详情',
-                                primary: false,
-                                onTap: onOpenBookPage,
-                                c: c),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -248,10 +269,13 @@ class ContinueReadingCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
         ),
         child: Container(
-          height: 34,
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           alignment: Alignment.center,
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,

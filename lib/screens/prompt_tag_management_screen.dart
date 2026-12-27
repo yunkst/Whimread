@@ -80,6 +80,12 @@ class PromptTagManagementScreen extends ConsumerWidget {
           selectedCategoryId: state.selectedCategoryId,
           onSelect: notifier.selectCategory,
           onAddCategory: () => _addCategory(context, notifier),
+          onCategoryAction: (category, action) => _onCategoryMenuAction(
+            context,
+            notifier,
+            category,
+            action,
+          ),
         ),
         const Divider(height: 1),
         Expanded(
@@ -132,10 +138,11 @@ class PromptTagManagementScreen extends ConsumerWidget {
       expandedGroupNames: state.expandedGroupNames,
       expandedTags: state.expandedTags,
       onToggleExpand: notifier.toggleGroupExpand,
-      onAddSameName: (group) =>
-          _addTagWithName(context, state, notifier, group.categoryId, group.name),
+      onAddSameName: (group) => _addTagWithName(
+          context, state, notifier, group.categoryId, group.name),
       onDeleteAll: (group) => _deleteAllInGroup(context, notifier, group),
-      onEditSingleTag: (group) => _editSingleTag(context, state, notifier, group),
+      onEditSingleTag: (group) =>
+          _editSingleTag(context, state, notifier, group),
       onEditTag: (tag) => _editTag(context, state, notifier, tag),
       onDeleteTag: (tag) => _deleteTag(context, notifier, tag),
     );
@@ -267,8 +274,7 @@ class PromptTagManagementScreen extends ConsumerWidget {
     PromptTagManagementNotifier notifier,
     PromptTag tag,
   ) async {
-    final category =
-        state.categories.firstWhere((c) => c.id == tag.categoryId);
+    final category = state.categories.firstWhere((c) => c.id == tag.categoryId);
     final result = await showDialog<PromptTag>(
       context: context,
       builder: (context) => TagEditDialog(

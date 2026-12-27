@@ -141,10 +141,14 @@ class _ReaderContentViewState extends State<ReaderContentView> {
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => widget.onPointerDown(),
         onPointerUp: (_) => widget.onPointerUp(),
-        child: SingleChildScrollView(
+        // 编辑态继续复用 ListView：若换成 SingleChildScrollView，切换帧会
+        // 先 attach 新 ScrollPosition、再 detach 旧 Position；同帧监听同一
+        // controller 的 ReaderScrollProgress 读取 controller.position 就会
+        // 触发「attached to multiple scroll views」断言。
+        child: ListView(
           controller: widget.scrollController,
           padding: const EdgeInsets.all(16.0),
-          child: _buildFullTextEditor(),
+          children: [_buildFullTextEditor()],
         ),
       );
     }

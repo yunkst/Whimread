@@ -7,6 +7,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -85,8 +86,17 @@ class FindBookRecent {
   int get hashCode => Object.hash(title, url, visitedAtMs);
 }
 
-/// 内置默认站点（与设计稿 60-data.js 对齐；用户可在宫格「管理」增删）
+/// 内置默认站点。用户可在宫格「管理」增删。
 const List<FindBookSite> kDefaultFindBookSites = [
+  FindBookSite(name: '番茄小说', url: 'https://fanqienovel.com/'),
+  FindBookSite(name: '纵横中文网', url: 'https://www.zongheng.com/'),
+  FindBookSite(name: '17K 小说', badge: '17K', url: 'https://www.17k.com/'),
+  FindBookSite(name: '晋江文学城', url: 'https://www.jjwxc.net/'),
+];
+
+/// 旧版内置站点。域名已失效，仅用于把“未修改过默认列表”的老用户
+/// 自动迁移到新列表；用户自定义列表不会被覆盖。
+const List<FindBookSite> _legacyDefaultFindBookSites = [
   FindBookSite(name: '笔岸文学', url: 'https://www.bioan.com/'),
   FindBookSite(name: '星文网', url: 'https://www.xingwen.tv/'),
   FindBookSite(name: '沧浪书院', url: 'https://www.canglan.club/'),
@@ -129,6 +139,9 @@ class FindBookPrefs {
         } catch (_) {
           // 单条坏数据只跳过该条
         }
+      }
+      if (listEquals(out, _legacyDefaultFindBookSites)) {
+        return kDefaultFindBookSites;
       }
       return out;
     } catch (_) {

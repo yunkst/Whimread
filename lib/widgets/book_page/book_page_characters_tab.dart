@@ -57,7 +57,7 @@ class BookPageCharactersTab extends ConsumerWidget {
                       Text('还没有人物卡',
                           style: TextStyle(fontSize: 14, color: c.ink)),
                       const SizedBox(height: 4),
-                      Text('让 AI 读完全书，自动梳理人物、别名与关系。',
+                      Text('可让 AI 阅读章节后创建人物卡；关系图按已记录的关系与登场章节展示。',
                           style: TextStyle(fontSize: 12, color: c.inkSoft)),
                     ],
                   ),

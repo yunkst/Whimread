@@ -18,6 +18,7 @@
 library;
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../models/novel.dart';
 import '../../models/text_game.dart';
@@ -27,7 +28,7 @@ import 'bookshelf_providers.dart';
 import 'continue_reading_providers.dart';
 import 'database_providers.dart';
 import 'scenario_sessions_provider.dart';
-import 'side_story_mutation_provider.dart';
+import 'side_story_signal_provider.dart';
 import 'text_game_providers.dart';
 
 part 'bookshelf_mutation_provider.g.dart';
@@ -63,8 +64,7 @@ class BookshelfMutation extends _$BookshelfMutation {
     final repo = ref.read(novelRepositoryProvider);
     final storedUrl =
         await repo.findExistingBookshelfUrl(novel.url) ?? novel.url;
-    final int? novelId =
-        novel.id ?? (await repo.getNovelByUrl(storedUrl))?.id;
+    final int? novelId = novel.id ?? (await repo.getNovelByUrl(storedUrl))?.id;
     if (novelId == null) return const <TextGame>[];
     final all = await ref.read(textGameRepositoryProvider).listAll();
     return all
@@ -74,13 +74,19 @@ class BookshelfMutation extends _$BookshelfMutation {
 
   /// 移出书架（完整级联，唯一写路径）。
   ///
-  /// 书架页与作品页共用：取消正在进行的绑定文字游戏会话 → 删绑定文字游戏
-  /// → 删宿主全部番外（含子番外）→ 从 bookshelf 移除小说。
+  /// 书架页与作品页共用：取消正在进行的绑定文字游戏会话 → 在同一事务内
+  /// 删除绑定文字游戏、番外树与小说行。取消会话是进程内副作用，无法随
+  /// SQLite 回滚；因此所有可能失败的绑定查询都会在取消前完成，数据库写入
+  /// 则全部由单个事务保证“全成或全撤”。事务失败时书架/游戏/番外均保持
+  /// 原样，调用方可提示用户重试。
   /// 网页添加/Agent 工具等仅需移除小说行的路径仍可用 [removeNovel]。
   Future<void> removeNovelCascade(Novel novel) async {
     final repo = ref.read(novelRepositoryProvider);
     final storedUrl =
         await repo.findExistingBookshelfUrl(novel.url) ?? novel.url;
+
+    // fail-closed：确认弹窗和这里共用同一查询。查询失败必须上抛，绝不能
+    // 在“不知道是否有绑定游戏”的情况下继续删除。
     final games = await boundGames(novel);
     if (games.isNotEmpty) {
       final session = ref
@@ -90,16 +96,152 @@ class BookshelfMutation extends _$BookshelfMutation {
           games.any((g) => g.chatSessionId == session.sessionId)) {
         await session.cancel();
       }
-      final gameRepo = ref.read(textGameRepositoryProvider);
-      for (final g in games) {
-        if (g.id != null) await gameRepo.delete(g.id!);
-      }
-      ref.invalidate(textGamesProvider);
     }
-    await ref
-        .read(sideStoryMutationProvider.notifier)
-        .deleteSideStoriesOfNovel(storedUrl);
-    await removeNovel(storedUrl);
+
+    final db = await ref.read(databaseConnectionProvider).database;
+    await db.transaction((txn) async {
+      final novelRows = await txn.query(
+        'bookshelf',
+        columns: ['id'],
+        where: 'url = ? AND isSideStory = 0',
+        whereArgs: [storedUrl],
+        limit: 1,
+      );
+      if (novelRows.isEmpty) {
+        throw StateError('小说已不在书架中，请刷新后重试');
+      }
+      final novelId = novelRows.single['id'] as int;
+
+      // 事务内重新读取绑定关系，避免确认后到写库前发生并发变更。
+      final boundRows = await txn.query(
+        'text_games',
+        columns: ['id', 'chatSessionId'],
+        where: 'sourceNovelId = ?',
+        whereArgs: [novelId],
+      );
+      final expectedGames = {
+        for (final game in games)
+          if (game.id != null) (id: game.id!, sessionId: game.chatSessionId),
+      };
+      for (final row in boundRows) {
+        final identity = (
+          id: row['id'] as int,
+          sessionId: row['chatSessionId'] as int,
+        );
+        if (!expectedGames.contains(identity)) {
+          throw StateError('文字游戏绑定关系已变化，请重试');
+        }
+      }
+
+      for (final row in boundRows) {
+        final sessionId = row['chatSessionId'] as int;
+        await txn.delete(
+          'chat_sessions',
+          where: 'id = ?',
+          whereArgs: [sessionId],
+        );
+        await txn.delete(
+          'text_games',
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+
+      await _deleteSideStoryForest(txn, storedUrl);
+
+      final removed = await txn.delete(
+        'bookshelf',
+        where: 'url = ? AND isSideStory = 0',
+        whereArgs: [storedUrl],
+      );
+      if (removed == 0) {
+        throw StateError('小说移除失败，请重试');
+      }
+    });
+
+    // 只有事务提交成功后才通知 UI，避免失败路径刷新出半真半假的数据。
+    if (games.isNotEmpty) ref.invalidate(textGamesProvider);
+    ref.read(sideStorySignalProvider(storedUrl).notifier).bump();
+    _invalidateBookshelf();
+  }
+
+  /// 在同一个事务内删除宿主下的整片番外森林（含任意层级子番外）。
+  ///
+  /// 与 SideStoryRepository.deleteSideStoryTree 的清理范围保持一致，但使用
+  /// 调用方的事务，避免“游戏已删、番外删一半、小说移除失败”的不可补偿状态。
+  Future<void> _deleteSideStoryForest(
+    DatabaseExecutor txn,
+    String anchorNovelUrl,
+  ) async {
+    final initialChildren = await txn.query(
+      'bookshelf',
+      columns: ['url'],
+      where: 'isSideStory = 1 AND anchorNovelUrl = ?',
+      whereArgs: [anchorNovelUrl],
+    );
+    final pending = <String>[
+      for (final child in initialChildren) child['url'] as String,
+    ];
+    final visited = <String>{anchorNovelUrl};
+    while (pending.isNotEmpty) {
+      final sideStoryUrl = pending.removeLast();
+      if (!visited.add(sideStoryUrl)) continue;
+      final children = await txn.query(
+        'bookshelf',
+        columns: ['url'],
+        where: 'isSideStory = 1 AND anchorNovelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      for (final child in children) {
+        final url = child['url'] as String;
+        if (!visited.contains(url)) pending.add(url);
+      }
+
+      final chapterRows = await txn.query(
+        'novel_chapters',
+        columns: ['chapterUrl'],
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      for (final chapter in chapterRows) {
+        final chapterUrl = chapter['chapterUrl'] as String;
+        await txn.delete(
+          'paragraph_annotations',
+          where: 'chapterUrl = ?',
+          whereArgs: [chapterUrl],
+        );
+        await txn.delete(
+          'chapter_versions',
+          where: 'chapterUrl = ?',
+          whereArgs: [chapterUrl],
+        );
+      }
+      await txn.delete(
+        'chapter_cache',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'reader_marks',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'reader_bookmarks',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'bookshelf',
+        where: 'url = ? AND isSideStory = 1',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'novel_chapters',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+    }
   }
 
   /// 切换小说的书架归属（在则移除 / 不在则加入）。
@@ -190,6 +332,11 @@ class BookshelfMutation extends _$BookshelfMutation {
   /// 不执行——避免 UI 显示"写了但没刷干净"的半真半假状态。
   Future<T> _wrap<T>(Future<T> Function() op) async {
     final result = await op();
+    _invalidateBookshelf();
+    return result;
+  }
+
+  void _invalidateBookshelf() {
     ref.invalidate(bookshelfNovelsProvider);
     ref.invalidate(shelfNovelsProvider);
     ref.invalidate(shelfCacheStatsProvider);
@@ -198,6 +345,5 @@ class BookshelfMutation extends _$BookshelfMutation {
     // （此前缺这两个失效，读完返回书架排序滞后）。
     ref.invalidate(shelfLastReadTimesProvider);
     ref.invalidate(continueReadingInfoProvider);
-    return result;
   }
 }

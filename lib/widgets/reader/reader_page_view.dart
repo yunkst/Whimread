@@ -169,6 +169,10 @@ class _ReaderPageViewState extends State<ReaderPageView>
   bool _incomingIsBase = false; // cover 后退：base 在上层滑动，incoming 垫底
   bool _busy = false;
 
+  // 页面内容缓存：翻页/拖拽帧只动 Transform，不再重建整页文字子树。
+  // key = (pageIndex, 选区)；排版/标注/配色变化时整体失效。
+  final Map<String, Widget> _pageContentCache = {};
+
   // 拖拽
   bool _dragging = false;
   double _dragDx = 0;
@@ -191,6 +195,16 @@ class _ReaderPageViewState extends State<ReaderPageView>
     if (widget.controller != old.controller) {
       old.controller?._detach(this);
       widget.controller?._attach(this);
+    }
+    // 标注/选区/配色变化影响页面内容子树（但不动排版），缓存须失效。
+    // identity 比较即可：父层每次 build 传入新 Map/List 实例。
+    if (!identical(widget.marksByChapter, old.marksByChapter) ||
+        widget.activeSelection != old.activeSelection ||
+        widget.palette != old.palette ||
+        widget.markHighlightColor != old.markHighlightColor ||
+        widget.selectionColor != old.selectionColor ||
+        !identical(widget.rawParagraphs, old.rawParagraphs)) {
+      _invalidatePageCache();
     }
     if (widget.chapterKey != old.chapterKey) {
       // 换章：保留旧排版到新正文完成后的帧末重排，避免 build 期同步量页。
@@ -318,6 +332,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
       page = _nearestPageForPosition(oldPos.$1, oldPos.$2);
     }
     _page = page.clamp(0, _pages.length - 1);
+    // 排版结果变了 → 页面内容子树整体失效，下一帧按新分页重建缓存。
+    _invalidatePageCache();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -471,6 +487,9 @@ class _ReaderPageViewState extends State<ReaderPageView>
   void _dragMove(DragUpdateDetails d) {
     if (!_dragging || _busy) return;
     _dragDx += d.delta.dx;
+    final double pageW = _viewport.width == 0
+        ? 1
+        : _viewport.width - widget.pageInsets.horizontal;
     if (_dragDir == 0 && _dragDx.abs() > 12) {
       final int dir = _dragDx < 0 ? 1 : -1;
       final int target = _page + dir;
@@ -483,7 +502,12 @@ class _ReaderPageViewState extends State<ReaderPageView>
             dir < 0 && widget.settings.pageMode == ReaderPageMode.cover;
       });
     }
-    if (_dragDir != 0) setState(() {});
+    if (_dragDir != 0) {
+      // 拖拽进度直接驱动控制器：AnimatedBuilder 逐帧重建变换小层，
+      // 页面内容静态复用，拖拽帧无整页 rebuild。
+      _turnCtrl.value =
+          (_dragDx.abs() / (pageW == 0 ? 1 : pageW)).clamp(0.0, 1.0);
+    }
   }
 
   void _dragEnd(DragEndDetails d) {
@@ -504,8 +528,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
 
     if (commit) {
       setState(() => _busy = true);
-      // 从拖拽进度续播到完成（拖拽进度即动画完成度）
-      _turnCtrl.value = progress;
+      // 从拖拽进度续播到完成（拖拽进度即动画完成度；同一控制器同一数值
+      // 起点，续播与跟手视觉连续）
       _onTurnCompleted(() {
         setState(() {
           _page = target;
@@ -517,11 +541,9 @@ class _ReaderPageViewState extends State<ReaderPageView>
       });
       _turnCtrl.forward();
     } else {
-      // 弹回：从当前拖拽进度倒放回 0（dismissed = 完全复位）
-      setState(() {
-        _busy = true;
-        _turnCtrl.value = progress;
-      });
+      // 弹回：从当前拖拽进度倒放回 0（dismissed = 完全复位；控制器 value
+      // 已停在拖拽进度，无需再赋值）
+      setState(() => _busy = true);
       _onTurnDismissed(() {
         setState(() {
           _incomingPage = null;
@@ -571,62 +593,53 @@ class _ReaderPageViewState extends State<ReaderPageView>
 
       final double pageW = _viewport.width - widget.pageInsets.horizontal;
       final bool turning = _incomingPage != null;
-      final double turnT = turning
-          ? (_dragging
-              ? (_dragDx.abs() / (pageW == 0 ? 1 : pageW)).clamp(0.0, 1.0)
-              : CurvedAnimation(
-                  parent: _turnCtrl,
-                  curve: AppMotion.layerEmphasized,
-                ).value)
-          : 1.0;
       final int dir = turning ? (_incomingPage! > _page ? 1 : -1) : 1;
 
-      final Widget base = Positioned.fill(
-        child: _pageLayer(
-          pageIndex: _page,
-          isBase: true,
-          turning: turning,
-          turnT: turnT,
-          dir: dir,
-          pageW: pageW,
-        ),
-      );
-      final Widget? incoming = turning
-          ? Positioned.fill(
-              child: _pageLayer(
-                pageIndex: _incomingPage!,
-                isBase: false,
-                turning: true,
-                turnT: turnT,
-                dir: dir,
-                pageW: pageW,
-              ),
-            )
-          : null;
+      // 页面内容为静态 child：翻页/拖拽帧只重建 Transform/层序/阴影小层，
+      // 整页文字子树经缓存复用，不再逐帧 rebuild + layout。
+      final Widget base = _pageSurface(_page);
+      final Widget? incoming = turning ? _pageSurface(_incomingPage!) : null;
 
-      // 层序：cover 后退时 base 在上（向右滑出让出垫底的上一页）
-      final List<Widget> stageChildren = (turning && _incomingIsBase)
-          ? [incoming!, base]
-          : [base, if (incoming != null) incoming];
+      final bool gestureEnabled = !_busy || _dragging;
 
       return Container(
         color: widget.palette.bgColor,
         child: ClipRect(
           child: Stack(
             children: [
-              // 页面区（含留白）承接手势
+              // 页面区（含留白）承接手势；动画/拖拽帧由 AnimatedBuilder 逐帧
+              // 重建变换小层，静态页面内容由闭包捕获，零 rebuild/layout。
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (d) => _handleTapUp(d, pageW),
-                  onHorizontalDragStart: _dragStart,
-                  onHorizontalDragUpdate: _dragMove,
-                  onHorizontalDragEnd: _dragEnd,
-                  onHorizontalDragCancel: _dragCancel,
+                  onTapUp:
+                      gestureEnabled ? (d) => _handleTapUp(d, pageW) : null,
+                  onHorizontalDragStart: gestureEnabled ? _dragStart : null,
+                  onHorizontalDragUpdate: gestureEnabled ? _dragMove : null,
+                  onHorizontalDragEnd: gestureEnabled ? _dragEnd : null,
+                  onHorizontalDragCancel: gestureEnabled ? _dragCancel : null,
                   child: Padding(
                     padding: widget.pageInsets,
-                    child: ClipRect(
-                      child: Stack(children: stageChildren),
+                    child: AnimatedBuilder(
+                      animation: _turnCtrl,
+                      builder: (context, _) {
+                        final bool turningNow = _incomingPage != null;
+                        final double raw = _turnCtrl.value;
+                        final double turnT = turningNow
+                            ? (_dragging
+                                ? raw
+                                : AppMotion.layerEmphasized.transform(raw))
+                            : 1.0;
+                        return turningNow
+                            ? _turnStage(
+                                pageW: pageW,
+                                dir: dir,
+                                base: base,
+                                incoming: incoming!,
+                                turnT: turnT,
+                              )
+                            : base;
+                      },
                     ),
                   ),
                 ),
@@ -639,28 +652,48 @@ class _ReaderPageViewState extends State<ReaderPageView>
     });
   }
 
-  /// 单页层变换（transform 只在翻页进行中生效）：
-  /// - cover 下一页：incoming 在上层 x: +W→0 带左缘投影；base 静止
-  /// - cover 上一页（_incomingIsBase）：base 在上层 x: 0→+W；incoming 垫底
-  /// - slide：incoming x: ±W→0；base x: 0→∓W
-  Widget _pageLayer({
-    required int pageIndex,
+  /// 翻页进行中的舞台：按当前动画值（拖拽=原始进度，续播=曲线值）计算
+  /// 每层 Transform 与阴影。build 只发生在这里，页面层保持不变。
+  Widget _turnStage({
+    required double pageW,
+    required int dir,
+    required Widget base,
+    required Widget incoming,
+    required double turnT,
+  }) {
+    final bool coverBack = _incomingIsBase;
+
+    final Widget baseLayer =
+        _applyTurn(base, isBase: true, turnT: turnT, dir: dir, pageW: pageW);
+    final Widget incomingLayer = _applyTurn(incoming,
+        isBase: false, turnT: turnT, dir: dir, pageW: pageW);
+
+    return ClipRect(
+      child: Stack(
+        children:
+            coverBack ? [incomingLayer, baseLayer] : [baseLayer, incomingLayer],
+      ),
+    );
+  }
+
+  /// 给静态页面层套上当前帧的位移与阴影（只在翻页中生效）。
+  Widget _applyTurn(
+    Widget child, {
     required bool isBase,
-    required bool turning,
     required double turnT,
     required int dir,
     required double pageW,
   }) {
     final mode = widget.settings.pageMode;
     double dx = 0;
-    bool showShadow = false;
-    if (turning && turnT < 1.0) {
+    double shadowAlpha = 0;
+    if (turnT < 1.0) {
       if (mode == ReaderPageMode.cover) {
         if (isBase) {
           if (_incomingIsBase) dx = pageW * turnT;
         } else {
           dx = pageW * (1 - turnT);
-          showShadow = true;
+          shadowAlpha = 0.28 * (1 - turnT);
         }
       } else if (mode == ReaderPageMode.slide) {
         if (isBase) {
@@ -671,31 +704,71 @@ class _ReaderPageViewState extends State<ReaderPageView>
       }
     }
 
-    // 页边距由外层 GestureDetector 下的 Padding(pageInsets) 统一应用；
-    // 这里不能再 Padding 一次（此前双重应用导致实际内容区比 _contentSize
-    // 小一圈，每页底部文字被 ClipRect 裁掉）。
-    Widget layer = Container(
-      color: widget.palette.bgColor,
-      child: _buildPageContent(pageIndex),
-    );
-
+    Widget layer = child;
+    // 静态渐变条模拟页缘投影：每帧变参的 BoxShadow blur 是光栅线程最贵
+    // 的操作之一（Impeller 下尤甚），渐变只动 opacity，成本可忽略。
+    if (shadowAlpha > 0) {
+      layer = Stack(
+        fit: StackFit.expand,
+        children: [
+          layer,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: shadowAlpha.clamp(0.0, 1.0),
+                child: const SizedBox(
+                  width: 18,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Color(0x66000000),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     if (dx != 0) {
       layer = Transform.translate(offset: Offset(dx, 0), child: layer);
     }
-    if (showShadow) {
-      layer = DecoratedBox(
-        decoration: BoxDecoration(
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.28 * (1 - turnT)),
-              blurRadius: 24,
-            ),
-          ],
-        ),
-        child: layer,
-      );
-    }
     return layer;
+  }
+
+  /// 单页表面（静态）：命中缓存则直接复用既有子树，拖拽/动画帧零重建。
+  Widget _pageSurface(int pageIndex) {
+    return Container(
+      color: widget.palette.bgColor,
+      child: _cachedPageContent(pageIndex),
+    );
+  }
+
+  /// 页面内容缓存。排版/章节/选区/标注变化时失效（_invalidatePageCache），
+  /// 命中时同一页返回同一 Widget 实例 → Element 树直接复用，拖拽帧不做
+  /// 任何 ParagraphWidget 构造与文本 layout。
+  Widget _cachedPageContent(int pageIndex) {
+    final index = pageIndex.clamp(0, _pages.length - 1);
+    final key =
+        '$index|${widget.activeSelection == null ? '' : '${widget.activeSelection!.paragraphIndex}_${widget.activeSelection!.start}_${widget.activeSelection!.end}'}';
+    final cached = _pageContentCache[key];
+    if (cached != null) return cached;
+    final widget_ = _buildPageContent(index);
+    if (_pageContentCache.length > 8) _pageContentCache.clear();
+    _pageContentCache[key] = widget_;
+    return widget_;
+  }
+
+  void _invalidatePageCache() {
+    _pageContentCache.clear();
   }
 
   Widget _buildPageContent(int pageIndex) {

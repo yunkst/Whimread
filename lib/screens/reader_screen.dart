@@ -454,11 +454,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   @override
   void deactivate() {
-    // 清除 Agent 阅读上下文（deactivate 中 ref 仍有效，同步执行即可）
-    // 注：复用 mounted 兜底，防止极端时序下 widget 已 dispose
-    if (mounted) {
-      ref.read(readingContextProvider.notifier).state = const ReadingContext();
-    }
+    // deactivate 发生在组件树卸载/重组阶段，不能同步修改 Provider；先捕获
+    // 全局 StateProvider 的 notifier，帧末再清理，避免污染下一次 build。
+    final readingContextNotifier = ref.read(readingContextProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      readingContextNotifier.state = const ReadingContext();
+    });
     // 章内阅读位置兜底落库（节流窗口内的最后位置不丢；deactivate 阶段
     // ref 仍有效，写库异步完成即可，幂等写入无副作用）。
     // 仅在采样窗口已打开（用户本次真实滚动过）时写：重进不滚动就退出

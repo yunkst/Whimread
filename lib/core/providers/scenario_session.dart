@@ -245,7 +245,8 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   ///   LLM 协议的轮次边界拆成多个气泡。
   /// - tool：已被前一个 assistant 吸收，跳过。
   @visibleForTesting
-  static List<AgentChatMessage> projectUiMessagesForTest(List<ChatMessage> msgs) =>
+  static List<AgentChatMessage> projectUiMessagesForTest(
+          List<ChatMessage> msgs) =>
       _projectUiMessages(msgs);
 
   static List<AgentChatMessage> _projectUiMessages(
@@ -290,9 +291,11 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
               id: tc.id,
               name: tc.name,
               arguments: tc.arguments,
-              status: toolMsg != null
-                  ? AgentToolStatus.completed
-                  : AgentToolStatus.running,
+              status: toolMsg == null
+                  ? AgentToolStatus.running
+                  : _toolResultSucceeded(toolMsg.content)
+                      ? AgentToolStatus.completed
+                      : AgentToolStatus.error,
               result: toolMsg?.content,
             )));
           }
@@ -306,6 +309,18 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     }
     flushTurn();
     return ui;
+  }
+
+  /// 工具结果只要包含 error 字段就是失败；纯文本工具没有该字段。
+  /// 投影历史时不能把“有结果”误当成“执行成功”。
+  static bool _toolResultSucceeded(String? content) {
+    if (content == null || content.isEmpty) return true;
+    try {
+      final decoded = jsonDecode(content);
+      return decoded is! Map<String, dynamic> || !decoded.containsKey('error');
+    } catch (_) {
+      return true;
+    }
   }
 
   /// 从 fromIndex+1 开始找 role='tool' 且 toolCallId 匹配的消息
@@ -929,7 +944,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     completer.complete(outcome);
   }
 
-
   /// 从本轮 agent 消息扫描成功 update_chapter_content 次数。
   ///
   /// - [error] 非空 → 失败（返回 failure）
@@ -959,7 +973,8 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
         final toolMsg = _findToolResult(_agentMessages, i, c.id);
         if (toolMsg == null) continue;
         try {
-          final parsed = jsonDecode(toolMsg.content ?? '') as Map<String, dynamic>;
+          final parsed =
+              jsonDecode(toolMsg.content ?? '') as Map<String, dynamic>;
           if (parsed['success'] == true) updateCount++;
         } catch (_) {
           // 非 JSON 或解析失败 → 不计入成功
@@ -1046,8 +1061,8 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     );
     _notifyStateChanged();
 
-    unawaited(_persistence.rewriteAgentMessagesInDb(agentIdx,
-        logTag: 'db_rewrite'));
+    unawaited(
+        _persistence.rewriteAgentMessagesInDb(agentIdx, logTag: 'db_rewrite'));
     // rollback 砍掉了 user 消息及其后所有内容，失败轮标记必然失效 → 清空避免 retry 误用
     _failedRoundStartIndex = null;
     contentCallback(userContent);

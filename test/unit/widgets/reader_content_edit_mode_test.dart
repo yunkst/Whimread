@@ -1,0 +1,149 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:novel_app/core/providers/reader_edit_mode_provider.dart';
+import 'package:novel_app/models/chapter.dart';
+import 'package:novel_app/models/novel.dart';
+import 'package:novel_app/widgets/reader/reader_app_bar.dart';
+import 'package:novel_app/widgets/reader/reader_chapter_segment.dart';
+import 'package:novel_app/widgets/reader/reader_content_view.dart';
+import 'package:novel_app/widgets/reader/reader_scroll_controller.dart';
+import 'package:novel_app/widgets/reader/reader_scroll_progress.dart';
+
+void main() {
+  testWidgets('阅读器进入全文编辑模式不触发 ErrorWidget', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final segment = ReaderChapterSegment(
+      chapterUrl: 'chapter-1',
+      chapterTitle: '第一章',
+      paragraphs: const ['第一段正文。', '第二段正文。'],
+    );
+
+    Widget build({required bool edit}) => MaterialApp(
+          home: Scaffold(
+            body: ReaderContentView(
+              segments: [segment],
+              blockStartKeys: const {},
+              fontSize: 18,
+              isEditMode: edit,
+              isAutoScrolling: false,
+              onContentChanged: (_, __) {},
+              scrollController: controller,
+              onPointerDown: () {},
+              onPointerUp: () {},
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(build(edit: false));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(build(edit: true));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.textContaining('页面出错了'), findsNothing);
+  });
+
+  testWidgets('真实 provider、滚动控制器和进度线切换编辑模式首帧无异常', (tester) async {
+    final controller = ReaderScrollController();
+    addTearDown(controller.dispose);
+    final novel = Novel(title: '测试小说', author: '测试作者', url: 'novel-1');
+    final chapter = Chapter(title: '第一章', url: 'chapter-1');
+    final segment = ReaderChapterSegment(
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+      paragraphs: const ['第一段正文。', '第二段正文。'],
+    );
+    final changes = <String>[];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              final isEditMode = ref.watch(readerEditModeProvider);
+              return Scaffold(
+                body: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  child: KeyedSubtree(
+                    key: const ValueKey('scroll-reader'),
+                    child: Stack(
+                      children: [
+                        ReaderContentView(
+                          segments: [segment],
+                          blockStartKeys: const {},
+                          fontSize: 18,
+                          isEditMode: isEditMode,
+                          isAutoScrolling: false,
+                          onContentChanged: (_, content) =>
+                              changes.add(content),
+                          scrollController: controller,
+                          onPointerDown: () {},
+                          onPointerUp: () {},
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: ReaderScrollProgress(
+                            controller: controller,
+                            color: Colors.amber,
+                            trackColor: Colors.grey,
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: ReaderAppBar(
+                            novel: novel,
+                            currentChapter: chapter,
+                            chapters: [chapter],
+                            isEditMode: isEditMode,
+                            onToggleEditMode: () => ref
+                                .read(readerEditModeProvider.notifier)
+                                .toggle(),
+                            onSaveAndExitEditMode: () => ref
+                                .read(readerEditModeProvider.notifier)
+                                .toggle(),
+                            onMenuAction: (_) {},
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ListView), findsOneWidget);
+
+    // 必须检查点击后的首帧：旧实现只在 AnimatedBuilder 重建进度线时抛异常。
+    await tester.tap(find.byTooltip('进入编辑模式'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.textContaining('页面出错了'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.enterText(find.byType(TextField), '修改后的正文。');
+    await tester.tap(find.byTooltip('完成编辑并保存'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TextField), findsNothing);
+    expect(changes, isNotEmpty);
+    expect(changes, everyElement('修改后的正文。'));
+    expect(find.textContaining('页面出错了'), findsNothing);
+  });
+}

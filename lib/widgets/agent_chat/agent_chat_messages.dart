@@ -133,7 +133,7 @@ class _AgentChatMessagesState extends ConsumerState<AgentChatMessages> {
     const quickPrompts = <String>[
       '✨ 续写本章',
       '🔖 给这章写个番外',
-      '👤 梳理本章人物关系',
+      '👤 梳理本章人物',
     ];
     return Center(
       child: SingleChildScrollView(

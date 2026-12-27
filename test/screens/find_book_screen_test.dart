@@ -29,10 +29,10 @@ void main() {
 
     expect(find.text('找书'), findsOneWidget);
     expect(find.text('站点取书 · 自动识别目录'), findsOneWidget);
-    expect(find.text('笔岸文学'), findsOneWidget);
-    expect(find.text('星文网'), findsOneWidget);
-    expect(find.text('沧浪书院'), findsOneWidget);
-    expect(find.text('旧籍档案'), findsOneWidget);
+    expect(find.text('番茄小说'), findsOneWidget);
+    expect(find.text('纵横中文网'), findsOneWidget);
+    expect(find.text('17K 小说'), findsOneWidget);
+    expect(find.text('晋江文学城'), findsOneWidget);
     expect(find.text('还没有浏览记录'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

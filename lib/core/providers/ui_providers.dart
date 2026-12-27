@@ -12,9 +12,40 @@ library;
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../services/backup_service.dart';
+import '../../services/logger_service.dart';
 import '../navigation/home_tab.dart';
 
 part 'ui_providers.g.dart';
+
+/// 应用 UI 重启回调。
+///
+/// 生产由 main.dart 注入：释放旧 ProviderContainer 后重新 runApp。
+/// 测试可覆盖为普通回调，以验证恢复完成后确实请求重启。
+typedef ApplicationRestartCallback = void Function();
+
+/// 由 main 在启动时赋值；默认实现保留为安全兜底。
+ApplicationRestartCallback? applicationRestartHandler;
+
+/// 请求重建 ProviderContainer 与整个应用 UI。
+void restartApplicationUi() {
+  final handler = applicationRestartHandler;
+  if (handler == null) {
+    LoggerService.instance.w(
+      '应用重启请求被忽略：尚未注册重启处理器',
+      category: LogCategory.ui,
+      tags: ['restart', 'missing-handler'],
+    );
+    return;
+  }
+  handler();
+}
+
+final applicationRestartProvider =
+    Provider<ApplicationRestartCallback>((ref) => restartApplicationUi);
+
+/// 备份服务 Provider，供设置页注入 fake/ mock。
+final backupServiceProvider = Provider<BackupService>((ref) => BackupService());
 
 // ==================== Home Tab Switcher ====================
 

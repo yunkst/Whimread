@@ -146,13 +146,23 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
 
   Future<void> _removeFromBookshelf(Novel novel) async {
     // 文字游戏绑定检查：游戏共享该小说的角色卡，小说移除前先一并删游戏
-    var boundGames = <TextGame>[];
+    List<TextGame> boundGames;
     try {
       boundGames =
           await ref.read(bookshelfMutationProvider.notifier).boundGames(novel);
-    } catch (_) {
-      // 列表读取失败不阻断删除主流程（届时游戏成为残局，可手动删除）
+    } catch (e, stackTrace) {
+      if (!mounted) return;
+      ErrorHelper.showErrorWithLog(
+        context,
+        '无法确认关联的文字游戏，未执行删除，请稍后重试',
+        error: e,
+        stackTrace: stackTrace,
+        category: LogCategory.database,
+        tags: ['bookshelf', 'remove', 'precheck', 'failed'],
+      );
+      return;
     }
+    if (!mounted) return;
     final confirmed = await ConfirmDialog.show(
       context,
       title: '移出书架',
@@ -179,7 +189,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
         if (!mounted) return;
         ErrorHelper.showErrorWithLog(
           context,
-          '从书架移除失败',
+          '从书架移除失败，请稍后重试',
           error: e,
           stackTrace: stackTrace,
           category: LogCategory.database,

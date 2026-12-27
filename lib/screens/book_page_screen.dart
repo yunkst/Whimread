@@ -300,6 +300,8 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                             BookPageSideStoriesTab(
                               isOriginal:
                                   widget.novel.url.startsWith('custom://'),
+                              sideStoryCount: _sideStoryCounts.values
+                                  .fold<int>(0, (sum, count) => sum + count),
                               onOpenSideStories: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(

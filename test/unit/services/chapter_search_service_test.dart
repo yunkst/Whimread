@@ -72,6 +72,18 @@ void main() {
     expect(repo.callCount, 0, reason: '空关键词不应触发任何仓储查询');
   });
 
+  test('非空关键词 trim 后与小说 URL 一起透传仓储', () async {
+    final repo = _FakeChapterRepository(
+      page: (results: [makeResult(chapterIndex: 0)], truncated: false),
+    );
+    final service = ChapterSearchService(chapterRepository: repo);
+
+    await service.searchInNovel('https://example.com/novel/1', '  关键词  ');
+
+    expect(repo.lastKeyword, '关键词');
+    expect(repo.lastNovelUrl, 'https://example.com/novel/1');
+  });
+
   test('仓储异常包装为「搜索失败」异常', () async {
     final service = ChapterSearchService(
       chapterRepository: _ThrowingChapterRepository(),

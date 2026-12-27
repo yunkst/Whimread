@@ -7,7 +7,7 @@ part of 'reader_settings_state.dart';
 // **************************************************************************
 
 String _$readerSettingsStateNotifierHash() =>
-    r'd980166ac8c6b6d7fd772cfa288c238ec08eab27';
+    r'496d8ac7730d66e95a91ef3e84d228de77a10167';
 
 /// ReaderSettingsStateNotifier Provider
 ///

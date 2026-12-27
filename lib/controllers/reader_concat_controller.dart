@@ -339,8 +339,8 @@ class ReaderConcatController {
       ];
     } else if (_blocks[index].rawContent != contentState.content) {
       // 内容变化（刷新/编辑保存/改写落库）→ 原位替换并失效该块高度缓存
-      _blocks[index] =
-          ReaderChapterBlock(chapter: chapter, rawContent: contentState.content);
+      _blocks[index] = ReaderChapterBlock(
+          chapter: chapter, rawContent: contentState.content);
       _knownBlockHeights.remove(chapter.url);
       _syncGeometry();
       _geometry.invalidateChapter(chapter.url);
@@ -461,7 +461,8 @@ class ReaderConcatController {
       final prevStart = _blockStartOffsets[_blocks[i - 1].chapter.url];
       final h = _knownBlockHeights[_blocks[i - 1].chapter.url];
       if (prevStart != null && h != null) {
-        _blockStartOffsets.putIfAbsent(_blocks[i].chapter.url, () => prevStart + h);
+        _blockStartOffsets.putIfAbsent(
+            _blocks[i].chapter.url, () => prevStart + h);
       }
     }
     // 后向：起点(i-1) = 起点(i) - 高度(i-1)
@@ -561,8 +562,7 @@ class ReaderConcatController {
       return;
     }
     final lastChapter = _blocks.last.chapter;
-    final lastIndex =
-        _chapters().indexWhere((c) => c.url == lastChapter.url);
+    final lastIndex = _chapters().indexWhere((c) => c.url == lastChapter.url);
     if (lastIndex == -1 || lastIndex >= _chapters().length - 1) {
       return; // 已是最后一章
     }
@@ -602,13 +602,15 @@ class ReaderConcatController {
         category: LogCategory.ui,
         tags: ['reader', 'concat', 'append', 'failed'],
       );
-      _lastConcatAt = DateTime.now();
-      if (_isMounted()) {
+      if (epoch == _navigationEpoch) _lastConcatAt = DateTime.now();
+      if (epoch == _navigationEpoch && _isMounted()) {
         _setState(() => _nextConcatFailed = true);
       }
     } finally {
-      _concatDirection = ReaderConcatDirection.none;
-      if (_isMounted()) _setState(() {});
+      if (epoch == _navigationEpoch) {
+        _concatDirection = ReaderConcatDirection.none;
+        if (_isMounted()) _setState(() {});
+      }
     }
   }
 
@@ -625,8 +627,7 @@ class ReaderConcatController {
       return;
     }
     final firstChapter = _blocks.first.chapter;
-    final firstIndex =
-        _chapters().indexWhere((c) => c.url == firstChapter.url);
+    final firstIndex = _chapters().indexWhere((c) => c.url == firstChapter.url);
     if (firstIndex <= 0) return; // 已是第一章
     final prevChapter = _chapters()[firstIndex - 1];
     if (_blocks.any((b) => b.chapter.url == prevChapter.url)) return;
@@ -637,7 +638,8 @@ class ReaderConcatController {
     try {
       final content = await _loadBlockContent(prevChapter);
       if (epoch != _navigationEpoch || !_isMounted()) return; // 导航切换，放弃旧章拼接
-      final block = ReaderChapterBlock(chapter: prevChapter, rawContent: content);
+      final block =
+          ReaderChapterBlock(chapter: prevChapter, rawContent: content);
       // 纯计算测高：无 widget 挂载、不等帧，同步拿到补偿量
       final height = _measureBlockHeight(block);
       if (!_isMounted()) return;
@@ -670,13 +672,15 @@ class ReaderConcatController {
         category: LogCategory.ui,
         tags: ['reader', 'concat', 'prepend', 'failed'],
       );
-      _lastConcatAt = DateTime.now();
-      if (_isMounted()) {
+      if (epoch == _navigationEpoch) _lastConcatAt = DateTime.now();
+      if (epoch == _navigationEpoch && _isMounted()) {
         _setState(() => _prevConcatFailed = true);
       }
     } finally {
-      _concatDirection = ReaderConcatDirection.none;
-      if (_isMounted()) _setState(() {});
+      if (epoch == _navigationEpoch) {
+        _concatDirection = ReaderConcatDirection.none;
+        if (_isMounted()) _setState(() {});
+      }
     }
   }
 
@@ -809,7 +813,9 @@ class ReaderConcatController {
 
   /// 把当前块列表的形状同步进几何层（同 URL 同段数保留实测，变化的块重测）
   void _syncGeometry() {
-    _geometry.syncBlocks([for (final b in _blocks) BlockShape(b.chapter.url, b.paragraphs.length)]);
+    _geometry.syncBlocks([
+      for (final b in _blocks) BlockShape(b.chapter.url, b.paragraphs.length)
+    ]);
   }
 
   /// 采样写入几何层：段落条目记段高，分隔线条目记分隔线高。
@@ -898,8 +904,7 @@ class ReaderConcatController {
       );
       if (estimate == null) return false;
       final maxOffset = _scrollController.position.maxScrollExtent;
-      _scrollController
-          .jumpTo(estimate.clamp(0.0, maxOffset).toDouble());
+      _scrollController.jumpTo(estimate.clamp(0.0, maxOffset).toDouble());
       await WidgetsBinding.instance.endOfFrame;
       if (!_isMounted() || !_scrollController.hasClients) return false;
     }

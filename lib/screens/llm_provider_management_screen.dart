@@ -183,7 +183,7 @@ class _LlmProviderManagementScreenState
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
               child: Text(
-                'API Key 仅保存在本机安全存储，不会上传到任何服务器。',
+                'API Key 仅保存在本机安全存储，使用时会直接发送给你配置的供应商，不会发送给 Whimread 服务器。',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: colors.inkSoft),
               ),
@@ -224,7 +224,7 @@ class _LlmProviderManagementScreenState
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'API Key 仅保存在本机安全存储（Keystore / Keychain），不会上传到任何服务器，也不会写入应用日志。',
+                  'API Key 仅保存在本机安全存储（Keystore / Keychain），使用时会直接发送给你配置的供应商，不会发送给 Whimread 服务器，也不会写入应用日志。',
                   style: TextStyle(
                       fontSize: 11.5, color: colors.inkSoft, height: 1.6),
                 ),

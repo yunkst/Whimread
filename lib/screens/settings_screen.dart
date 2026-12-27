@@ -1,5 +1,10 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'prompt_tag_management_screen.dart';
 import 'agent_memory_management_screen.dart';
@@ -11,9 +16,11 @@ import '../widgets/common/library_app_bar.dart';
 import '../widgets/common/confirm_dialog.dart';
 import 'preload_queue_debug_screen.dart';
 import '../services/app_update_service.dart';
+import '../services/backup_service.dart';
 import '../services/logger_service.dart';
 import '../widgets/app_update_dialog.dart';
 import '../utils/toast_utils.dart';
+import '../core/providers/ui_providers.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/providers/llm_providers_provider.dart';
 import '../core/database/database_connection.dart';
@@ -22,6 +29,35 @@ import '../core/theme/app_typography.dart';
 import '../screens/onboarding/onboarding_screen.dart';
 import 'media_cache_screen.dart';
 import '../widgets/theme_mode_dialog.dart';
+
+/// 文件选择/保存封装，生产使用现有 file_picker；组件测试可替换。
+class BackupFilePicker {
+  Future<String?> pickForExport({required Uint8List bytes}) {
+    final stamp =
+        DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+    return FilePicker.saveFile(
+      dialogTitle: '导出随心阅读备份',
+      fileName: 'Whimread_$stamp.whimread',
+      type: FileType.custom,
+      allowedExtensions: const ['whimread'],
+      bytes: bytes,
+      lockParentWindow: true,
+    );
+  }
+
+  Future<String?> pickForImport() async {
+    final result = await FilePicker.pickFiles(
+      dialogTitle: '选择随心阅读备份',
+      type: FileType.custom,
+      allowedExtensions: const ['whimread'],
+      lockParentWindow: true,
+    );
+    return result?.files.single.path;
+  }
+}
+
+final backupFilePickerProvider =
+    Provider<BackupFilePicker>((ref) => BackupFilePicker());
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -35,6 +71,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isCheckingUpdate = false;
   bool _isPreviewChannel = false;
   bool _isRepairing = false;
+  bool _isBackingUp = false;
+  bool _isRestoring = false;
+
+  bool get _isBackupBusy => _isBackingUp || _isRestoring;
 
   @override
   void initState() {
@@ -181,15 +221,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  /// 「数据」分组：数据库修复 / 应用日志
+  /// 「数据」分组：备份与恢复 / 数据库修复 / 应用日志
   Widget _buildDataSection() {
     final appColors = context.appColors;
     return _SettingsSection(
       icon: Icons.storage_outlined,
       title: '数据',
       accentColor: appColors.success,
-      subtitle: '数据库 · 应用日志',
+      subtitle: '备份恢复 · 数据库 · 应用日志',
       children: [
+        _buildBackupTile(appColors),
         _buildRepairDatabaseTile(appColors),
         _buildLogTile(appColors),
       ],
@@ -326,15 +367,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  /// 「备份与恢复」设置项：导出白名单数据或从 .whimread 文件恢复。
+  Widget _buildBackupTile(AppColors appColors) {
+    return ListTile(
+      leading:
+          _busyLeading(_isBackupBusy, Icons.backup_outlined, appColors.success),
+      title: const Text('备份与恢复'),
+      subtitle: Text(_isBackingUp
+          ? '正在导出备份，请勿关闭应用…'
+          : _isRestoring
+              ? '正在恢复备份，请勿关闭应用…'
+              : '导出或恢复书架、阅读设置与白名单偏好'),
+      trailing: _isBackupBusy ? null : const Icon(Icons.arrow_forward_ios),
+      onTap: _isBackupBusy ? null : _showBackupActions,
+    );
+  }
+
   /// 「修复数据库」设置项：进行中时 leading 换小转圈并禁点。
   Widget _buildRepairDatabaseTile(AppColors appColors) {
     return ListTile(
-      leading:
-          _busyLeading(_isRepairing, Icons.build_outlined, appColors.success),
+      leading: _busyLeading(_isRepairing || _isBackupBusy, Icons.build_outlined,
+          appColors.success),
       title: const Text('修复数据库'),
-      subtitle: const Text('补全缺失的表和列（不影响现有数据）'),
-      trailing: _isRepairing ? null : const Icon(Icons.arrow_forward_ios),
-      onTap: _isRepairing ? null : _handleRepairDatabase,
+      subtitle: Text(_isRepairing
+          ? '正在修复数据库…'
+          : _isBackupBusy
+              ? '备份或恢复期间不可修复数据库'
+              : '补全缺失的表和列（不影响现有数据）'),
+      trailing: _isRepairing || _isBackupBusy
+          ? null
+          : const Icon(Icons.arrow_forward_ios),
+      onTap: _isRepairing || _isBackupBusy ? null : _handleRepairDatabase,
     );
   }
 
@@ -365,7 +428,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return ListTile(
       leading: Icon(Icons.photo_library_outlined, color: appColors.warning),
       title: const Text('媒体缓存'),
-      subtitle: const Text('管理 AI 生成图/视频与上传图片缓存'),
+      subtitle: const Text('管理 AI 生成图与上传图片缓存'),
       trailing: const Icon(Icons.arrow_forward_ios),
       onTap: () => _pushScreen(const MediaCacheScreen()),
     );
@@ -500,6 +563,122 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       confirmColor: context.appColors.warning,
       icon: Icons.warning_amber_rounded,
     );
+  }
+
+  /// 展示备份操作面板。文件选择器取消时给出明确但不打扰的提示。
+  Future<void> _showBackupActions() async {
+    final appColors = context.appColors;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading:
+                  Icon(Icons.file_upload_outlined, color: appColors.success),
+              title: const Text('导出备份'),
+              subtitle: const Text('保存为 .whimread 文件，不包含 API Key、日志和媒体文件'),
+              onTap: () => Navigator.pop(sheetContext, 'export'),
+            ),
+            const Divider(height: 0),
+            ListTile(
+              leading: Icon(Icons.restore_outlined, color: appColors.warning),
+              title: const Text('从文件恢复'),
+              subtitle: const Text('替换当前书架与白名单偏好，并自动保留回滚副本'),
+              onTap: () => Navigator.pop(sheetContext, 'restore'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'export') {
+      await _handleExportBackup();
+    } else {
+      await _handleRestoreBackup();
+    }
+  }
+
+  Future<void> _handleExportBackup() async {
+    setState(() => _isBackingUp = true);
+    try {
+      final package = await ref.read(backupServiceProvider).createBackup();
+      if (!mounted) return;
+      final path = await ref
+          .read(backupFilePickerProvider)
+          .pickForExport(bytes: package.bytes);
+      if (!mounted) return;
+      if (path == null || path.isEmpty) {
+        ToastUtils.show(kIsWeb ? '备份文件已开始下载' : '已取消导出备份');
+        return;
+      }
+      final pluginWritesFile = kIsWeb ||
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      final savedPath = pluginWritesFile
+          ? path
+          : (await ref
+                  .read(backupServiceProvider)
+                  .writeBackupPackage(package, path))
+              .filePath;
+      if (!mounted) return;
+      ToastUtils.showSuccess('备份已导出：$savedPath');
+    } on BackupException catch (e) {
+      if (mounted) ToastUtils.showError(e.message);
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '导出备份失败: $e',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['backup', 'export', 'failed'],
+      );
+      if (mounted) ToastUtils.showError('导出备份失败，请检查存储空间后重试');
+    } finally {
+      if (mounted) setState(() => _isBackingUp = false);
+    }
+  }
+
+  Future<void> _handleRestoreBackup() async {
+    final confirmed = await ConfirmDialog.show(
+      context,
+      title: '确认恢复备份？',
+      message: '恢复将用备份中的书架、章节、角色等数据库数据替换当前数据，并恢复白名单偏好。\n\n'
+          'API Key、日志和媒体文件不会被恢复。章节缓存属于数据库，会随书架一起备份。系统会自动保留恢复前数据库副本，恢复失败也会自动回滚。',
+      confirmText: '选择备份并恢复',
+      cancelText: '取消',
+      icon: Icons.restore,
+      isDangerous: true,
+      barrierDismissible: false,
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isRestoring = true);
+    try {
+      final path = await ref.read(backupFilePickerProvider).pickForImport();
+      if (!mounted) return;
+      if (path == null || path.isEmpty) {
+        ToastUtils.show('已取消恢复备份');
+        return;
+      }
+      final result = await ref.read(backupServiceProvider).restoreBackup(path);
+      if (!mounted) return;
+      ToastUtils.showSuccess('恢复完成，回滚副本：${result.rollbackPath}。应用正在重启…');
+      ref.read(applicationRestartProvider)();
+    } on BackupException catch (e) {
+      if (mounted) ToastUtils.showError(e.message);
+    } catch (e, stackTrace) {
+      LoggerService.instance.e(
+        '恢复备份失败: $e',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['backup', 'restore', 'failed'],
+      );
+      if (mounted) ToastUtils.showError('恢复备份失败，请重试或联系开发者');
+    } finally {
+      if (mounted) setState(() => _isRestoring = false);
+    }
   }
 
   /// 处理数据库修复

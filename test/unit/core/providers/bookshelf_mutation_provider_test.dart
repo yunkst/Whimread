@@ -28,6 +28,8 @@ import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
 import 'package:novel_app/models/novel.dart';
 import 'package:novel_app/repositories/novel_repository.dart';
+import 'package:novel_app/repositories/text_game_repository.dart';
+import 'package:novel_app/models/text_game.dart';
 
 import 'bookshelf_mutation_provider_test.mocks.dart';
 
@@ -154,10 +156,11 @@ class _FakeBookshelfWriter implements IBookshelfWriter {
   }
 }
 
-@GenerateMocks([INovelRepository])
+@GenerateMocks([INovelRepository, TextGameRepository])
 void main() {
   late _FakeBookshelfWriter fakeWriter;
   late MockINovelRepository mockNovelRepo;
+  late MockTextGameRepository mockGameRepo;
   late ProviderContainer container;
 
   // 跟踪 bookshelfNovelsProvider 被重新求值的次数（invalidate 验证）。
@@ -166,14 +169,17 @@ void main() {
   setUp(() {
     fakeWriter = _FakeBookshelfWriter();
     mockNovelRepo = MockINovelRepository();
+    mockGameRepo = MockTextGameRepository();
 
     // 默认 stubs
     when(mockNovelRepo.isInBookshelf(any)).thenAnswer((_) async => false);
+    when(mockGameRepo.listAll()).thenAnswer((_) async => const <TextGame>[]);
 
     container = ProviderContainer(
       overrides: [
         bookshelfWriterProvider.overrideWithValue(fakeWriter),
         novelRepositoryProvider.overrideWithValue(mockNovelRepo),
+        textGameRepositoryProvider.overrideWithValue(mockGameRepo),
         // 旁路掉真正的 DB 加载：用计数器 Provider 替换。
         // 注意：必须用 `container.listen` 保持订阅活着，否则 AutoDispose
         // FutureProvider 在 await read(future) 完成后立即释放，invalidate
@@ -208,7 +214,8 @@ void main() {
   // addNovel
   // ============================================================
   group('addNovel', () {
-    test('调 writer.addToBookshelf + 返回插入 id + invalidate bookshelfNovelsProvider',
+    test(
+        '调 writer.addToBookshelf + 返回插入 id + invalidate bookshelfNovelsProvider',
         () async {
       final before = novelsReloadCount;
       fakeWriter.nextInsertId = 42;
@@ -235,7 +242,9 @@ void main() {
       final before = novelsReloadCount;
 
       await expectLater(
-        container.read(bookshelfMutationProvider.notifier).addNovel(makeNovel()),
+        container
+            .read(bookshelfMutationProvider.notifier)
+            .addNovel(makeNovel()),
         throwsA(isA<StateError>()),
       );
       // 给可能的 lazy rebuild 一些时间确认它没发生
@@ -278,6 +287,96 @@ void main() {
   });
 
   // ============================================================
+  // boundGames —— 删除前绑定查询必须完整、失败必须上抛
+  // ============================================================
+  group('boundGames', () {
+    TextGame makeGame({int? id, int? sourceNovelId}) => TextGame(
+          id: id,
+          title: '游戏',
+          sourceNovelId: sourceNovelId,
+          settings: const GameSettings(),
+          chatSessionId: 100,
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        );
+
+    test('按已存 URL 定位小说并只返回绑定当前小说的游戏', () async {
+      const variantUrl = 'https://example.com/n1/';
+      const storedUrl = 'https://example.com/n1';
+      final bound = makeGame(id: 1, sourceNovelId: 42);
+      final other = makeGame(id: 2, sourceNovelId: 43);
+      final unbound = makeGame(id: 3);
+      when(mockNovelRepo.findExistingBookshelfUrl(variantUrl))
+          .thenAnswer((_) async => storedUrl);
+      when(mockGameRepo.listAll()).thenAnswer(
+        (_) async => [bound, other, unbound],
+      );
+      final novel = Novel(
+        id: 42,
+        title: '测试小说',
+        author: '作者甲',
+        url: variantUrl,
+      );
+
+      final result = await container
+          .read(bookshelfMutationProvider.notifier)
+          .boundGames(novel);
+
+      expect(result, [bound]);
+      verify(mockNovelRepo.findExistingBookshelfUrl(variantUrl)).called(1);
+      verifyNever(mockNovelRepo.getNovelByUrl(any));
+    });
+
+    test('Novel 缺 id 时按已存 URL 回查 id', () async {
+      const url = 'https://example.com/n1';
+      final bound = makeGame(id: 1, sourceNovelId: 42);
+      when(mockNovelRepo.findExistingBookshelfUrl(url))
+          .thenAnswer((_) async => url);
+      when(mockNovelRepo.getNovelByUrl(url)).thenAnswer(
+        (_) async => Novel(id: 42, title: '测试小说', author: '作者甲', url: url),
+      );
+      when(mockGameRepo.listAll()).thenAnswer((_) async => [bound]);
+
+      final result = await container
+          .read(bookshelfMutationProvider.notifier)
+          .boundGames(makeNovel(url: url));
+
+      expect(result, [bound]);
+      verify(mockNovelRepo.getNovelByUrl(url)).called(1);
+    });
+
+    test('游戏列表查询失败 → 上抛，绝不降级为空列表', () async {
+      when(mockNovelRepo.findExistingBookshelfUrl(any))
+          .thenAnswer((_) async => null);
+      when(mockGameRepo.listAll()).thenThrow(StateError('query failed'));
+      final novel = Novel(
+        id: 42,
+        title: '测试小说',
+        author: '作者甲',
+        url: 'https://example.com/n1',
+      );
+
+      await expectLater(
+        container.read(bookshelfMutationProvider.notifier).boundGames(novel),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('小说定位查询失败 → 上抛', () async {
+      when(mockNovelRepo.findExistingBookshelfUrl(any))
+          .thenThrow(StateError('lookup failed'));
+
+      await expectLater(
+        container
+            .read(bookshelfMutationProvider.notifier)
+            .boundGames(makeNovel()),
+        throwsA(isA<StateError>()),
+      );
+      verifyNever(mockGameRepo.listAll());
+    });
+  });
+
+  // ============================================================
   // toggleBookshelf —— 双分支（按归一化定位的已存 URL 收口）
   // ============================================================
   group('toggleBookshelf', () {
@@ -289,11 +388,14 @@ void main() {
       final before = novelsReloadCount;
 
       final novel = makeNovel(url: 'https://a.com/1/');
-      await container.read(bookshelfMutationProvider.notifier).toggleBookshelf(novel);
+      await container
+          .read(bookshelfMutationProvider.notifier)
+          .toggleBookshelf(novel);
 
       await container.read(bookshelfNovelsProvider.future);
 
-      verify(mockNovelRepo.findExistingBookshelfUrl('https://a.com/1/')).called(1);
+      verify(mockNovelRepo.findExistingBookshelfUrl('https://a.com/1/'))
+          .called(1);
       expect(fakeWriter.removeFromBookshelfCalls, 1);
       expect(fakeWriter.lastRemovedUrl, 'https://a.com/1');
       expect(fakeWriter.addToBookshelfCalls, 0);
@@ -307,7 +409,9 @@ void main() {
       final before = novelsReloadCount;
 
       final novel = makeNovel(url: 'u2');
-      await container.read(bookshelfMutationProvider.notifier).toggleBookshelf(novel);
+      await container
+          .read(bookshelfMutationProvider.notifier)
+          .toggleBookshelf(novel);
 
       await container.read(bookshelfNovelsProvider.future);
 
@@ -440,7 +544,8 @@ void main() {
 
       expect(fakeWriter.updateCoverUrlByUrlCalls, 1);
       expect(fakeWriter.lastCoverUrlUpdate?.url, 'u1');
-      expect(fakeWriter.lastCoverUrlUpdate?.coverUrl, 'https://a.com/cover.jpg');
+      expect(
+          fakeWriter.lastCoverUrlUpdate?.coverUrl, 'https://a.com/cover.jpg');
       expect(novelsReloadCount, greaterThan(before));
     });
 
@@ -527,9 +632,9 @@ void main() {
 
       final result =
           await container.read(bookshelfMutationProvider.notifier).createNovel(
-        title: '新建',
-        author: '作者',
-      );
+                title: '新建',
+                author: '作者',
+              );
 
       await container.read(bookshelfNovelsProvider.future);
 

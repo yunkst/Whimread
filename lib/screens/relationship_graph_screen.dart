@@ -144,7 +144,12 @@ class _GraphViewState extends ConsumerState<_GraphView> {
   void initState() {
     super.initState();
     _controller = ForceDirectedGraphController<GraphNode>();
-    _buildGraph(widget.snapshot);
+    // controller 的 notifyListeners 只通知已经 attach 的图组件。initState 中
+    // 同步写入会发生在 ForceDirectedGraphWidget attach 之前，导致 ticker 不
+    // 启动、节点停在初始坐标而呈现空白。首帧后再写入，确保布局与仿真开始。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _buildGraph(widget.snapshot);
+    });
   }
 
   @override

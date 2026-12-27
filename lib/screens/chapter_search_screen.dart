@@ -66,11 +66,12 @@ class _ChapterSearchScreenState extends ConsumerState<ChapterSearchScreen> {
       tags: ['search', 'chapter', 'start'],
     );
 
-    // 更新searchQueryProvider以触发searchResultsProvider执行搜索
-    // isLoading状态由build方法中的ref.listen自动管理
-    ref.read(searchQueryProvider.notifier).update(keyword);
+    // 先建立 loading/hasSearched 状态，再触发查询。缓存命中时 Future 可能
+    // 同步完成；若先更新 query，listener 会在 isLoading 仍为 false 时消费
+    // 结果，随后 loading 永远无法被清除。
     ref.read(searchStateProvider.notifier).setHasSearched(true);
     ref.read(searchStateProvider.notifier).setIsLoading(true);
+    ref.read(searchQueryProvider.notifier).update(keyword);
 
     LoggerService.instance.d(
       '搜索状态已更新: isLoading=true, hasSearched=true',
@@ -151,7 +152,7 @@ class _ChapterSearchScreenState extends ConsumerState<ChapterSearchScreen> {
       searchResultsProvider,
       (previous, next) {
         // 如果搜索完成（无论是成功还是失败），都清除loading状态
-        if (searchState.isLoading) {
+        if (ref.read(searchStateProvider).isLoading) {
           if (next.hasValue || next.hasError) {
             LoggerService.instance.i(
               '章节搜索完成，清除loading状态',

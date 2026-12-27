@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">随心阅读 Whimread</title>
+  <rect width="64" height="64" rx="16" fill="#2B2620"/>
+  <path d="M32 19c-6-4-13-4-19-2v29c6-2 13-2 19 2 6-4 13-4 19-2V17c-6-2-13-2-19 2Zm0 0v29" fill="none" stroke="#FFFDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23 25c3-.4 5 .1 7 1.2M23 31c3-.4 5 .1 7 1.2M34 26.2c2-1.1 4-1.6 7-1.2M34 32.2c2-1.1 4-1.6 7-1.2" fill="none" stroke="#B8843A" stroke-width="2" stroke-linecap="round"/>
+</svg>

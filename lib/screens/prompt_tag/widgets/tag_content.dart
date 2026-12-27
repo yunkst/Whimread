@@ -1,7 +1,7 @@
 /// Tag 内容区
 ///
 /// 从 `prompt_tag_management_screen.dart` 拆出。负责三种状态展示：
-/// - 未选中分类：提示「请选择左侧分类」
+/// - 未选中分类：提示「请选择分类」
 /// - 加载中：菊花
 /// - 列表为空：提示「该分类下暂无技巧」
 /// - 正常：TagGroup 列表（每个 group 走 [TagGroupItem]）
@@ -48,7 +48,7 @@ class TagContent extends StatelessWidget {
     if (selectedCategoryId == null) {
       return _CenterHint(
         icon: Icons.label_outline,
-        text: '请选择左侧分类',
+        text: '请选择分类',
       );
     }
 
