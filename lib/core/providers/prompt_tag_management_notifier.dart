@@ -128,11 +128,18 @@ class PromptTagManagementNotifier
   /// 重新加载分类（CRUD 后调用）
   Future<void> reloadCategories() => _loadCategories();
 
+  int _tagGroupRequestId = 0;
+
   /// 加载指定分类下按名聚合的标签分组
   Future<void> _loadTagGroups(int categoryId) async {
+    final requestId = ++_tagGroupRequestId;
     state = state.copyWith(isLoadingTags: true);
     final repo = _ref.read(promptTagRepositoryProvider);
     final groups = await repo.getGroupedByCategory(categoryId);
+    if (requestId != _tagGroupRequestId ||
+        state.selectedCategoryId != categoryId) {
+      return;
+    }
     // 清理不存在的展开状态
     final expandedNames = state.expandedGroupNames
         .where((name) => groups.any((g) => g.name == name))
@@ -236,6 +243,12 @@ class PromptTagManagementNotifier
     if (target != null) {
       await _loadTagGroups(target);
     }
+    if (autoExpand && state.selectedCategoryId == tag.categoryId) {
+      final tags = await repo.getByCategory(tag.categoryId);
+      final expandedTags = Map<String, List<PromptTag>>.from(state.expandedTags)
+        ..[tag.name] = tags.where((t) => t.name == tag.name).toList();
+      state = state.copyWith(expandedTags: expandedTags);
+    }
   }
 
   /// 删除单条标签
@@ -274,8 +287,7 @@ class PromptTagManagementNotifier
 }
 
 /// 提示词标签管理状态 Provider
-final promptTagManagementNotifierProvider =
-    StateNotifierProvider<PromptTagManagementNotifier, PromptTagManagementState>(
-        (ref) {
+final promptTagManagementNotifierProvider = StateNotifierProvider<
+    PromptTagManagementNotifier, PromptTagManagementState>((ref) {
   return PromptTagManagementNotifier(ref);
 });

@@ -133,9 +133,9 @@ class BookPageChaptersTab extends StatelessWidget {
             onSideStoryTap: () => onSideStoryTap(chapter),
             onTap: () => onChapterTap(chapter),
             onLongPress: () => onChapterLongPress(chapter),
-            onInsert: () => onInsertChapter(index),
+            onInsert: () => onInsertChapter(globalIndex),
             onDelete: chapter.isUserInserted
-                ? () => onDeleteChapter(chapter, index)
+                ? () => onDeleteChapter(chapter, globalIndex)
                 : null,
           );
         },

@@ -24,8 +24,10 @@ import 'package:novel_app/models/agent_chat_message.dart';
 import 'package:novel_app/models/paragraph_annotation.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
-import 'package:novel_app/services/novel_agent/novel_agent_service.dart';import 'package:novel_app/utils/cancellation_token.dart';
-
+import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
+import 'package:novel_app/utils/cancellation_token.dart';
 
 // ---------------------------------------------------------------------------
 // MockNovelAgentService — 模拟 AgentService，支持按 scenarioId 并行
@@ -35,6 +37,7 @@ class MockNovelAgentService implements NovelAgentService {
   final _controller = StreamController<AgentEvent>.broadcast();
   final Map<String, Completer<void>> _completers = {};
   final Map<String, bool> _runningByScenario = {};
+  final Map<String, String> _runIdsByScenario = {};
   int sendMessageCallCount = 0;
   final List<String> sendMessageScenarioIds = [];
   final List<String> sendMessageUserInputs = [];
@@ -57,6 +60,13 @@ class MockNovelAgentService implements NovelAgentService {
   /// 为 true 时失败轮会先发一个 TextDelta 再发 AgentErrorEvent。
   bool emitPartialBeforeFail = false;
 
+  /// 慢速回合中在 delay 结束后再发一段文本，用于验证取消后旧 run 的迟到
+  /// 事件不会进入新回合。
+  bool emitLateText = false;
+
+  /// 慢速回合中先发一个不结束的工具调用，用于验证取消时补配对 tool 消息。
+  bool emitRunningTool = false;
+
   MockNovelAgentService({this.delay});
 
   @override
@@ -68,13 +78,17 @@ class MockNovelAgentService implements NovelAgentService {
   @override
   bool isRunningFor(String scenarioId) =>
       _runningByScenario[scenarioId] == true;
+
   /// 取消令牌：mock 不做令牌簿记（cancelFor 直接放行 completer），恒为 null
   @override
   CancellationToken? tokenFor(String scenarioId) => null;
 
-
   @override
   Stream<AgentEvent> get events => _controller.stream;
+
+  void _emit(AgentEvent event, String? runId) {
+    _controller.add(runId == null ? event : EventTagger.tag(event, runId));
+  }
 
   @override
   Future<void> sendMessage({
@@ -86,7 +100,8 @@ class MockNovelAgentService implements NovelAgentService {
   }) async {
     // 同场景串行
     if (_runningByScenario[scenarioId] == true) {
-      _controller.add(AgentErrorEvent('场景 $scenarioId 的 Agent 正在运行中'));
+      _emit(AgentErrorEvent('场景 $scenarioId 的 Agent 正在运行中'),
+          _runIdsByScenario[scenarioId]);
       return;
     }
 
@@ -94,11 +109,14 @@ class MockNovelAgentService implements NovelAgentService {
     sendMessageScenarioIds.add(scenarioId);
     sendMessageUserInputs.add(userInput);
     _runningByScenario[scenarioId] = true;
+    final myRunId = runId ?? '$scenarioId:test:$sendMessageCallCount';
+    _runIdsByScenario[scenarioId] = myRunId;
 
     final completer = Completer<void>();
     _completers[scenarioId] = completer;
 
     final shouldFail = failNextRounds > 0;
+    final shouldEmitLateText = emitLateText;
     if (shouldFail) {
       failNextRounds--;
     }
@@ -110,25 +128,35 @@ class MockNovelAgentService implements NovelAgentService {
       if (shouldFail) {
         // 失败路径：可选地先发一段半成品，再 emit AgentErrorEvent
         if (emitPartialBeforeFail) {
-          _controller.add(TextDeltaEvent('[$scenarioId] 半成品回复...'));
+          _emit(TextDeltaEvent('[$scenarioId] 半成品回复...'), myRunId);
           await Future<void>.delayed(Duration.zero);
         }
-        _controller.add(AgentErrorEvent('模拟 LLM 调用失败'));
+        _emit(AgentErrorEvent('模拟 LLM 调用失败'), myRunId);
         await Future<void>.delayed(Duration.zero);
         return;
       }
 
       // 发一个文本增量模拟流式输出
-      _controller.add(TextDeltaEvent('[$scenarioId] 回复: $userInput'));
+      _emit(TextDeltaEvent('[$scenarioId] 回复: $userInput'), myRunId);
+      if (emitRunningTool) {
+        _emit(
+            ToolCallStartEvent(
+                'read_chapter_content', const {}, 'running-call'),
+            myRunId);
+      }
       if (delay != null) {
         await Future<void>.delayed(delay!);
       }
-      _controller.add(const AgentDoneEvent());
+      if (shouldEmitLateText) {
+        _emit(TextDeltaEvent('[$scenarioId] 迟到回复'), myRunId);
+      }
+      _emit(const AgentDoneEvent(), myRunId);
 
       // 再等一帧让事件传播到 listener
       await Future<void>.delayed(Duration.zero);
     } finally {
       _runningByScenario.remove(scenarioId);
+      _runIdsByScenario.remove(scenarioId);
       _completers.remove(scenarioId);
       if (!completer.isCompleted) {
         completer.complete();
@@ -147,7 +175,8 @@ class MockNovelAgentService implements NovelAgentService {
   }) async {
     // 同场景串行
     if (_runningByScenario[scenarioId] == true) {
-      _controller.add(AgentErrorEvent('场景 $scenarioId 的 Agent 正在运行中'));
+      _emit(AgentErrorEvent('场景 $scenarioId 的 Agent 正在运行中'),
+          _runIdsByScenario[scenarioId]);
       return;
     }
 
@@ -155,6 +184,8 @@ class MockNovelAgentService implements NovelAgentService {
     resumeFromMessagesScenarioIds.add(scenarioId);
     resumeFromMessagesInitialMessages.add(List<dynamic>.from(initialMessages));
     _runningByScenario[scenarioId] = true;
+    final myRunId = runId ?? '$scenarioId:resume:$resumeFromMessagesCallCount';
+    _runIdsByScenario[scenarioId] = myRunId;
 
     final completer = Completer<void>();
     _completers[scenarioId] = completer;
@@ -169,10 +200,10 @@ class MockNovelAgentService implements NovelAgentService {
 
       if (shouldFail) {
         if (emitPartialBeforeFail) {
-          _controller.add(TextDeltaEvent('[$scenarioId] 半成品回复...'));
+          _emit(TextDeltaEvent('[$scenarioId] 半成品回复...'), myRunId);
           await Future<void>.delayed(Duration.zero);
         }
-        _controller.add(AgentErrorEvent('模拟 LLM 调用失败'));
+        _emit(AgentErrorEvent('模拟 LLM 调用失败'), myRunId);
         await Future<void>.delayed(Duration.zero);
         return;
       }
@@ -186,14 +217,15 @@ class MockNovelAgentService implements NovelAgentService {
           break;
         }
       }
-      _controller.add(TextDeltaEvent('[$scenarioId] 回复: $lastUserContent'));
+      _emit(TextDeltaEvent('[$scenarioId] 回复: $lastUserContent'), myRunId);
       if (delay != null) {
         await Future<void>.delayed(delay!);
       }
-      _controller.add(const AgentDoneEvent());
+      _emit(const AgentDoneEvent(), myRunId);
       await Future<void>.delayed(Duration.zero);
     } finally {
       _runningByScenario.remove(scenarioId);
+      _runIdsByScenario.remove(scenarioId);
       _completers.remove(scenarioId);
       if (!completer.isCompleted) {
         completer.complete();
@@ -210,6 +242,7 @@ class MockNovelAgentService implements NovelAgentService {
     }
     _completers.remove(scenarioId);
     _runningByScenario.remove(scenarioId);
+    _runIdsByScenario.remove(scenarioId);
   }
 
   @override
@@ -219,6 +252,7 @@ class MockNovelAgentService implements NovelAgentService {
     }
     _completers.clear();
     _runningByScenario.clear();
+    _runIdsByScenario.clear();
   }
 
   @override
@@ -354,6 +388,85 @@ void main() {
           reason: 'extract 场景消息不应受 writing 影响');
     });
 
+    test('并发场景只接收各自 runId 的事件', () async {
+      final slowMock = MockNovelAgentService(
+        delay: const Duration(milliseconds: 50),
+      );
+      final slowContainer = createContainer(slowMock);
+      addTearDown(slowContainer.dispose);
+      final sessions = slowContainer.read(scenarioSessionsProvider.notifier);
+      final writing = sessions.get(ScenarioIds.writing);
+      final extract = sessions.get(ScenarioIds.webviewExtract);
+
+      final writingRun = writing.sendMessage(content: '写作消息');
+      final extractRun = extract.sendMessage(content: '提取消息');
+      await Future.wait([writingRun, extractRun]);
+
+      final writingText = writing.state.messages
+          .where((m) => m.role == AgentChatRole.assistant)
+          .map((m) => m.content)
+          .join('\n');
+      final extractText = extract.state.messages
+          .where((m) => m.role == AgentChatRole.assistant)
+          .map((m) => m.content)
+          .join('\n');
+      expect(writingText, contains('[writing]'));
+      expect(writingText, isNot(contains('[webview_extract]')));
+      expect(extractText, contains('[webview_extract]'));
+      expect(extractText, isNot(contains('[writing]')));
+    });
+
+    test('取消后立即重发：旧 run 的迟到事件不进入新回合', () async {
+      final slowMock = MockNovelAgentService(
+        delay: const Duration(milliseconds: 300),
+      )..emitLateText = true;
+      final slowContainer = createContainer(slowMock);
+      addTearDown(slowContainer.dispose);
+      final session = slowContainer
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
+
+      final oldRun = session.sendMessage(content: '旧消息');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await session.cancel();
+      slowMock.emitLateText = false;
+      final newRun = session.sendMessage(content: '新消息');
+      await Future.wait([oldRun, newRun]);
+
+      final assistantText = session.state.messages
+          .where((m) => m.role == AgentChatRole.assistant)
+          .map((m) => m.content)
+          .join('\n');
+      expect(assistantText, contains('新消息'));
+      expect(assistantText, isNot(contains('迟到回复')));
+      expect(session.isRunning, isFalse);
+    });
+
+    test('取消时 running 工具补 aborted tool 消息，避免下一轮 400', () async {
+      final slowMock = MockNovelAgentService(
+        delay: const Duration(milliseconds: 200),
+      )..emitRunningTool = true;
+      final slowContainer = createContainer(slowMock);
+      addTearDown(slowContainer.dispose);
+      final session = slowContainer
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
+
+      final run = session.sendMessage(content: '读取章节');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await session.cancel();
+      await run;
+
+      final messages = session.agentMessages;
+      final callIndex = messages.indexWhere(
+          (m) => (m.toolCalls ?? const []).any((c) => c.id == 'running-call'));
+      expect(callIndex, greaterThanOrEqualTo(0));
+      final resultIndex = messages.indexWhere(
+          (m) => m.role == 'tool' && m.toolCallId == 'running-call');
+      expect(resultIndex, greaterThan(callIndex));
+      expect(messages[resultIndex].content, contains('tool_execution_aborted'));
+    });
+
     test('一个场景的 clearConversation 不影响另一个', () async {
       final sessions = container.read(scenarioSessionsProvider.notifier);
       final writingSession = sessions.get(ScenarioIds.writing);
@@ -465,8 +578,7 @@ void main() {
 
       // 再次 get 会创建新 session
       final newSession = sessions.get(ScenarioIds.writing);
-      expect(newSession.state.messages, isEmpty,
-          reason: '新 session 应该是空的');
+      expect(newSession.state.messages, isEmpty, reason: '新 session 应该是空的');
     });
   });
 
@@ -594,8 +706,8 @@ void main() {
           reason: '应有 user + 落库的 partial assistant');
       expect(slowSession.state.messages.first.role, AgentChatRole.user);
       expect(slowSession.state.messages.last.role, AgentChatRole.assistant);
-      expect(slowSession.state.messages.last.content,
-          contains('回复'), reason: 'partial assistant content 应保留流式文本');
+      expect(slowSession.state.messages.last.content, contains('回复'),
+          reason: 'partial assistant content 应保留流式文本');
 
       await sendFuture;
     });
@@ -623,8 +735,7 @@ void main() {
       // 重试（mock 此时已恢复正常）—— 新语义走 resumeFromMessages
       await session.retryLastRound();
 
-      expect(mockService.sendMessageCallCount, 1,
-          reason: '重试不应再调 sendMessage');
+      expect(mockService.sendMessageCallCount, 1, reason: '重试不应再调 sendMessage');
       expect(mockService.resumeFromMessagesCallCount, 1,
           reason: '重试应走 resumeFromMessages 续跑');
       // 续跑传给 service 的 initialMessages 末尾应是 user「你好」
@@ -642,8 +753,7 @@ void main() {
       expect(session.state.messages.last.role, AgentChatRole.assistant);
     });
 
-    test('前一轮成功 + 当前轮半成品失败时重试 → 保留前一轮，砍除失败轮 partial，续跑',
-        () async {
+    test('前一轮成功 + 当前轮半成品失败时重试 → 保留前一轮，砍除失败轮 partial，续跑', () async {
       final sessions = container.read(scenarioSessionsProvider.notifier);
       final session = sessions.get(ScenarioIds.writing);
 
@@ -656,8 +766,7 @@ void main() {
       mockService.emitPartialBeforeFail = true;
       await session.sendMessage(content: '第二条');
       expect(session.state.error, isNotNull);
-      expect(session.state.messages.length, 4,
-          reason: '半成品 assistant 应已入列');
+      expect(session.state.messages.length, 4, reason: '半成品 assistant 应已入列');
       expect(session.state.messages[2].role, AgentChatRole.user);
       expect(session.state.messages[2].content, '第二条');
       expect(session.state.messages.last.role, AgentChatRole.assistant,
@@ -686,8 +795,7 @@ void main() {
       // UI 状态：保留 [user1, assistant1, user2] + 重试成功 new assistant = 4
       expect(session.state.messages.length, 4,
           reason: '保留前一轮成功 + user2 + 重试新 assistant = 4');
-      expect(session.state.messages[0].content, '第一条',
-          reason: '前一轮 user 必须保留');
+      expect(session.state.messages[0].content, '第一条', reason: '前一轮 user 必须保留');
       expect(session.state.messages[1].role, AgentChatRole.assistant,
           reason: '前一轮 assistant 必须保留');
       expect(session.state.messages[2].content, '第二条',
@@ -697,16 +805,17 @@ void main() {
       expect(session.state.error, isNull);
     });
 
-    test('运行中调 retryLastRound → 不再拒绝（interrupt-then-act，契约回归）',
-        () async {
+    test('运行中调 retryLastRound → 不再拒绝（interrupt-then-act，契约回归）', () async {
       // 用独立的慢 mock 容器，让 sendMessage 不立即完成
-      final slowMock = MockNovelAgentService(delay: const Duration(milliseconds: 100));
+      final slowMock =
+          MockNovelAgentService(delay: const Duration(milliseconds: 100));
       final slowContainer = ProviderContainer(overrides: [
         novelAgentServiceProvider.overrideWith((ref) => slowMock),
       ]);
       addTearDown(slowContainer.dispose);
 
-      final slowSessions = slowContainer.read(scenarioSessionsProvider.notifier);
+      final slowSessions =
+          slowContainer.read(scenarioSessionsProvider.notifier);
       final slowSession = slowSessions.get(ScenarioIds.writing);
 
       // 启动慢发送
@@ -724,8 +833,7 @@ void main() {
       expect(slowSession.state.error, isNot('Agent 正在运行，无法重试'),
           reason: '运行中 retry 不应再被拒绝（旧文案已废弃）');
       // 最终达到一致状态（不论 retry 在 mock 环境下能否并发成功）
-      expect(slowSession.isRunning, isFalse,
-          reason: 'retry 完成后应回到 idle 态');
+      expect(slowSession.isRunning, isFalse, reason: 'retry 完成后应回到 idle 态');
 
       // 清理仍在飞的 sendFuture
       await sendFuture;
@@ -753,7 +861,8 @@ void main() {
       await session.sendMessage(content: '轮1');
       await session.sendMessage(content: '轮2');
       await session.sendMessage(content: '轮3');
-      expect(session.state.messages.length, 6, reason: '3 轮各 user+assistant = 6');
+      expect(session.state.messages.length, 6,
+          reason: '3 轮各 user+assistant = 6');
 
       // 第 4 轮失败 + 半成品
       mockService.failNextRounds = 1;
@@ -845,15 +954,16 @@ void main() {
       expect(session.state.messages[1].role, AgentChatRole.assistant);
     });
 
-    test('运行中调 rollbackToMessage → 不再拒绝（interrupt-then-act，契约回归）',
-        () async {
-      final slowMock = MockNovelAgentService(delay: const Duration(milliseconds: 100));
+    test('运行中调 rollbackToMessage → 不再拒绝（interrupt-then-act，契约回归）', () async {
+      final slowMock =
+          MockNovelAgentService(delay: const Duration(milliseconds: 100));
       final slowContainer = ProviderContainer(overrides: [
         novelAgentServiceProvider.overrideWith((ref) => slowMock),
       ]);
       addTearDown(slowContainer.dispose);
 
-      final slowSessions = slowContainer.read(scenarioSessionsProvider.notifier);
+      final slowSessions =
+          slowContainer.read(scenarioSessionsProvider.notifier);
       final slowSession = slowSessions.get(ScenarioIds.writing);
 
       // 先发一条消息建立历史
@@ -930,7 +1040,8 @@ void main() {
     test('双空拦截：空 content + 空 imageMediaIds 不入栈', () async {
       final mock = MockNovelAgentService();
       final c = createContainer(mock);
-      final session = c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session =
+          c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
 
       await session.sendMessage(content: '');
 
@@ -938,11 +1049,11 @@ void main() {
       expect(mock.sendMessageCallCount, 0);
     });
 
-    test('单图无文：拼占位文本，agent 收到 mediaId；UI 消息还原 ImageSegment',
-        () async {
+    test('单图无文：拼占位文本，agent 收到 mediaId；UI 消息还原 ImageSegment', () async {
       final mock = MockNovelAgentService();
       final c = createContainer(mock);
-      final session = c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session =
+          c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
 
       await session.sendMessage(
         content: '',
@@ -965,7 +1076,8 @@ void main() {
     test('单图有文：占位文本 + 用户原文', () async {
       final mock = MockNovelAgentService();
       final c = createContainer(mock);
-      final session = c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session =
+          c.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
 
       await session.sendMessage(
         content: '把这张图变成水墨风视频',
@@ -974,8 +1086,7 @@ void main() {
 
       expect(mock.sendMessageUserInputs.last,
           contains('[用户上传了图片 mediaId=local_abc123]'));
-      expect(mock.sendMessageUserInputs.last,
-          contains('把这张图变成水墨风视频'));
+      expect(mock.sendMessageUserInputs.last, contains('把这张图变成水墨风视频'));
       final userMsg = session.state.messages.first;
       expect(userMsg.role, AgentChatRole.user);
       expect(userMsg.segments.whereType<ImageSegment>().length, 1);
@@ -993,8 +1104,7 @@ void main() {
   // ===========================================================================
 
   group('按标注重写干净开始', () {
-    test('startAnnotationRewrite 启动前清空上一轮历史，不带入本轮 LLM 上下文',
-        () async {
+    test('startAnnotationRewrite 启动前清空上一轮历史，不带入本轮 LLM 上下文', () async {
       final sessions = container.read(scenarioSessionsProvider.notifier);
       final session = sessions.get(ScenarioIds.annotationRewrite);
 
@@ -1032,10 +1142,8 @@ void main() {
       expect(session.state.messages.first.role, AgentChatRole.user);
       expect(session.state.messages.first.content, contains('按标注改写《第一章》'));
       // 发给 LLM 的本轮输入即新的标注请求，不含旧消息
-      expect(mockService.sendMessageUserInputs.last,
-          contains('按标注改写《第一章》'));
-      expect(mockService.sendMessageUserInputs.last,
-          isNot(contains('上一轮旧消息')));
+      expect(mockService.sendMessageUserInputs.last, contains('按标注改写《第一章》'));
+      expect(mockService.sendMessageUserInputs.last, isNot(contains('上一轮旧消息')));
     });
   });
 }

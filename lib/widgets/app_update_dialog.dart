@@ -344,6 +344,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         Navigator.of(context).pop();
         widget.onUpdateComplete?.call();
       } else {
+        // 安装失败后解除“下载完成”锁死，允许用户关闭或重新下载。
+        _isDownloadComplete = false;
         LoggerService.instance.e(
           'APK安装失败: ${widget.version.version}',
           category: LogCategory.general,

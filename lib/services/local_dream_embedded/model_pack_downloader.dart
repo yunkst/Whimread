@@ -76,12 +76,12 @@ class LocalDreamModelPackDownloader {
   /// zip 压缩方法号（archive 未导出 ZipCompressionType）：8=DEFLATE，0=STORE
   static const int _zipMethodDeflate = 8;
 
-
   final Ref _ref;
   final Dio _dio;
 
   /// 每个进行中的包一个 CancelToken（key = image_models.id）
   final Map<int, CancelToken> _cancelTokens = {};
+  final Map<int, Completer<void>> _downloadDone = {};
 
   /// 事件流：管理页 lifecycle provider 监听刷新
   final _onChanged = StreamController<void>.broadcast();
@@ -124,10 +124,8 @@ class LocalDreamModelPackDownloader {
     for (final row in stuck) {
       await repo.updateStatus(row.id!, ImageModelStatus.paused);
     }
-    LoggerService.instance.i(
-        '模型包下载对账：${stuck.length} 行 downloading → paused',
-        category: LogCategory.ai,
-        tags: ['local_dream_pack', 'recover']);
+    LoggerService.instance.i('模型包下载对账：${stuck.length} 行 downloading → paused',
+        category: LogCategory.ai, tags: ['local_dream_pack', 'recover']);
     _onChanged.add(null);
     return true;
   }
@@ -260,6 +258,8 @@ class LocalDreamModelPackDownloader {
     // 否则连点两次会在 updateStatus 处双双通过上面的守卫
     final cancelToken = CancelToken();
     _cancelTokens[model.id!] = cancelToken;
+    final done = Completer<void>();
+    _downloadDone[model.id!] = done;
 
     // zip 落盘路径；解压失败时要删掉坏 .part（catch 块可见，故提声明）
     String? zipPath;
@@ -271,8 +271,10 @@ class LocalDreamModelPackDownloader {
       );
       if (cancelToken.isCancelled) return;
 
-      // 流式解压到包目录
+      // 流式解压到包目录。解压 isolate 不可中断，但取消/暂停后必须立即
+      // 短路，不能继续写 v3/config/ready 覆盖用户的 paused 状态。
       await _extractZip(zipPath, model.filePath, model.id!);
+      if (cancelToken.isCancelled) return;
 
       // NPU 包打 v3 标记（Local Dream 的版本约定）
       if (type.needsQnnLibs) {
@@ -309,6 +311,10 @@ class LocalDreamModelPackDownloader {
       if (identical(_cancelTokens[model.id], cancelToken)) {
         _cancelTokens.remove(model.id);
       }
+      if (identical(_downloadDone[model.id], done)) {
+        _downloadDone.remove(model.id);
+      }
+      if (!done.isCompleted) done.complete();
       _onChanged.add(null);
     }
   }
@@ -325,6 +331,9 @@ class LocalDreamModelPackDownloader {
   /// 取消并删除包目录、zip 残留与占位行
   Future<void> cancelAndDelete(ImageModel model) async {
     _cancelTokens[model.id]?.cancel('delete');
+    // 等当前下载/解压真正退出后再删目录，避免 isolate 在删除后继续写盘。
+    final done = _downloadDone[model.id];
+    if (done != null) await done.future;
     if (model.filePath.startsWith(await modelsRootDir())) {
       final dir = Directory(model.filePath);
       if (dir.existsSync()) dir.deleteSync(recursive: true);
@@ -389,14 +398,13 @@ class LocalDreamModelPackDownloader {
       defaultPrompt: '',
       defaultNegativePrompt: '',
     );
-    final row = await createDownloadingRow(
-        entry: entry, zipUrl: '', catalogId: '');
+    final row =
+        await createDownloadingRow(entry: entry, zipUrl: '', catalogId: '');
     final copied = await importFromDirectory(model: row, sourceDir: sourceDir);
 
     final repo = _ref.read(imageModelRepositoryProvider);
     if (copied < type.requiredFiles.length) {
-      await _fail(row.id!,
-          '源目录缺少 ${type.requiredFiles.length - copied} 个必需文件');
+      await _fail(row.id!, '源目录缺少 ${type.requiredFiles.length - copied} 个必需文件');
     } else {
       if (type.needsQnnLibs) {
         File(p.join(row.filePath, 'v3')).writeAsStringSync('');
@@ -477,8 +485,7 @@ class LocalDreamModelPackDownloader {
     // 时，不能把完整响应追加到旧 .part 尾部（产出损坏 zip）——
     // 按 0 起全量重下（截断 .part）
     if (response.statusCode == 200 && startFrom > 0) {
-      LoggerService.instance.w(
-          '下载源不支持断点续传（HTTP 200），回退全量重下: ${model.name}',
+      LoggerService.instance.w('下载源不支持断点续传（HTTP 200），回退全量重下: ${model.name}',
           category: LogCategory.ai,
           tags: ['local_dream_pack', 'download', 'resume_fallback']);
       startFrom = 0;
@@ -498,8 +505,8 @@ class LocalDreamModelPackDownloader {
 
     // startFrom > 0：Range 续传追加到旧 .part 尾部；
     // startFrom == 0（首次下载或 200 回退重下）：FileMode.write 截断重建
-    final sink = part.openWrite(
-        mode: startFrom > 0 ? FileMode.append : FileMode.write);
+    final sink =
+        part.openWrite(mode: startFrom > 0 ? FileMode.append : FileMode.write);
     var received = startFrom;
     var lastUpdate = DateTime.now();
     var lastSampleAt = lastUpdate;
@@ -516,8 +523,8 @@ class LocalDreamModelPackDownloader {
           final speed = (received - lastSampleBytes) / (sampleMs / 1000);
           lastSampleAt = now;
           lastSampleBytes = received;
-          _emitSample(
-              model.id!, PackTransferPhase.download, received, totalBytes, speed);
+          _emitSample(model.id!, PackTransferPhase.download, received,
+              totalBytes, speed);
         }
         // 节流写库（≥1s 或 ≥5MB）：progress 列只服务冷启动恢复/对账展示
         if (totalBytes > 0 &&
@@ -538,11 +545,7 @@ class LocalDreamModelPackDownloader {
     // 收尾必发一帧：不足 500ms 采样窗的尾包也要让 UI 走到 100%
     final tailMs =
         DateTime.now().difference(lastSampleAt).inMilliseconds.clamp(1, 1000);
-    _emitSample(
-        model.id!,
-        PackTransferPhase.download,
-        received,
-        totalBytes,
+    _emitSample(model.id!, PackTransferPhase.download, received, totalBytes,
         (received - lastSampleBytes) / (tailMs / 1000));
     _onChanged.add(null);
     return partPath;
@@ -625,8 +628,8 @@ class LocalDreamModelPackDownloader {
     try {
       final config =
           jsonDecode(configFile.readAsStringSync()) as Map<String, dynamic>;
-      final negative = (config['negativePrompt'] ??
-              config['negative_prompt']) as String?;
+      final negative =
+          (config['negativePrompt'] ?? config['negative_prompt']) as String?;
       final steps = config['steps'];
       final cfg = config['cfg'];
       if ((negative == null || negative.isEmpty) &&
@@ -644,12 +647,10 @@ class LocalDreamModelPackDownloader {
         defaultCfg: cfg is num ? cfg.toDouble() : null,
       ));
       LoggerService.instance.i('已合并模型包 config.json 默认参数: ${model.name}',
-          category: LogCategory.ai,
-          tags: ['local_dream_pack', 'config']);
+          category: LogCategory.ai, tags: ['local_dream_pack', 'config']);
     } catch (e) {
       LoggerService.instance.w('模型包 config.json 解析失败（忽略）: $e',
-          category: LogCategory.ai,
-          tags: ['local_dream_pack', 'config']);
+          category: LogCategory.ai, tags: ['local_dream_pack', 'config']);
     }
   }
 
@@ -663,7 +664,6 @@ class LocalDreamModelPackDownloader {
     _onChanged.add(null);
   }
 }
-
 
 /// 解压 isolate 的顶层入口：只接收可发送参数（String/SendPort/int），
 /// 避免实例方法闭包经 `this` 隐式捕获 CancelToken 等（isolate 消息会拒收）
@@ -729,10 +729,8 @@ void extractPackZip(
           // zip 的 DEFLATE 是裸 deflate：用 dart:io 原生 zlib 流式解压
           // （常数内存）。archive 的 Inflate.stream 不行——DEFLATE 的 LZ77
           // 回引用要求 output.subset()（内存缓冲语义），文件流没有该接口。
-          final converter = ZLibCodec(raw: true)
-              .decoder
-              .startChunkedConversion(ChunkedConversionSink.withCallback(
-                  (List<List<int>> chunks) {
+          final converter = ZLibCodec(raw: true).decoder.startChunkedConversion(
+              ChunkedConversionSink.withCallback((List<List<int>> chunks) {
             for (final chunk in chunks) {
               out.writeBytes(chunk);
               written += chunk.length;

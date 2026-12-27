@@ -144,6 +144,7 @@ class ReaderConcatController {
   /// 当前章检测把旧章写成 lastReadChapterIndex（进度被污染）。拼接续体
   /// 在两个 await 后各校验一次世代，过期即放弃。
   int _navigationEpoch = 0;
+  int _anchorRestoreToken = 0;
 
   /// 距顶/底多远（像素）即触发拼接
   static const double _concatEdgeTriggerPx = 600;
@@ -206,6 +207,12 @@ class ReaderConcatController {
 
   /// 打开锚点采样窗口（首次真实滚动，或恢复成功落位后由阅读页调用）
   void openAnchorTracking() => _anchorTrackingOpen = true;
+
+  /// 模式切换/退出前关闭滚动采样窗口，避免与分页锚点双写同列。
+  void closeAnchorTracking({bool clearAnchor = true}) {
+    _anchorTrackingOpen = false;
+    if (clearAnchor) _lastReadingAnchor = null;
+  }
 
   /// 恢复成功落位后把内存锚点重置为当前位置（下次采样/退出兜底写的是
   /// 落位后的真实位置，而不是进入首帧的 p=0 采样）
@@ -859,11 +866,14 @@ class ReaderConcatController {
   /// 这里只负责跳转执行与窗口管理——窗口内的滚动不采样、不落库。
   /// 收敛（目标条目实测到位）返回 true。
   Future<bool> restoreAnchor(ReadingAnchor anchor) async {
+    final epoch = _navigationEpoch;
+    final token = ++_anchorRestoreToken;
     _isRestoringAnchor = true;
     try {
-      return await _jumpToAnchor(anchor);
+      return await _jumpToAnchor(anchor, epoch, token);
     } finally {
-      _isRestoringAnchor = false;
+      // 旧恢复流程不得解除新恢复流程的“恢复中”窗口。
+      if (token == _anchorRestoreToken) _isRestoringAnchor = false;
     }
   }
 
@@ -872,13 +882,27 @@ class ReaderConcatController {
   /// 目标段落通常在 ListView 缓存区外（未布局），无法直接测偏移：
   /// 用已布局条目线性外推估算偏移 → 跳转 → 目标进入缓存区后按实测
   /// 偏移精确校正，最多迭代 [_anchorRestoreMaxAttempts] 轮。
-  Future<bool> _jumpToAnchor(ReadingAnchor anchor) async {
+  Future<bool> _jumpToAnchor(
+    ReadingAnchor anchor,
+    int epoch,
+    int token,
+  ) async {
     // 等内容首帧布局完成（loadChapter 完成时 ListView 可能还没构建）
     await WidgetsBinding.instance.endOfFrame;
+    if (epoch != _navigationEpoch ||
+        token != _anchorRestoreToken ||
+        !_isMounted()) {
+      return false;
+    }
     final targetFlat = _targetFlatIndex(anchor);
     if (targetFlat == null || !_scrollController.hasClients) return false;
 
     for (var attempt = 0; attempt < _anchorRestoreMaxAttempts; attempt++) {
+      if (epoch != _navigationEpoch ||
+          token != _anchorRestoreToken ||
+          !_isMounted()) {
+        return false;
+      }
       final items = _sampleListItems();
       final exact = ReadingAnchorMath.locateItem(items, targetFlat);
       if (exact != null) {
@@ -891,7 +915,12 @@ class ReaderConcatController {
         if ((_scrollController.offset - precise).abs() >= 0.5) {
           _scrollController.jumpTo(precise);
           await WidgetsBinding.instance.endOfFrame;
-          if (!_isMounted() || !_scrollController.hasClients) return false;
+          if (epoch != _navigationEpoch ||
+              token != _anchorRestoreToken ||
+              !_isMounted() ||
+              !_scrollController.hasClients) {
+            return false;
+          }
         }
         return true;
       }
@@ -906,7 +935,12 @@ class ReaderConcatController {
       final maxOffset = _scrollController.position.maxScrollExtent;
       _scrollController.jumpTo(estimate.clamp(0.0, maxOffset).toDouble());
       await WidgetsBinding.instance.endOfFrame;
-      if (!_isMounted() || !_scrollController.hasClients) return false;
+      if (epoch != _navigationEpoch ||
+          token != _anchorRestoreToken ||
+          !_isMounted() ||
+          !_scrollController.hasClients) {
+        return false;
+      }
     }
     LoggerService.instance.w(
       '章内阅读位置恢复未收敛: targetFlat=$targetFlat',

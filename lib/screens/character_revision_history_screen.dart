@@ -9,6 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/providers/character_providers.dart';
 import '../../core/providers/database_providers.dart'
     show characterRepositoryProvider;
 import '../../models/character.dart';
@@ -162,8 +163,8 @@ class _CharacterRevisionHistoryScreenState
               ..._snapshotLines(snapshot).map(
                 (line) => Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Text(line,
-                      style: Theme.of(context).textTheme.bodyMedium),
+                  child:
+                      Text(line, style: Theme.of(context).textTheme.bodyMedium),
                 ),
               ),
               const SizedBox(height: 10),
@@ -175,8 +176,7 @@ class _CharacterRevisionHistoryScreenState
                       context: sheetContext,
                       builder: (dialogContext) => AlertDialog(
                         title: const Text('回滚到该版本'),
-                        content: Text(
-                            '将把「${snapshot.name}」恢复到此版本的内容，'
+                        content: Text('将把「${snapshot.name}」恢复到此版本的内容，'
                             '当前内容以一条新版本保留（可再次回滚撤销）。'),
                         actions: [
                           TextButton(
@@ -185,8 +185,7 @@ class _CharacterRevisionHistoryScreenState
                             child: const Text('取消'),
                           ),
                           FilledButton(
-                            onPressed: () =>
-                                Navigator.pop(dialogContext, true),
+                            onPressed: () => Navigator.pop(dialogContext, true),
                             child: const Text('回滚'),
                           ),
                         ],
@@ -199,12 +198,18 @@ class _CharacterRevisionHistoryScreenState
                         .rollbackToRevision(r.id!);
                     if (!mounted) return;
                     if (ok) {
+                      final card = await ref
+                          .read(characterRepositoryProvider)
+                          .getCharacter(widget.characterId);
+                      if (card != null) {
+                        ref.invalidate(characterListProvider(card.novelUrl));
+                      }
                       ToastUtils.showSuccess('已回滚到版本 #${r.id}',
                           context: context);
                       await _load();
+                      if (mounted) Navigator.pop(context, true);
                     } else {
-                      ToastUtils.showError('回滚失败（角色可能已删除）',
-                          context: context);
+                      ToastUtils.showError('回滚失败（角色可能已删除）', context: context);
                     }
                   },
                   icon: const Icon(Icons.restore),

@@ -48,10 +48,8 @@ class SideStoryListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isChapterLevel = anchorChapterUrl != null;
-    final summariesAsync =
-        ref.watch(sideStorySummariesProvider(novel.url));
-    final summaries =
-        summariesAsync.valueOrNull ?? const <SideStorySummary>[];
+    final summariesAsync = ref.watch(sideStorySummariesProvider(novel.url));
+    final summaries = summariesAsync.valueOrNull ?? const <SideStorySummary>[];
 
     return Scaffold(
       appBar: LibraryAppBar(
@@ -90,8 +88,7 @@ class SideStoryListScreen extends ConsumerWidget {
           children: [
             if (isChapterLevel)
               _AnchorBanner(
-                text:
-                    '本章节共挂载 ${summaries.length} 部番外，点击进入阅读',
+                text: '本章节共挂载 ${summaries.length} 部番外，点击进入阅读',
               ),
             Expanded(
               child: isChapterLevel
@@ -143,9 +140,8 @@ class SideStoryListScreen extends ConsumerWidget {
     for (final s in summaries) {
       final anchorUrl = s.novel.anchorChapterUrl ?? '';
       final anchorNovel = s.novel.anchorNovelUrl ?? '';
-      final key = anchorNovel == novel.url
-          ? 'chapter:$anchorUrl'
-          : 'side:$anchorNovel';
+      final key =
+          anchorNovel == novel.url ? 'chapter:$anchorUrl' : 'side:$anchorNovel';
       groups.putIfAbsent(key, () => []).add(s);
     }
 
@@ -161,13 +157,11 @@ class SideStoryListScreen extends ConsumerWidget {
               : '挂载于 原章节已移除（$chapterUrl）',
           anchorMissing: anchorTitle == null,
         ));
-        widgets.addAll(entry.value
-            .map((s) => _SideStoryCard(
-                  summary: s,
-                  showAnchor: false,
-                  onDeleted: () => _deleteSideStory(context, ref, s),
-                ))
-            );
+        widgets.addAll(entry.value.map((s) => _SideStoryCard(
+              summary: s,
+              showAnchor: false,
+              onDeleted: () => _deleteSideStory(context, ref, s),
+            )));
       }
     }
     // 子番外组（番外套番外）
@@ -189,13 +183,11 @@ class SideStoryListScreen extends ConsumerWidget {
               : '挂载于 上级番外（$parentUrl）',
           anchorMissing: parentTitle == null,
         ));
-        widgets.addAll(entry.value
-            .map((s) => _SideStoryCard(
-                  summary: s,
-                  showAnchor: true,
-                  onDeleted: () => _deleteSideStory(context, ref, s),
-                ))
-            );
+        widgets.addAll(entry.value.map((s) => _SideStoryCard(
+              summary: s,
+              showAnchor: true,
+              onDeleted: () => _deleteSideStory(context, ref, s),
+            )));
       }
     }
 
@@ -205,7 +197,8 @@ class SideStoryListScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildTotalStats(BuildContext context, List<SideStorySummary> summaries) {
+  Widget _buildTotalStats(
+      BuildContext context, List<SideStorySummary> summaries) {
     final totalChapters =
         summaries.fold<int>(0, (sum, s) => sum + s.chapterCount);
     final totalChars = summaries.fold<int>(0, (sum, s) => sum + s.totalChars);
@@ -214,7 +207,9 @@ class SideStoryListScreen extends ConsumerWidget {
       child: Text(
         '共 ${summaries.length} 部番外 · $totalChapters 章 · '
         '${(totalChars / 10000).toStringAsFixed(1)} 万字',
-        style: Theme.of(context).textTheme.bodySmall
+        style: Theme.of(context)
+            .textTheme
+            .bodySmall
             ?.copyWith(color: Theme.of(context).hintColor),
       ),
     );
@@ -285,11 +280,10 @@ class SideStoryListScreen extends ConsumerWidget {
     );
     if (confirmed != true) return;
     try {
-      await ref
-          .read(sideStoryMutationProvider.notifier)
-          .deleteSideStoryTree(
+      await ref.read(sideStoryMutationProvider.notifier).deleteSideStoryTree(
             novel.url,
-            anchorNovelUrl: novel.anchorNovelUrl ?? this.novel.url,
+            // 当前列表按宿主小说分桶；嵌套番外也要刷新宿主桶。
+            anchorNovelUrl: this.novel.url,
           );
       if (!context.mounted) return;
       ToastUtils.showSuccess('已删除番外《${novel.title}》', context: context);
@@ -326,8 +320,7 @@ class _AnchorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.bookmark,
-              size: 15, color: context.appColors.agentAccent),
+          Icon(Icons.bookmark, size: 15, color: context.appColors.agentAccent),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -391,9 +384,7 @@ class _SideStoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final novel = summary.novel;
-    final readInfo = summary.hasProgress
-        ? '已读 ${summary.readCount} 章'
-        : '未读';
+    final readInfo = summary.hasProgress ? '已读 ${summary.readCount} 章' : '未读';
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 0,
@@ -457,7 +448,9 @@ class _SideStoryCard extends StatelessWidget {
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
                           '锚点：${summary.anchorChapterTitle}',
-                          style: Theme.of(context).textTheme.bodySmall
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
                               ?.copyWith(color: context.appColors.agentAccent),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -469,8 +462,9 @@ class _SideStoryCard extends StatelessWidget {
                       child: LinearProgressIndicator(
                         value: summary.progress,
                         minHeight: 4,
-                        backgroundColor:
-                            Theme.of(context).dividerColor.withValues(alpha: 0.6),
+                        backgroundColor: Theme.of(context)
+                            .dividerColor
+                            .withValues(alpha: 0.6),
                       ),
                     ),
                   ],

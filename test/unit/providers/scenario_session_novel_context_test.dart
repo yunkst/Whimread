@@ -30,6 +30,8 @@ import 'package:novel_app/repositories/chat_session_repository.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
 
 import '../../helpers/test_database_setup.dart';
 import 'package:novel_app/utils/cancellation_token.dart';
@@ -125,10 +127,10 @@ class _MockNovelAgentService implements NovelAgentService {
 
   @override
   bool isRunningFor(String scenarioId) => false;
+
   /// 取消令牌：mock 不做令牌簿记（cancelFor 直接放行 completer），恒为 null
   @override
   CancellationToken? tokenFor(String scenarioId) => null;
-
 
   @override
   Stream<AgentEvent> get events => _controller.stream;
@@ -142,10 +144,12 @@ class _MockNovelAgentService implements NovelAgentService {
     String? runId,
   }) async {
     contextNovelIds.add(scenarioContext.currentNovelId);
+    final effectiveRunId = runId ?? 'test-run';
     // 等一帧让 ScenarioSession 的事件监听先注册上
     await Future<void>.delayed(Duration.zero);
-    _controller.add(TextDeltaEvent('回复: $userInput'));
-    _controller.add(const AgentDoneEvent());
+    _controller
+        .add(EventTagger.tag(TextDeltaEvent('回复: $userInput'), effectiveRunId));
+    _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
     await Future<void>.delayed(Duration.zero);
   }
 
@@ -157,9 +161,10 @@ class _MockNovelAgentService implements NovelAgentService {
     String? runId,
   }) async {
     contextNovelIds.add(scenarioContext.currentNovelId);
+    final effectiveRunId = runId ?? 'test-resume';
     await Future<void>.delayed(Duration.zero);
-    _controller.add(TextDeltaEvent('续写回复'));
-    _controller.add(const AgentDoneEvent());
+    _controller.add(EventTagger.tag(TextDeltaEvent('续写回复'), effectiveRunId));
+    _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
     await Future<void>.delayed(Duration.zero);
   }
 
@@ -188,7 +193,8 @@ void main() {
 
   setUp(() async {
     final db = await TestDatabaseSetup.createInMemoryDatabase();
-    repo = ChatSessionRepository(dbConnection: DatabaseConnection.forTesting(db));
+    repo =
+        ChatSessionRepository(dbConnection: DatabaseConnection.forTesting(db));
     mock = _MockNovelAgentService();
     novelRepo = _FakeNovelRepository({
       7: Novel(id: 7, title: '凡人修仙传', author: '忘语', url: 'u7'),
@@ -273,8 +279,7 @@ void main() {
 
       await session.hydrateIfNeeded();
 
-      expect(session.currentNovel?.id, 8,
-          reason: '竞态守卫：内存中用户刚选的值不能被 DB 旧值覆盖');
+      expect(session.currentNovel?.id, 8, reason: '竞态守卫：内存中用户刚选的值不能被 DB 旧值覆盖');
     });
 
     test('持久化的小说已被删除时优雅清空', () async {
@@ -308,14 +313,12 @@ void main() {
       expect(container.read(currentNovelProvider)?.id, 7);
 
       await session.adoptSession(sid2);
-      expect(session.currentNovel?.id, 8,
-          reason: '切换历史会话后小说上下文应跟随目标会话');
+      expect(session.currentNovel?.id, 8, reason: '切换历史会话后小说上下文应跟随目标会话');
       expect(container.read(currentNovelProvider)?.id, 8,
           reason: '打开历史会话 = 同时选择该会话的小说，全局应同步为 8');
 
       await session.adoptSession(null);
-      expect(session.currentNovel, isNull,
-          reason: '开启全新会话时无上下文可恢复，应清空');
+      expect(session.currentNovel, isNull, reason: '开启全新会话时无上下文可恢复，应清空');
       expect(container.read(currentNovelProvider), isNull,
           reason: '全新会话无小说上下文，全局选择一并清空保持一致');
     });
@@ -330,8 +333,7 @@ void main() {
 
       final sessions = await repo.listSessionsByScenario(ScenarioIds.writing);
       expect(sessions, hasLength(1));
-      expect(sessions.first.title, '凡人修仙传',
-          reason: '新建会话名 = 当前选中的小说');
+      expect(sessions.first.title, '凡人修仙传', reason: '新建会话名 = 当前选中的小说');
       expect(sessions.first.currentNovelId, 7);
     });
 
@@ -398,8 +400,7 @@ void main() {
 
       expect(mock.contextNovelIds, [7],
           reason: '本轮 LLM 的 AgentScenarioContext.currentNovelId 必须是已选小说');
-      expect(session.currentNovel?.id, 7,
-          reason: '第一轮结束后选择仍保持');
+      expect(session.currentNovel?.id, 7, reason: '第一轮结束后选择仍保持');
       expect(session.state.currentNovel?.id, 7);
 
       // 第二轮（此时消息非空，hydrate 早退）继续保持

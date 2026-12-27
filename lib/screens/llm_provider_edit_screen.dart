@@ -54,8 +54,8 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
     final e = widget.existing;
     _nameController = TextEditingController(text: e?.name ?? '');
     _urlController = TextEditingController(text: e?.apiUrl ?? '');
-    // 编辑时 Key 以已有值预填（掩码展示）；用户改动才覆盖
-    _keyController = TextEditingController(text: e?.apiKey ?? '');
+    // 编辑时不把真实 Key 写入输入控制器；留空表示保持不变。
+    _keyController = TextEditingController();
     _modelController = TextEditingController(text: e?.model ?? '');
     final preset = widget.initialPreset;
     if (e == null && preset != null) {
@@ -84,9 +84,11 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
     });
   }
 
-  Future<ModelDiscoveryResult> _discover({required bool test}) async {
+  Future<ModelDiscoveryResult> _discover() async {
     final url = LlmProviderConfig.normalizeApiUrl(_urlController.text);
-    final key = _keyController.text.trim();
+    final key = _keyController.text.trim().isNotEmpty
+        ? _keyController.text.trim()
+        : (widget.existing?.apiKey ?? '');
     if (url.isEmpty) {
       return ModelDiscoveryResult.failure('请先填写 API 地址');
     }
@@ -103,7 +105,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
       _fetching = true;
       _testResult = null;
     });
-    final result = await _discover(test: false);
+    final result = await _discover();
     if (!mounted) return;
     setState(() {
       _fetching = false;
@@ -122,7 +124,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
       _testing = true;
       _testResult = null;
     });
-    final result = await _discover(test: true);
+    final result = await _discover();
     if (!mounted) return;
     setState(() {
       _testing = false;
@@ -153,7 +155,7 @@ class _LlmProviderEditScreenState extends ConsumerState<LlmProviderEditScreen> {
           'API 地址格式不正确（需以 https:// 开头；本机地址可用 http://localhost / 127.0.0.1）');
       return;
     }
-    if (key.isEmpty) {
+    if (key.isEmpty && !_isEdit) {
       ToastUtils.showError('请填写 API Key');
       return;
     }

@@ -107,7 +107,10 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     final logId = _generateLogId();
     final stopwatch = Stopwatch()..start();
     LlmLogger.instance.logRequest(
-      id: logId, endpoint: url, requestBody: body, isStreaming: false,
+      id: logId,
+      endpoint: url,
+      requestBody: body,
+      isStreaming: false,
     );
 
     final uri = Uri.parse(url);
@@ -127,16 +130,23 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     stopwatch.stop();
     final isSuccess = statusCode < 400;
     LlmLogger.instance.logResponse(
-      id: logId, responseBody: responseBody,
-      durationMs: stopwatch.elapsedMilliseconds, isSuccess: isSuccess,
+      id: logId,
+      responseBody: responseBody,
+      durationMs: stopwatch.elapsedMilliseconds,
+      isSuccess: isSuccess,
       errorMessage: isSuccess ? null : 'HTTP $statusCode',
     );
 
     if (statusCode >= 400) {
       _handleHttpFailure(
-        response: response, responseBody: responseBody,
-        url: url, headers: headers, body: body,
-        logId: logId, stopwatch: stopwatch, isStreaming: false,
+        response: response,
+        responseBody: responseBody,
+        url: url,
+        headers: headers,
+        body: body,
+        logId: logId,
+        stopwatch: stopwatch,
+        isStreaming: false,
       );
     }
     RetrySignals.instance.clear();
@@ -153,7 +163,10 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
       onRetry: (a, m, d, e) {
         try {
           RetrySignals.instance.reportTransport(
-            attempt: a, maxAttempts: m, delayMs: d, error: e,
+            attempt: a,
+            maxAttempts: m,
+            delayMs: d,
+            error: e,
           );
         } catch (ex, st) {
           LoggerService.instance.w(
@@ -167,8 +180,10 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     );
 
     yield* _wrapStreamWithLogging(
-      handshake.bodyStream, handshake.logId,
-      handshake.stopwatch, handshake.responseBuffer,
+      handshake.bodyStream,
+      handshake.logId,
+      handshake.stopwatch,
+      handshake.responseBuffer,
     );
   }
 
@@ -178,7 +193,10 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     final stopwatch = Stopwatch()..start();
     final responseBuffer = StringBuffer();
     LlmLogger.instance.logRequest(
-      id: logId, endpoint: url, requestBody: body, isStreaming: true,
+      id: logId,
+      endpoint: url,
+      requestBody: body,
+      isStreaming: true,
     );
 
     final uri = Uri.parse(url);
@@ -197,26 +215,37 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
       });
       stopwatch.stop();
       LlmLogger.instance.logResponse(
-        id: logId, responseBody: errorBody,
-        durationMs: stopwatch.elapsedMilliseconds, isSuccess: false,
+        id: logId,
+        responseBody: errorBody,
+        durationMs: stopwatch.elapsedMilliseconds,
+        isSuccess: false,
         errorMessage: 'HTTP $statusCode',
       );
       _handleHttpFailure(
-        response: response, responseBody: errorBody,
-        url: url, headers: headers, body: body,
-        logId: logId, stopwatch: stopwatch, isStreaming: true,
+        response: response,
+        responseBody: errorBody,
+        url: url,
+        headers: headers,
+        body: body,
+        logId: logId,
+        stopwatch: stopwatch,
+        isStreaming: true,
       );
     }
     RetrySignals.instance.clear();
     return _StreamHandshake(
       bodyStream: response.transform(utf8.decoder),
-      logId: logId, stopwatch: stopwatch, responseBuffer: responseBuffer,
+      logId: logId,
+      stopwatch: stopwatch,
+      responseBuffer: responseBuffer,
     );
   }
 
   Stream<String> _wrapStreamWithLogging(
-    Stream<String> source, String logId,
-    Stopwatch stopwatch, StringBuffer buffer,
+    Stream<String> source,
+    String logId,
+    Stopwatch stopwatch,
+    StringBuffer buffer,
   ) async* {
     try {
       // 流式读取在每个 chunk 上加空闲超时：服务端接受请求但卡死时
@@ -240,7 +269,8 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     } catch (e) {
       stopwatch.stop();
       LlmLogger.instance.logError(
-        id: logId, errorMessage: e.toString(),
+        id: logId,
+        errorMessage: e.toString(),
         durationMs: stopwatch.elapsedMilliseconds,
       );
       rethrow;
@@ -251,35 +281,16 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
 
   static String _reconstructStreamedJson(String raw) {
     final result = SseParser.parseStreamingResult(raw);
-    Map<String, dynamic>? usage;
-    String? finishReason;
-    for (final line in raw.split('\n')) {
-      if (!line.startsWith('data:')) continue;
-      final payload = line.substring(5).trim();
-      if (payload.isEmpty || payload == '[DONE]') continue;
-      try {
-        final obj = jsonDecode(payload) as Map<String, dynamic>;
-        final u = obj['usage'] as Map<String, dynamic>?;
-        if (u != null) usage = u;
-        final choices = obj['choices'] as List?;
-        if (choices != null && choices.isNotEmpty) {
-          final fr = (choices.first as Map<String, dynamic>)['finish_reason'];
-          if (fr is String) finishReason = fr;
-        }
-      } catch (e, st) {
-        LoggerService.instance.w(
-          'SSE finish_reason/token-usage 解析失败: $e',
-          category: LogCategory.ai,
-          tags: ['sse-parse', 'parse-err'],
-          stackTrace: st.toString(),
-        );
-      }
-    }
+    final usage = result.usage;
+    final finishReason = result.finishReason;
     final content = result.fullContent;
     final reasoning = result.reasoningChunks.join();
     final toolCalls = result.buildToolCalls();
-    if (content.isEmpty && reasoning.isEmpty && toolCalls.isEmpty &&
-        usage == null && finishReason == null) {
+    if (content.isEmpty &&
+        reasoning.isEmpty &&
+        toolCalls.isEmpty &&
+        usage == null &&
+        finishReason == null) {
       return jsonEncode({
         '_stream_raw': raw,
         '_note': 'SSE 解析未提取到有效内容，保留原始流文本',
@@ -295,10 +306,13 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     }
     return jsonEncode({
       'object': 'chat.completion',
-      'choices': [{
-        'index': 0, 'finish_reason': finishReason ?? 'stop',
-        'message': message,
-      }],
+      'choices': [
+        {
+          'index': 0,
+          'finish_reason': finishReason ?? 'stop',
+          'message': message,
+        }
+      ],
       if (usage != null) 'usage': usage,
       '_stream_meta': {
         'raw_size': raw.length,
@@ -335,7 +349,8 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
     } catch (_) {}
     return [
       'LLM HTTP 错误诊断上下文:',
-      '  url: $safeUrl', '  model: $model',
+      '  url: $safeUrl',
+      '  model: $model',
       '  messages: $messageCount 条',
       '  requestBodySize: ${body.length} 字节',
       '  apiKeyConfigured: $hasApiKey',
@@ -377,7 +392,10 @@ class IoLlmHttpClient implements LlmHttpClient, DisposableTransport {
       throw NonRetryableHttpException(statusCode, responseBody, url);
     }
     throw RetryableHttpException(
-      statusCode, responseBody, url, retryAfterMs: retryAfterMs,
+      statusCode,
+      responseBody,
+      url,
+      retryAfterMs: retryAfterMs,
     );
   }
 

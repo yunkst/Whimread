@@ -30,6 +30,8 @@ import 'package:novel_app/services/dsl_engine/llm_provider.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
 
 import '../../helpers/test_database_setup.dart';
 import 'package:novel_app/utils/cancellation_token.dart';
@@ -51,10 +53,10 @@ class _MockNovelAgentService implements NovelAgentService {
 
   @override
   bool isRunningFor(String scenarioId) => _running[scenarioId] == true;
+
   /// 取消令牌：mock 不做令牌簿记（cancelFor 直接放行 completer），恒为 null
   @override
   CancellationToken? tokenFor(String scenarioId) => null;
-
 
   @override
   Stream<AgentEvent> get events => _controller.stream;
@@ -72,11 +74,13 @@ class _MockNovelAgentService implements NovelAgentService {
       return;
     }
     _running[scenarioId] = true;
+    final effectiveRunId = runId ?? 'retry-test-run';
     try {
       await Future<void>.delayed(Duration.zero);
-      _controller.add(TextDeltaEvent('回复: $userInput'));
+      _controller.add(
+          EventTagger.tag(TextDeltaEvent('回复: $userInput'), effectiveRunId));
       await Future<void>.delayed(Duration.zero);
-      _controller.add(const AgentDoneEvent());
+      _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
       await Future<void>.delayed(Duration.zero);
     } finally {
       _running.remove(scenarioId);
@@ -180,9 +184,7 @@ void main() {
           sid,
           2,
           ChatMessage(
-              role: 'tool',
-              content: '{"status":"done"}',
-              toolCallId: 'sa1')));
+              role: 'tool', content: '{"status":"done"}', toolCallId: 'sa1')));
 
       final session = container
           .read(scenarioSessionsProvider.notifier)
@@ -193,9 +195,9 @@ void main() {
 
       expect(session.sessionId, sid);
       // hydrate 后应能看到这条 assistant 工具调用
-      final hasSubagent = session.state.messages.any((m) =>
-          m.segments.whereType<ToolCallSegment>().any(
-              (s) => s.call.name == 'dispatch_subagent'));
+      final hasSubagent = session.state.messages.any((m) => m.segments
+          .whereType<ToolCallSegment>()
+          .any((s) => s.call.name == 'dispatch_subagent'));
       expect(hasSubagent, isTrue, reason: 'hydrate 应还原 dispatch_subagent 调用');
 
       await session.retryToolCall('sa1');
@@ -213,8 +215,8 @@ void main() {
 
     test('webview_extract 场景拒绝重试', () async {
       final repo = container.read(chatSessionRepositoryProvider);
-      final sid = await repo.createSession(
-          ChatSession(scenarioId: ScenarioIds.webviewExtract, title: 'extract'));
+      final sid = await repo.createSession(ChatSession(
+          scenarioId: ScenarioIds.webviewExtract, title: 'extract'));
       await repo.appendMessage(ChatMessageRecord.fromAgentMessage(
           sid, 0, ChatMessage(role: 'user', content: '提取正文')));
       await repo.appendMessage(ChatMessageRecord.fromAgentMessage(
@@ -234,9 +236,7 @@ void main() {
           sid,
           2,
           ChatMessage(
-              role: 'tool',
-              content: '{"title":"旧"}',
-              toolCallId: 'js1')));
+              role: 'tool', content: '{"title":"旧"}', toolCallId: 'js1')));
 
       final session = container
           .read(scenarioSessionsProvider.notifier)

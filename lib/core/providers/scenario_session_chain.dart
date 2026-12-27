@@ -16,7 +16,6 @@ mixin ScenarioSessionMessageChain {
   List<ChatMessage> get _agentMessages;
   List<AgentChatMessage> get _uiMessages;
   AgentSessionPersistence get _persistence;
-  int? get _sessionId;
   bool get _isTokenCancelled;
   set _isTokenCancelled(bool value);
   set _failedRoundStartIndex(int? value);
@@ -24,16 +23,17 @@ mixin ScenarioSessionMessageChain {
   set _lifecycle(SessionLifecycle value);
   StreamSubscription<AgentEvent>? get _agentSub;
   set _agentSub(StreamSubscription<AgentEvent>? value);
+  String? get _activeRunId;
+  set _activeRunId(String? value);
   void _maybeCompleteRewriteCompleter({String? error});
   Future<CurrentNovel?> selectNovel(int novelId);
   void applySideStoryTarget(ActiveSideStoryWritingTarget target);
   String get scenarioId;
   void _notifyStateChanged();
 
-
   void _handleAgentEvent(AgentEvent event) {
-    if (!shouldMainSessionHandleEvent(event, _sessionId?.toString())) {
-      return; // 子 Agent 或别 session 事件：主 session 忽略
+    if (!shouldMainSessionHandleEvent(event, _activeRunId)) {
+      return; // 子 Agent、其它场景或已取消 run 的迟到事件
     }
     switch (event) {
       case TextDeltaEvent e:
@@ -177,7 +177,8 @@ mixin ScenarioSessionMessageChain {
   /// - TextSegment 累积为当前 assistant 的 content
   /// - ToolCallSegment 触发 flush 当前 assistant（含已累积 toolCalls）+ 追加 tool 消息
   /// - [partial]=true（用户取消）时，running 状态的 tool_call 不追加 tool 消息
-  void _finalizeAgentResponse({String? error, bool partial = false, AgentErrorKind? errorKind}) {
+  void _finalizeAgentResponse(
+      {String? error, bool partial = false, AgentErrorKind? errorKind}) {
     if (error != null) {
       LoggerService.instance.e(
         'ScenarioSession [$scenarioId] Agent 错误: $error',
@@ -231,6 +232,18 @@ mixin ScenarioSessionMessageChain {
             content: call.result ?? '',
             toolCallId: call.id,
           ));
+        } else {
+          // 取消/中断时 running 工具没有真实结果。必须补一条配对 tool
+          // 消息，否则下一轮历史含孤立 assistant.tool_calls，严格网关直接 400。
+          newMessages.add(ChatMessage(
+            role: 'tool',
+            content: jsonEncode({
+              'error': 'tool_execution_aborted',
+              'message': '工具执行已取消，未产生结果',
+              'toolCallId': call.id,
+            }),
+            toolCallId: call.id,
+          ));
         }
       }
     }
@@ -247,13 +260,15 @@ mixin ScenarioSessionMessageChain {
     );
     _pendingSegments.clear();
     _isRunning = false;
+    _activeRunId = null;
     _agentSub?.cancel();
     _agentSub = null;
     _lifecycle = SessionLifecycle.idle;
     _notifyStateChanged();
 
     if (newMessages.isNotEmpty) {
-      unawaited(_persistence.persistAgentMessages(newMessages, partial: partial));
+      unawaited(
+          _persistence.persistAgentMessages(newMessages, partial: partial));
     }
   }
 
@@ -328,38 +343,25 @@ mixin ScenarioSessionMessageChain {
   /// 处理上下文压缩事件 — 同步裁剪内存 + apply 预剪枝改写 + 删/重写 DB
   void _handleCompaction(CompactionEvent e) {
     final cut = e.droppedAgentFromIndex;
-    if (cut <= 0) {
-      LoggerService.instance.i(
-        'ScenarioSession [$scenarioId] 收到压缩事件(无裁剪): ${e.description}',
-        category: LogCategory.ai,
-        tags: ['session', 'compaction', scenarioId],
-      );
-      return;
-    }
+    if (cut < 0 || (cut == 0 && e.rewrittenContent.isEmpty)) return;
     final removed = cut.clamp(0, _agentMessages.length);
 
-    // 1) 先 removeRange 丢弃前缀
-    _agentMessages.removeRange(0, removed);
+    // 1) 有裁剪才移除前缀并插入压缩提示；仅预剪枝时保持原消息序列。
+    if (cut > 0) {
+      _agentMessages.removeRange(0, removed);
+      _agentMessages.insert(
+          0, ChatMessage(role: 'system', content: e.compactionNote));
+    }
 
-    // 2) 头部插入压缩提示 system 消息（_agentMessages 不含 sys_prompt，
-    //    压缩提示独占头部 index 0）。KV 文本由 ContextCompactor 生成、
-    //    CompactionEvent.compactionNote 透传；落库时该条落到 agentMsgIndex=0。
-    //    rewrittenContent 的落点换算见下方步骤 3（marker insert 使压缩后
-    //    索引为 `压缩前 index - cut + 1`）。
-    _agentMessages.insert(0, ChatMessage(role: 'system', content: e.compactionNote));
-
-    // 3) apply P1 预剪枝改写：rewrittenContent 的 index 基于压缩前 messages，
-    //    压缩后落点 = index - cut + 1（removeRange 丢掉 [0,cut) 先平移 -cut，
-    //    marker 插到头部再整体 +1）。此前误用 `- cut`：每条改写落到前一条
-    //    消息上，应裁剪的超长 tool 结果没裁，反而改坏它前面那条。
-    //    落在丢弃段（index < cut）的 entry 已随 removeRange 消失，无须处理。
+    // 2) apply 预剪枝改写。index 已是压缩前 agent 坐标；cut>0 时先平移
+    //    -cut，再 +1 抵消头部 marker，cut=0 时索引不变。
     int appliedRewrite = 0;
     for (final entry in e.rewrittenContent) {
       if (entry.index < cut) continue;
-      final newIdx = entry.index - cut + 1; // +1：头部压缩提示占位
+      final newIdx = cut > 0 ? entry.index - cut + 1 : entry.index;
       if (newIdx < 0 || newIdx >= _agentMessages.length) continue;
       final old = _agentMessages[newIdx];
-      if (old.role != 'tool') continue; // 防御性：仅改 tool result
+      if (old.role != 'tool') continue;
       _agentMessages[newIdx] = ChatMessage(
         role: old.role,
         content: entry.newContent,
@@ -372,14 +374,14 @@ mixin ScenarioSessionMessageChain {
 
     _state = _state.copyWith(messages: _uiMessages);
     LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 压缩裁剪: 移除前 $removed 条 agent 消息, '
-      '头部插入压缩提示, 改写 $appliedRewrite 条 tool result, 剩余 ${_agentMessages.length} 条',
+      'ScenarioSession [$scenarioId] 压缩: 移除前 $removed 条 agent 消息, '
+      '改写 $appliedRewrite 条 tool result, 剩余 ${_agentMessages.length} 条',
       category: LogCategory.ai,
       tags: ['session', 'compaction', 'trim', scenarioId],
     );
-    // 4) 重写 DB：AgentSessionPersistence.rewriteAgentMessagesInDb 用
-    //    replaceMessages 单事务整段重写 _agentMessages（已含 marker 头部 +
-    //    改写后的 content），故 marker 自然落到 agentMsgIndex = 0。
-    unawaited(_persistence.rewriteAgentMessagesInDb(cut, logTag: 'compaction_db'));
+    if (cut > 0 || appliedRewrite > 0) {
+      unawaited(
+          _persistence.rewriteAgentMessagesInDb(cut, logTag: 'compaction_db'));
+    }
   }
 }

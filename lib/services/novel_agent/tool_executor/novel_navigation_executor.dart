@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/bookshelf_mutation_provider.dart';
 import '../../../core/providers/database_providers.dart';
 import '../../../models/novel.dart';
+import '../../../utils/custom_id_generator.dart';
 import '../../logger_service.dart';
 import '../agent_scenario.dart';
 import '../tool_arg_parser.dart' show ToolArgParser;
@@ -27,15 +28,17 @@ class NovelNavigationExecutor with ToolExecutorHelpers {
   Future<String> listNovels(Map<String, dynamic> args) async {
     final repo = ref.read(novelRepositoryProvider);
     final novels = await repo.getNovels();
-    final list = novels.map((n) => {
-          'id': n.id,
-          'title': n.title,
-          'author': n.author,
-          if (n.description != null && n.description!.isNotEmpty)
-            'description': n.description!.length > 200
-                ? '${n.description!.substring(0, 200)}...'
-                : n.description,
-        }).toList();
+    final list = novels
+        .map((n) => {
+              'id': n.id,
+              'title': n.title,
+              'author': n.author,
+              if (n.description != null && n.description!.isNotEmpty)
+                'description': n.description!.length > 200
+                    ? '${n.description!.substring(0, 200)}...'
+                    : n.description,
+            })
+        .toList();
     LoggerService.instance.i('列出小说: ${list.length} 本',
         category: LogCategory.ai, tags: ['agent', 'tool', 'list_novels']);
     return jsonEncode({'novels': list, 'count': list.length});
@@ -58,8 +61,10 @@ class NovelNavigationExecutor with ToolExecutorHelpers {
         suggestedArgs: const <String, dynamic>{},
       ));
     }
-    LoggerService.instance.i('select_novel: id=$novelId, title="${novel.title}"',
-        category: LogCategory.ai, tags: ['agent', 'tool', 'select_novel']);
+    LoggerService.instance.i(
+        'select_novel: id=$novelId, title="${novel.title}"',
+        category: LogCategory.ai,
+        tags: ['agent', 'tool', 'select_novel']);
     return jsonEncode({
       'success': true,
       'novelId': novel.id,
@@ -77,14 +82,15 @@ class NovelNavigationExecutor with ToolExecutorHelpers {
     final novel = Novel(
       title: title,
       author: '原创',
-      url: 'custom://custom_novel_${DateTime.now().millisecondsSinceEpoch}',
+      url: CustomIdGenerator.next('custom://custom_novel_'),
       coverUrl: null,
       description: description,
       backgroundSetting: null,
     );
     // 走 Notifier 收口：写库 + invalidate(bookshelfNovelsProvider)，
     // 避免直接调 Repository 写完忘刷新书架 UI。
-    final id = await ref.read(bookshelfMutationProvider.notifier).addNovel(novel);
+    final id =
+        await ref.read(bookshelfMutationProvider.notifier).addNovel(novel);
 
     LoggerService.instance.i('create_novel: "$title" (id=$id)',
         category: LogCategory.ai, tags: ['agent', 'tool', 'create_novel']);

@@ -8,7 +8,6 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../../core/constants/app_motion.dart';
 import '../../core/constants/app_radius.dart';
 import '../../core/theme/app_colors.dart';
 
@@ -132,40 +131,6 @@ class WhButtonSm extends StatelessWidget {
       icon: icon,
       height: 36,
       expand: false,
-    );
-  }
-}
-
-/// 带微交互时长反馈的按压缩比包装（供卡片等非按钮元素复用层级手感）
-class WhPressScale extends StatefulWidget {
-  final Widget child;
-  final VoidCallback? onTap;
-
-  const WhPressScale({super.key, required this.child, this.onTap});
-
-  @override
-  State<WhPressScale> createState() => _WhPressScaleState();
-}
-
-class _WhPressScaleState extends State<WhPressScale> {
-  bool _down = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown:
-          widget.onTap == null ? null : (_) => setState(() => _down = true),
-      onTapUp:
-          widget.onTap == null ? null : (_) => setState(() => _down = false),
-      onTapCancel:
-          widget.onTap == null ? null : () => setState(() => _down = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _down ? 0.97 : 1,
-        duration: AppMotion.fast,
-        curve: AppMotion.emphasized,
-        child: widget.child,
-      ),
     );
   }
 }

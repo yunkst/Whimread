@@ -50,38 +50,41 @@ class _SubagentDetailScreenState extends ConsumerState<SubagentDetailScreen> {
         (run.state == SubagentRunState.running ||
             run.state == SubagentRunState.pending);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '子 Agent · ${run.task}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          if (_stopping)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
+    return AnimatedBuilder(
+      animation: run,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(
+          title: Text(
+            '子 Agent · ${run.task}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            if (_stopping)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else if (showStop)
+              IconButton(
+                icon: const Icon(Icons.stop),
+                tooltip: '停止',
+                onPressed: _onStop,
               ),
-            )
-          else if (showStop)
-            IconButton(
-              icon: const Icon(Icons.stop),
-              tooltip: '停止',
-              onPressed: _onStop,
-            ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _Header(run: run),
-          const Divider(height: 1),
-          Expanded(child: _MessageList(run: run)),
-        ],
+          ],
+        ),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Header(run: run),
+            const Divider(height: 1),
+            Expanded(child: _MessageList(run: run)),
+          ],
+        ),
       ),
     );
   }
@@ -89,8 +92,7 @@ class _SubagentDetailScreenState extends ConsumerState<SubagentDetailScreen> {
   /// 停止子 Agent：cancel 令牌 + 等待 run.done 后恢复按钮。
   Future<void> _onStop() async {
     final registry = ref.read(subagentRegistryProvider);
-    final run =
-        registry.getByToolCallId(widget.sessionId, widget.toolCallId);
+    final run = registry.getByToolCallId(widget.sessionId, widget.toolCallId);
     if (run == null) return;
     setState(() => _stopping = true);
     try {

@@ -163,8 +163,8 @@ class LocalDreamClient {
   });
 
   HttpClient _http() {
-    final client = _httpClient ??= HttpClient()
-      ..connectionTimeout = connectTimeout;
+    final client =
+        _httpClient ??= HttpClient()..connectionTimeout = connectTimeout;
     return client;
   }
 
@@ -268,8 +268,7 @@ class LocalDreamClient {
                 '引擎 $host 生成响应中断（超过 ${idleTimeout.inSeconds}s 无数据）'));
             return;
           }
-          sink.addError(
-              LocalDreamException('与引擎 $host 通信失败：$error'));
+          sink.addError(LocalDreamException('与引擎 $host 通信失败：$error'));
         },
       ),
     );
@@ -293,25 +292,22 @@ class LocalDreamClient {
     }
 
     if (response.statusCode != 200) {
-      await response.drain<void>();
-      throw LocalDreamException(
-          '引擎生成接口返回 HTTP ${response.statusCode}');
+      await _drainQuietly(response);
+      throw LocalDreamException('引擎生成接口返回 HTTP ${response.statusCode}');
     }
 
     final parser = _SseParser();
     try {
       // utf8.decoder 增量解码：多字节字符被 TCP 分包切开时自动跨 chunk 续接
-      await for (final text in response
-          .transform(utf8.decoder)
-          .timeout(idleTimeout)) {
+      await for (final text
+          in response.transform(utf8.decoder).timeout(idleTimeout)) {
         for (final event in parser.feed(text)) {
           yield event;
         }
       }
     } on StateError catch (e) {
       // _SseParser 在流意外结束时抛 StateError，转成可读文案
-      throw LocalDreamException(
-          e.message.isEmpty ? '引擎连接中断' : e.message);
+      throw LocalDreamException(e.message.isEmpty ? '引擎连接中断' : e.message);
     }
 
     for (final event in parser.flush()) {
@@ -385,8 +381,9 @@ class _SseParser {
         return LocalDreamProgressEvent(
           step: (json['step'] as num?)?.toInt() ?? 0,
           totalSteps: (json['total_steps'] as num?)?.toInt() ?? 0,
-          previewBytes:
-              (preview != null && preview.isNotEmpty) ? base64Decode(preview) : null,
+          previewBytes: (preview != null && preview.isNotEmpty)
+              ? base64Decode(preview)
+              : null,
           previewFormat: json['format'] as String?,
         );
       case 'complete':
@@ -401,7 +398,8 @@ class _SseParser {
             seed: (json['seed'] as num?)?.toInt() ?? 0,
             width: (json['width'] as num?)?.toInt() ?? 0,
             height: (json['height'] as num?)?.toInt() ?? 0,
-            generationTimeMs: (json['generation_time_ms'] as num?)?.toInt() ?? 0,
+            generationTimeMs:
+                (json['generation_time_ms'] as num?)?.toInt() ?? 0,
           );
         } on FormatException {
           return const LocalDreamErrorEvent(message: '设备返回的图片数据解码失败');

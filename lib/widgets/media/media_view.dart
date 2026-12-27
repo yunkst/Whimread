@@ -66,14 +66,26 @@ class _MediaViewState extends ConsumerState<MediaView> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant MediaView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mediaId != widget.mediaId) {
+      _file = null;
+      _kind = null;
+      _missed = false;
+      _load();
+    }
+  }
+
   Future<void> _load() async {
     if (_loading) return;
+    final mediaId = widget.mediaId;
     _loading = true;
     if (mounted) setState(() => _missed = false);
     try {
       final proxy = ref.read(mediaProxyProvider);
-      final result = await proxy.resolve(widget.mediaId);
-      if (!mounted) return;
+      final result = await proxy.resolve(mediaId);
+      if (!mounted || widget.mediaId != mediaId) return;
       if (result.status == MediaStatus.loaded) {
         final path = result.localPathHint;
         if (path != null) {
@@ -81,16 +93,21 @@ class _MediaViewState extends ConsumerState<MediaView> {
             _file = File(path);
             _kind = result.kind;
           });
+        } else {
+          setState(() => _missed = true);
         }
       } else {
         setState(() => _missed = true);
       }
     } catch (e) {
       LoggerService.instance.d(
-        'MediaView 加载失败: mediaId=${widget.mediaId}, $e',
+        'MediaView 加载失败: mediaId=$mediaId, $e',
         category: LogCategory.ai,
         tags: ['media_view', 'load_failed'],
       );
+      if (mounted && widget.mediaId == mediaId) {
+        setState(() => _missed = true);
+      }
     } finally {
       _loading = false;
       if (mounted) setState(() {});

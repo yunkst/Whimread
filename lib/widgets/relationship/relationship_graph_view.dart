@@ -34,7 +34,14 @@ class GraphViewState extends ConsumerState<RelationshipGraphView> {
   @override
   void initState() {
     super.initState();
-    _applySnapshot(widget.snapshot);
+    // controller 的 notifyListeners 只通知已 attach 的图组件；首帧前同步
+    // 写入会丢失通知，ticker 不启动，节点停在初始坐标呈现空白。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _applySnapshot(widget.snapshot);
+        setState(() {});
+      }
+    });
   }
 
   @override
@@ -75,9 +82,8 @@ class GraphViewState extends ConsumerState<RelationshipGraphView> {
     }
 
     // 2) 已消失人物:从 graph 移除(边自动脱落),但**保留 cache**。
-    final staleIds = _nodeCache.keys
-        .where((id) => !presentIds.contains(id))
-        .toList();
+    final staleIds =
+        _nodeCache.keys.where((id) => !presentIds.contains(id)).toList();
     for (final id in staleIds) {
       graph.deleteNode(_nodeCache[id]!);
     }
@@ -182,12 +188,14 @@ class GraphNodeWidget extends StatelessWidget {
         color: color,
         borderRadius: BorderRadius.circular(18),
         boxShadow: const [
-          BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 2)),
+          BoxShadow(
+              color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 2)),
         ],
       ),
       child: Text(
         data.name,
-        style: TextStyle(color: foreground, fontSize: 13, fontWeight: FontWeight.w600),
+        style: TextStyle(
+            color: foreground, fontSize: 13, fontWeight: FontWeight.w600),
         textAlign: TextAlign.center,
       ),
     );

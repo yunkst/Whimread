@@ -20,9 +20,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../widgets/crash_report_dialog.dart';
 
-/// GitHub 仓库地址
-const String kGitHubRepo = 'https://github.com/yunkst/Whimread';
-
 class NativeCrashReporter {
   NativeCrashReporter._();
 

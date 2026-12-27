@@ -60,6 +60,8 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
   /// InteractiveViewer 的 TransformationController
   final TransformationController _transformController =
       TransformationController();
+  bool _desktopTransformReady = false;
+  bool _initialScriptPresenceChecked = false;
 
   /// 桌面模式 WebView 的估计高度。设为屏宽比例对应的高度。
   /// 1200px 宽对应 content，高度随内容自然增长。
@@ -94,6 +96,7 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
     // 跳过首次 loading->data 转换（prev == null），避免启动时不必要的 reload
     ref.listen<AsyncValue<bool>>(browserDesktopModeProvider, (prev, next) {
       if (prev != null && next is AsyncData<bool>) {
+        if (!next.value) _desktopTransformReady = false;
         ref
             .read(webviewControllerProvider.notifier)
             .applyDesktopMode(next.value);
@@ -132,10 +135,12 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
     ref.listen<String?>(webviewCurrentDomainProvider, (prev, next) {
       refreshFor(next);
     });
-    // 处理「挂载时已停在某 domain」的初始态：缓存命中直接用；未命中走一次
-    // fire-and-forget 查询（真实 App 首屏即能变金；测试环境请把
-    // webviewCurrentUrlProvider 置空或预置 scriptPresenceByDomainProvider）
-    refreshFor(ref.read(webviewCurrentDomainProvider));
+    if (!_initialScriptPresenceChecked) {
+      _initialScriptPresenceChecked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) refreshFor(ref.read(webviewCurrentDomainProvider));
+      });
+    }
 
     return PopScope(
       // 找书网页态：系统返回先回找书落地页；网页有历史时再优先 WebView 后退。
@@ -399,9 +404,17 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
       final screenWidth = MediaQuery.of(context).size.width;
       final initialScale = screenWidth / _desktopWebViewWidth;
 
-      // 在 Matrix4 中设初始缩放
-      _transformController.value =
-          Matrix4.diagonal3Values(initialScale, initialScale, 1.0);
+      // 只在进入桌面模式时初始化缩放；加载进度/地址栏焦点变化触发的
+      // 重建不能把用户已经缩放的视图重置回初始比例。
+      if (!_desktopTransformReady) {
+        _desktopTransformReady = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && desktopMode) {
+            _transformController.value =
+                Matrix4.diagonal3Values(initialScale, initialScale, 1.0);
+          }
+        });
+      }
 
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -428,6 +441,12 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
 
     // 手机模式：直接返回 WebView，不包裹
     return webView;
+  }
+
+  @override
+  void dispose() {
+    _transformController.dispose();
+    super.dispose();
   }
 
   /// 取消地址栏焦点（用户在网页内点击时由 JS handler 触发）

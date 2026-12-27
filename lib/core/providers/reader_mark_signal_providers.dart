@@ -21,16 +21,6 @@ class ReaderMarkSignal extends _$ReaderMarkSignal {
   void bump() => state = state + 1;
 }
 
-/// 阅读书签写路径刷新信号（family by novelUrl）
-@riverpod
-class ReaderBookmarkSignal extends _$ReaderBookmarkSignal {
-  @override
-  int build(String novelUrl) => 0;
-
-  /// 写操作成功后调用
-  void bump() => state = state + 1;
-}
-
 /// 每章批注数（chapterUrl → 数量；章节行角标）。
 /// watch 信号：标注写路径 bump 后自动重查。
 @riverpod
@@ -46,13 +36,4 @@ Future<Map<String, int>> readerMarkCountByChapter(
     counts[m.chapterUrl] = (counts[m.chapterUrl] ?? 0) + 1;
   }
   return counts;
-}
-
-/// 全本书签数（作品页页签角标）。watch 书签信号自动重查。
-@riverpod
-Future<int> readerBookmarkCount(Ref ref, String novelUrl) async {
-  ref.watch(readerBookmarkSignalProvider(novelUrl));
-  final bookmarks =
-      await ref.watch(readerBookmarkRepositoryProvider).getForNovel(novelUrl);
-  return bookmarks.length;
 }

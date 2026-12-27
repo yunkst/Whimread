@@ -68,12 +68,16 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
           IconButton(
             icon: const Icon(Icons.history),
             tooltip: '版本历史',
-            onPressed: () {
+            onPressed: () async {
               final id = _character.id;
               if (id == null) return;
-              Navigator.of(context).push(MaterialPageRoute(
+              final changed =
+                  await Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => CharacterRevisionHistoryScreen(characterId: id),
               ));
+              if (changed == true && mounted) {
+                await _reloadCharacter();
+              }
             },
           ),
           IconButton(
@@ -604,6 +608,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
         case 'avatar':
           await repo.updateCharacterAvatarMediaId(characterId, image.mediaId,
               sourceRef: '角色详情页');
+          ref.invalidate(characterListProvider(widget.novel.url));
           if (mounted) {
             setState(() => _character = _character.copyWith(
                   avatarMediaId: image.mediaId,
@@ -652,6 +657,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       ),
     );
     if (changed == true) {
+      ref.invalidate(characterListProvider(widget.novel.url));
       // 重新读取最新数据
       try {
         final repo = ref.read(characterRepositoryProvider);
@@ -667,6 +673,26 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       } catch (_) {
         // 静默：列表刷新由返回值触发
       }
+    }
+  }
+
+  Future<void> _reloadCharacter() async {
+    final id = _character.id;
+    if (id == null) return;
+    try {
+      final latest =
+          await ref.read(characterRepositoryProvider).getCharacter(id);
+      if (latest != null && mounted) {
+        ref.invalidate(characterListProvider(widget.novel.url));
+        setState(() => _character = latest);
+      }
+    } catch (e, stackTrace) {
+      LoggerService.instance.w(
+        '刷新人物卡失败: $e',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.character,
+        tags: ['character', 'reload', 'failed'],
+      );
     }
   }
 

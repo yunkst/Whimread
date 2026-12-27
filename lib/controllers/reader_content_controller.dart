@@ -40,6 +40,7 @@ class ReaderContentController {
   final IChapterRepository _chapterRepository;
   final WidgetRef _ref;
   final HeadlessWebViewContentService? _headlessService;
+  final bool Function() _isMounted;
 
   // ========== 构造函数 ==========
 
@@ -47,9 +48,11 @@ class ReaderContentController {
     required WidgetRef ref,
     required IChapterRepository chapterRepository,
     HeadlessWebViewContentService? headlessService,
+    bool Function()? isMounted,
   })  : _ref = ref,
         _chapterRepository = chapterRepository,
-        _headlessService = headlessService;
+        _headlessService = headlessService,
+        _isMounted = isMounted ?? (() => true);
 
   // ========== 公开方法 ==========
 
@@ -100,6 +103,7 @@ class ReaderContentController {
 
           // 更新状态（世代过期 = 期间已切章，丢弃本次写入）
           if (!notifier.finishLoad(generation, content)) return;
+          if (!_isMounted()) return;
 
           // 更新阅读进度
           await updateReadingProgress(novel.url, chapter);
@@ -120,6 +124,7 @@ class ReaderContentController {
         tags: ['reader'],
       );
       content = await _fetchChapterContent(chapter.url, forceRefresh);
+      if (!_isMounted()) return;
 
       // 改进：使用 trim() 验证内容有效性
       final trimmedContent = content.trim();
@@ -152,6 +157,7 @@ class ReaderContentController {
 
       // 更新状态（世代过期 = 期间已切章，丢弃本次写入）
       if (!notifier.finishLoad(generation, content)) return;
+      if (!_isMounted()) return;
 
       // 更新阅读进度
       await updateReadingProgress(novel.url, chapter);
@@ -182,7 +188,8 @@ class ReaderContentController {
   /// 加载/内容/上下文状态——拼接进来的上/下章不是「当前章」，
   /// 全局内容状态仍归属主章节。
   Future<String> loadChapterRaw(Chapter chapter, Novel novel) async {
-    final cachedContent = await _chapterRepository.getCachedChapter(chapter.url);
+    final cachedContent =
+        await _chapterRepository.getCachedChapter(chapter.url);
     if (cachedContent != null && cachedContent.trim().isNotEmpty) {
       LoggerService.instance.d(
         'ReaderContentController: 拼接章节命中缓存 - ${chapter.title} (${cachedContent.length}字符)',
@@ -193,6 +200,7 @@ class ReaderContentController {
     }
 
     final content = await _fetchChapterContent(chapter.url, false);
+    if (!_isMounted()) throw StateError('阅读页已关闭，取消拼接章节加载');
     final trimmedContent = content.trim();
     if (trimmedContent.isEmpty) {
       throw Exception('获取到的章节内容为空');
@@ -283,7 +291,8 @@ class ReaderContentController {
   ///
   /// 使用 [FetchPriority.high] 优先级，可抢占预加载任务。
   /// 遇到 WebView 忙碌时有限重试（3 次，间隔 2 秒）。
-  Future<String> _fetchChapterContent(String chapterUrl, bool forceRefresh) async {
+  Future<String> _fetchChapterContent(
+      String chapterUrl, bool forceRefresh) async {
     if (_headlessService != null) {
       const maxRetries = 3;
       const retryDelay = Duration(seconds: 2);

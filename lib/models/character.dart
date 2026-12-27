@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 class Character {
+  static const Object _unset = Object();
   final int? id;
   final String novelUrl;
   final String name;
@@ -95,7 +96,7 @@ class Character {
       backgroundStory: map['backgroundStory'] as String?,
       facePrompts: map['facePrompts'] as String?,
       bodyPrompts: map['bodyPrompts'] as String?,
-        avatarMediaId: map['avatarMediaId'] as String?,
+      avatarMediaId: map['avatarMediaId'] as String?,
       aliases: parseAliases(map['aliases'] as String?),
       firstAppearanceChapter: map['firstAppearanceChapter'] as int?,
       speechStyle: map['speechStyle'] as String?,
@@ -111,45 +112,71 @@ class Character {
     int? id,
     String? novelUrl,
     String? name,
-    int? age,
-    String? gender,
-    String? occupation,
-    String? personality,
-    String? bodyType,
-    String? clothingStyle,
-    String? appearanceFeatures,
-    String? backgroundStory,
-    String? facePrompts,
-    String? bodyPrompts,
-    String? avatarMediaId,
-    List<String>? aliases,
-    int? firstAppearanceChapter,
-    String? speechStyle,
-    String? currentState,
+    Object? age = _unset,
+    Object? gender = _unset,
+    Object? occupation = _unset,
+    Object? personality = _unset,
+    Object? bodyType = _unset,
+    Object? clothingStyle = _unset,
+    Object? appearanceFeatures = _unset,
+    Object? backgroundStory = _unset,
+    Object? facePrompts = _unset,
+    Object? bodyPrompts = _unset,
+    Object? avatarMediaId = _unset,
+    Object? aliases = _unset,
+    Object? firstAppearanceChapter = _unset,
+    Object? speechStyle = _unset,
+    Object? currentState = _unset,
     DateTime? createdAt,
-    DateTime? updatedAt,
+    Object? updatedAt = _unset,
   }) {
     return Character(
       id: id ?? this.id,
       novelUrl: novelUrl ?? this.novelUrl,
       name: name ?? this.name,
-      age: age ?? this.age,
-      gender: gender ?? this.gender,
-      occupation: occupation ?? this.occupation,
-      personality: personality ?? this.personality,
-      bodyType: bodyType ?? this.bodyType,
-      clothingStyle: clothingStyle ?? this.clothingStyle,
-      appearanceFeatures: appearanceFeatures ?? this.appearanceFeatures,
-      backgroundStory: backgroundStory ?? this.backgroundStory,
-      facePrompts: facePrompts ?? this.facePrompts,
-      bodyPrompts: bodyPrompts ?? this.bodyPrompts,
-      avatarMediaId: avatarMediaId ?? this.avatarMediaId,
-      aliases: aliases ?? this.aliases,
-      firstAppearanceChapter: firstAppearanceChapter ?? this.firstAppearanceChapter,
-      speechStyle: speechStyle ?? this.speechStyle,
-      currentState: currentState ?? this.currentState,
+      age: identical(age, _unset) ? this.age : age as int?,
+      gender: identical(gender, _unset) ? this.gender : gender as String?,
+      occupation: identical(occupation, _unset)
+          ? this.occupation
+          : occupation as String?,
+      personality: identical(personality, _unset)
+          ? this.personality
+          : personality as String?,
+      bodyType:
+          identical(bodyType, _unset) ? this.bodyType : bodyType as String?,
+      clothingStyle: identical(clothingStyle, _unset)
+          ? this.clothingStyle
+          : clothingStyle as String?,
+      appearanceFeatures: identical(appearanceFeatures, _unset)
+          ? this.appearanceFeatures
+          : appearanceFeatures as String?,
+      backgroundStory: identical(backgroundStory, _unset)
+          ? this.backgroundStory
+          : backgroundStory as String?,
+      facePrompts: identical(facePrompts, _unset)
+          ? this.facePrompts
+          : facePrompts as String?,
+      bodyPrompts: identical(bodyPrompts, _unset)
+          ? this.bodyPrompts
+          : bodyPrompts as String?,
+      avatarMediaId: identical(avatarMediaId, _unset)
+          ? this.avatarMediaId
+          : avatarMediaId as String?,
+      aliases:
+          identical(aliases, _unset) ? this.aliases : aliases as List<String>?,
+      firstAppearanceChapter: identical(firstAppearanceChapter, _unset)
+          ? this.firstAppearanceChapter
+          : firstAppearanceChapter as int?,
+      speechStyle: identical(speechStyle, _unset)
+          ? this.speechStyle
+          : speechStyle as String?,
+      currentState: identical(currentState, _unset)
+          ? this.currentState
+          : currentState as String?,
       createdAt: createdAt ?? this.createdAt,
-      updatedAt: updatedAt ?? DateTime.now(),
+      updatedAt: identical(updatedAt, _unset)
+          ? DateTime.now()
+          : updatedAt as DateTime?,
     );
   }
 
@@ -174,5 +201,4 @@ ${i + 1}. ${char.name}
 
     return rolesInfo;
   }
-
-  }
+}

@@ -20,12 +20,16 @@ class StreamingResult {
   final List<String> contentChunks;
   final List<String> reasoningChunks;
   final List<Map<String, dynamic>> toolCallDeltas;
+  final Map<String, dynamic>? usage;
+  final String? finishReason;
 
   /// 创建可变空列表实例（用于流式累积）
   StreamingResult({
     List<String>? contentChunks,
     List<String>? reasoningChunks,
     List<Map<String, dynamic>>? toolCallDeltas,
+    this.usage,
+    this.finishReason,
   })  : contentChunks = contentChunks ?? [],
         reasoningChunks = reasoningChunks ?? [],
         toolCallDeltas = toolCallDeltas ?? [];
@@ -34,7 +38,8 @@ class StreamingResult {
 
   /// 从累积的 tool_call deltas 构建最终的 ToolCall 列表
   List<ToolCall> buildToolCalls() {
-    return _aggregateDeltas().values
+    return _aggregateDeltas()
+        .values
         .where((d) => d.name != null && d.name!.isNotEmpty)
         .map((d) {
       var args = <String, dynamic>{};
@@ -104,7 +109,6 @@ class StreamingResult {
   }
 }
 
-
 class _ToolCallDelta {
   final int index;
   String? id;
@@ -115,40 +119,46 @@ class _ToolCallDelta {
 }
 
 class SseParser {
-  /// 解析单行 SSE `data:` 帧，提取 (contentChunk, reasoningChunk)。
-  ///
-  /// 抽出来的共用骨架，供 [parseStreamingResult]（OpenAI tool_calls）复用：
-  /// - 跳过非 data 行、空 payload、[DONE] 哨兵
-  /// - 解析失败只 warn 一次，不影响后续帧
-  /// - 返回的字符串列表可能为空（取决于该帧只更新了哪类字段）
-  static (List<String>, List<String>) _parseDataPayload(String raw) {
+  /// 单遍解析 SSE data 帧，同时提取 content、reasoning、tool_calls、usage
+  /// 与 finish_reason，避免同一响应被重复 split/jsonDecode。
+  static (
+    List<String>,
+    List<String>,
+    List<Map<String, dynamic>>,
+    Map<String, dynamic>?,
+    String?
+  ) _parseDataPayload(String raw) {
     final content = <String>[];
     final reasoning = <String>[];
+    final toolCallDeltas = <Map<String, dynamic>>[];
+    Map<String, dynamic>? usage;
+    String? finishReason;
 
-    final lines = raw.split('\n');
-    for (final line in lines) {
+    for (final line in raw.split('\n')) {
       if (!line.startsWith('data:')) continue;
       final payload = line.substring(5).trim();
       if (payload.isEmpty || payload == '[DONE]') continue;
-
       try {
         final json = jsonDecode(payload) as Map<String, dynamic>;
+        final rawUsage = json['usage'];
+        if (rawUsage is Map<String, dynamic>) usage = rawUsage;
         final choices = json['choices'] as List?;
         if (choices == null || choices.isEmpty) continue;
         final first = choices.first as Map<String, dynamic>;
+        final rawFinish = first['finish_reason'];
+        if (rawFinish is String) finishReason = rawFinish;
         final delta = first['delta'] as Map<String, dynamic>?;
         if (delta == null) continue;
 
-        // reasoning_content（DeepSeek thinking 扩展）
         final rc = delta['reasoning_content'];
-        if (rc is String && rc.isNotEmpty) {
-          reasoning.add(rc);
-        }
-
-        // 正常 content
+        if (rc is String && rc.isNotEmpty) reasoning.add(rc);
         final c = delta['content'];
-        if (c is String && c.isNotEmpty) {
-          content.add(c);
+        if (c is String && c.isNotEmpty) content.add(c);
+        final tcDeltas = delta['tool_calls'] as List?;
+        if (tcDeltas != null) {
+          for (final tc in tcDeltas) {
+            if (tc is Map<String, dynamic>) toolCallDeltas.add(tc);
+          }
         }
       } catch (_) {
         LoggerService.instance.w(
@@ -156,55 +166,21 @@ class SseParser {
           category: LogCategory.ai,
           tags: ['dsl', 'llm', 'sse'],
         );
-        // 忽略解析失败
       }
     }
-
-    return (content, reasoning);
+    return (content, reasoning, toolCallDeltas, usage, finishReason);
   }
 
-  /// 解析流式响应为 StreamingResult（Phase 1: 支持 tool_calls）
-  ///
-  /// 复用 [_parseDataPayload] 提取 content / reasoning，额外收集
-  /// delta.tool_calls 列表。
+  /// 解析流式响应为 StreamingResult（content/reasoning/tool_calls/usage）。
   static StreamingResult parseStreamingResult(String raw) {
-    final (contentChunks, reasoningChunks) = _parseDataPayload(raw);
-    final toolCallDeltas = <Map<String, dynamic>>[];
-
-    final lines = raw.split('\n');
-    for (final line in lines) {
-      if (!line.startsWith('data:')) continue;
-      final payload = line.substring(5).trim();
-      if (payload.isEmpty || payload == '[DONE]') continue;
-      try {
-        final json = jsonDecode(payload) as Map<String, dynamic>;
-        final choices = json['choices'] as List?;
-        if (choices == null || choices.isEmpty) continue;
-        final first = choices.first as Map<String, dynamic>;
-        final delta = first['delta'] as Map<String, dynamic>?;
-        if (delta == null) continue;
-        final tcDeltas = delta['tool_calls'] as List?;
-        if (tcDeltas != null) {
-          for (final tc in tcDeltas) {
-            if (tc is Map<String, dynamic>) {
-              toolCallDeltas.add(tc);
-            }
-          }
-        }
-      } catch (_) {
-        // tool_calls 解析失败独立 warn，骨架里已有内容/推理 warn，不会重复
-        LoggerService.instance.w(
-          'SSE tool_calls 解析失败: $line',
-          category: LogCategory.ai,
-          tags: ['dsl', 'llm', 'sse', 'tool_calls'],
-        );
-      }
-    }
-
+    final (content, reasoning, toolCalls, usage, finishReason) =
+        _parseDataPayload(raw);
     return StreamingResult(
-      contentChunks: contentChunks,
-      reasoningChunks: reasoningChunks,
-      toolCallDeltas: toolCallDeltas,
+      contentChunks: content,
+      reasoningChunks: reasoning,
+      toolCallDeltas: toolCalls,
+      usage: usage,
+      finishReason: finishReason,
     );
   }
 }

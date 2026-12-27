@@ -37,9 +37,11 @@ class SubagentRegistry {
     );
     // 同时索引 toolCallId → run（同一 session 内 toolCallId 唯一）
     if (toolCallId.isNotEmpty) {
-      (_toolCallIndex[parentSessionId] ??= <String, SubagentRun>{})[toolCallId] = run;
+      (_toolCallIndex[parentSessionId] ??=
+          <String, SubagentRun>{})[toolCallId] = run;
     }
-    (_runsBySession[parentSessionId] ??= <String, SubagentRun>{})[run.runId] = run;
+    (_runsBySession[parentSessionId] ??= <String, SubagentRun>{})[run.runId] =
+        run;
     return run;
   }
 
@@ -75,15 +77,25 @@ class SubagentRegistry {
     if (run != null && run.toolCallId.isNotEmpty) {
       _toolCallIndex[parentSessionId]?.remove(run.toolCallId);
     }
+    run?.dispose();
   }
 
   void clearForSession(String parentSessionId) {
+    for (final run
+        in _runsBySession[parentSessionId]?.values ?? const <SubagentRun>[]) {
+      run.dispose();
+    }
     _runsBySession.remove(parentSessionId);
     _toolCallIndex.remove(parentSessionId);
   }
 
   /// 清空所有 session 的 run（应用级 dispose 时调用，subagentRegistryProvider.onDispose）
   void clearAll() {
+    for (final runs in _runsBySession.values) {
+      for (final run in runs.values) {
+        run.dispose();
+      }
+    }
     _runsBySession.clear();
     _toolCallIndex.clear();
   }
@@ -116,6 +128,7 @@ class SubagentRegistry {
       final r = e.value;
       if (!r.isTerminal) continue; // 非终态保留（见方法注释）
       m.remove(r.runId);
+      r.dispose();
       if (r.toolCallId.isNotEmpty) {
         _toolCallIndex[parentSessionId]?.remove(r.toolCallId);
       }

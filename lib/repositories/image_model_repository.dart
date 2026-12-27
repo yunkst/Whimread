@@ -90,8 +90,13 @@ class ImageModelRepository extends BaseRepository
   @override
   Future<ImageModel?> getDefault() async {
     final db = await database;
-    final maps = await db.query(_table,
-        where: 'is_default = ?', whereArgs: [1], limit: 1);
+    final maps = await db.query(
+      _table,
+      where: 'is_default = ? AND is_enabled = 1 AND status = ?',
+      whereArgs: [1, ImageModelStatus.ready.dbName],
+      orderBy: 'sort_order ASC, id ASC',
+      limit: 1,
+    );
     if (maps.isEmpty) return null;
     return ImageModel.fromMap(maps.first);
   }
@@ -101,20 +106,34 @@ class ImageModelRepository extends BaseRepository
     final db = await database;
 
     try {
-      if (model.id == null) {
-        return await db.insert(_table, _rowMap(model, isInsert: true));
-      }
-
-      await db.update(
-        _table,
-        _rowMap(model, isInsert: false),
-        where: 'id = ?',
-        whereArgs: [model.id],
-      );
-      LoggerService.instance.i('更新生图模型: "${model.name}" (id=${model.id})',
-          category: LogCategory.database,
-          tags: ['image_model', 'update']);
-      return model.id!;
+      return await db.transaction((txn) async {
+        final int id;
+        if (model.id == null) {
+          id = await txn.insert(_table, _rowMap(model, isInsert: true));
+        } else {
+          id = model.id!;
+          await txn.update(
+            _table,
+            _rowMap(model, isInsert: false),
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+          LoggerService.instance.i('更新生图模型: "${model.name}" (id=$id)',
+              category: LogCategory.database, tags: ['image_model', 'update']);
+        }
+        if (model.isDefault) {
+          await txn.update(
+            _table,
+            {
+              'is_default': 0,
+              'updated_at': DateTime.now().millisecondsSinceEpoch
+            },
+            where: 'is_default = ? AND id != ?',
+            whereArgs: [1, id],
+          );
+        }
+        return id;
+      });
     } on DatabaseException catch (e) {
       // image_models.name 唯一索引冲突 → 映射为友好异常。
       // sqflite 在不同版本对 UNIQUE 错误的字段不同，兼容起见同时匹配
@@ -161,15 +180,14 @@ class ImageModelRepository extends BaseRepository
       );
     });
     LoggerService.instance.i('设置默认生图模型: id=$id',
-        category: LogCategory.database,
-        tags: ['image_model', 'set_default']);
+        category: LogCategory.database, tags: ['image_model', 'set_default']);
   }
 
   @override
   Future<int> getNextSortOrder() async {
     final db = await database;
-    final result = await db
-        .rawQuery('SELECT MAX(sort_order) as max_sort FROM $_table');
+    final result =
+        await db.rawQuery('SELECT MAX(sort_order) as max_sort FROM $_table');
     final maxSort = result.first['max_sort'] as int? ?? -1;
     return maxSort + 1;
   }

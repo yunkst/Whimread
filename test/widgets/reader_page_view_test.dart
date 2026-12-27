@@ -28,6 +28,7 @@ Widget _host({
   ReadingAnchor? initialAnchor,
   VoidCallback? onInitialAnchorApplied,
   ReaderPageViewController? controller,
+  String chapterKey = 'ch-1',
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -40,7 +41,7 @@ Widget _host({
             settings: settings,
             palette: ReaderBackground.paper,
             pageInsets: EdgeInsets.zero,
-            chapterKey: 'ch-1',
+            chapterKey: chapterKey,
             initialAnchor: initialAnchor,
             onInitialAnchorApplied: onInitialAnchorApplied,
             onPagesReady: (_) {},
@@ -180,6 +181,38 @@ void main() {
 
     expect(applied, 1);
     expect(controller.currentPage, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('换章后拒绝用旧章节坐标读写新章', (tester) async {
+    final controller = ReaderPageViewController();
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, greaterThanOrEqualTo(1));
+
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      chapterKey: 'ch-2',
+    ));
+    await tester.pumpAndSettle();
+
+    expect(controller.currentAnchor('ch-1'), isNull);
+    expect(controller.currentAnchor('ch-2'), isNotNull);
+    final before = controller.currentPage;
+    controller.jumpToAnchor(
+      const ReadingAnchor(
+        chapterUrl: 'ch-1',
+        paragraphIndex: 0,
+        paragraphRatio: 0,
+      ),
+      'ch-1',
+    );
+    expect(controller.currentPage, before);
   });
 
   testWidgets('无动画模式（none）：点击立即换页', (tester) async {

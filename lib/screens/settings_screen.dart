@@ -16,6 +16,7 @@ import '../widgets/common/library_app_bar.dart';
 import '../widgets/common/confirm_dialog.dart';
 import 'preload_queue_debug_screen.dart';
 import '../services/app_update_service.dart';
+import '../services/app_update_result.dart';
 import '../services/backup_service.dart';
 import '../services/logger_service.dart';
 import '../widgets/app_update_dialog.dart';
@@ -128,7 +129,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final updateService = AppUpdateService();
       final previewEnabled = await AppUpdateService.isPreviewChannelEnabled();
 
-      final latestVersion = await updateService.checkForUpdate(
+      final result = await updateService.checkForUpdateDetailed(
         forceCheck: true,
         includePrerelease: previewEnabled,
       );
@@ -139,25 +140,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _isCheckingUpdate = false;
       });
 
-      if (latestVersion != null) {
-        final currentInfo = await PackageInfo.fromPlatform();
-        final isNewVersion = updateService.hasNewVersion(
-          currentInfo.version,
-          latestVersion.version,
-        );
-
-        if (mounted) {
-          await showAppUpdateDialog(
-            context,
-            version: latestVersion,
-            updateService: updateService,
-            isNewVersion: isNewVersion,
+      switch (result) {
+        case AppUpdateAvailable():
+          final currentInfo = await PackageInfo.fromPlatform();
+          final isNewVersion = updateService.hasNewVersion(
+            currentInfo.version,
+            result.version.version,
           );
-        }
-      } else {
-        if (mounted) {
-          ToastUtils.show('当前已是最新版本');
-        }
+          if (mounted) {
+            await showAppUpdateDialog(
+              context,
+              version: result.version,
+              updateService: updateService,
+              isNewVersion: isNewVersion,
+            );
+          }
+        case AppUpdateUpToDate():
+          if (mounted) ToastUtils.show('当前已是最新版本');
+        case AppUpdateCheckFailed():
+          if (mounted) ToastUtils.showError(result.reason);
       }
     } catch (e, stackTrace) {
       LoggerService.instance.e(

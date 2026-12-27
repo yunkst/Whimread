@@ -113,6 +113,11 @@ class SubagentStateProjector {
   SubagentStateProjector._();
 
   static void project(AgentEvent event, SubagentRun run) {
+    _project(event, run);
+    run.touch();
+  }
+
+  static void _project(AgentEvent event, SubagentRun run) {
     final state = run.chatState;
     switch (event) {
       case TextDeltaEvent(:final text):

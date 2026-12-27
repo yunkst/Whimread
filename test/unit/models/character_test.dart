@@ -73,6 +73,41 @@ void main() {
     });
   });
 
+  group('Character.copyWith 显式清空', () {
+    test('省略字段保留旧值，传 null 清空可空字段', () {
+      final c = Character(
+        novelUrl: 'n',
+        name: '甲',
+        age: 20,
+        gender: '女',
+        occupation: '医生',
+        aliases: const ['乙'],
+        speechStyle: '温和',
+        currentState: '受伤',
+      );
+
+      final kept = c.copyWith(name: '丙');
+      expect(kept.age, 20);
+      expect(kept.aliases, ['乙']);
+
+      final cleared = c.copyWith(
+        age: null,
+        gender: null,
+        occupation: null,
+        aliases: null,
+        speechStyle: null,
+        currentState: null,
+      );
+      expect(cleared.age, isNull);
+      expect(cleared.gender, isNull);
+      expect(cleared.occupation, isNull);
+      expect(cleared.aliases, isNull);
+      expect(cleared.speechStyle, isNull);
+      expect(cleared.currentState, isNull);
+      expect(cleared.name, '甲');
+    });
+  });
+
   group('Character.aliases 容错', () {
     test('JSON 列表往返', () {
       final c = Character(novelUrl: 'n', name: '甲', aliases: ['乙', '丙']);
@@ -108,13 +143,18 @@ void main() {
     test('null/空串 → null', () {
       expect(
         Character.fromMap({
-          'novelUrl': 'n', 'name': '甲', 'createdAt': 0,
+          'novelUrl': 'n',
+          'name': '甲',
+          'createdAt': 0,
         }).aliases,
         isNull,
       );
       expect(
         Character.fromMap({
-          'novelUrl': 'n', 'name': '甲', 'aliases': '', 'createdAt': 0,
+          'novelUrl': 'n',
+          'name': '甲',
+          'aliases': '',
+          'createdAt': 0,
         }).aliases,
         isNull,
       );

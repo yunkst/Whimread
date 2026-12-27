@@ -125,11 +125,13 @@ class SubagentRunner {
     // 终态 run，保留最近 20 个供回看，长会话内存不随 run 数无限增长。
     // 新建 run 的 createdAt 最新，必然在保留集内；非终态 run 由
     // pruneForSession 自身保护（并发计数 / 级联取消依赖它们）。
-    registry.pruneForSession(parentSessionId, keep: SubagentRegistry.historyKeepLimit);
+    registry.pruneForSession(parentSessionId,
+        keep: SubagentRegistry.historyKeepLimit);
 
     if (task.trim().isEmpty) {
       run.state = SubagentRunState.failed;
       run.errorMessage = 'task 不能为空';
+      run.touch();
       LoggerService.instance.w(
         'dispatch_subagent 拒绝：task 为空 (session=$parentSessionId)',
         category: LogCategory.ai,
@@ -170,6 +172,7 @@ class SubagentRunner {
           run.state == SubagentRunState.running) {
         run.state = SubagentRunState.failed;
         run.errorMessage = e.toString();
+        run.touch();
       }
       LoggerService.instance.e(
         '子 Agent dispatch 失败 (runId=${run.runId}): $e',
@@ -220,6 +223,7 @@ class SubagentRunner {
     }
     run.state = SubagentRunState.running;
     run.token = CancellationToken();
+    run.touch();
 
     // 声明在 try 外:finally 释放传输时要可达(loop.run 抛错同样要释放)
     LlmProvider? llm;
@@ -257,14 +261,15 @@ class SubagentRunner {
       run.state = run.token?.isCancelled == true
           ? SubagentRunState.cancelled
           : SubagentRunState.completed;
+      run.touch();
     } catch (e, stack) {
-      LoggerService.instance.e(
-          '子 Agent 运行失败 (runId=${run.runId}): $e',
+      LoggerService.instance.e('子 Agent 运行失败 (runId=${run.runId}): $e',
           stackTrace: stack.toString(),
           category: LogCategory.ai,
           tags: ['agent', 'subagent', 'error']);
       run.state = SubagentRunState.failed;
       run.errorMessage = e.toString();
+      run.touch();
     } finally {
       // 任务 17：终态信号（成功/失败/取消均走此路径），
       // 供 cancelAllForSession / 详情页停止按钮 await 真正退出。
@@ -335,8 +340,7 @@ class SubagentRunner {
     final configService = ref.read(llmConfigServiceProvider);
     final llm = await configService.buildActiveProvider(scenarioId);
     if (llm == null) {
-      throw StateError(
-          'AI 服务不可用（scenarioId=$scenarioId），子 Agent 无法启动');
+      throw StateError('AI 服务不可用（scenarioId=$scenarioId），子 Agent 无法启动');
     }
     return llm;
   }
@@ -373,15 +377,14 @@ class SubagentRunner {
     String sessionId, {
     Duration doneTimeout = const Duration(seconds: 15),
   }) async {
-    final activeRuns = registry
-        .listForSession(sessionId)
-        .where((r) => !r.isTerminal)
-        .toList();
+    final activeRuns =
+        registry.listForSession(sessionId).where((r) => !r.isTerminal).toList();
     // 标记 pending run 为 cancelled，避免唤醒后进入 _runOne
     for (final run in activeRuns) {
       if (run.state == SubagentRunState.pending) {
         run.state = SubagentRunState.cancelled;
         run.completeDone();
+        run.touch();
       }
     }
     for (final run in activeRuns) {

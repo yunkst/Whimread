@@ -64,13 +64,6 @@ class MediaStore {
     }
   }
 
-  /// 读取字节。命中返回 bytes，未命中返回 null。
-  Future<Uint8List?> getBytes(String mediaId, MediaKind kind) async {
-    final file = await getFile(mediaId, kind);
-    if (file == null) return null;
-    return await file.readAsBytes();
-  }
-
   /// 写入字节，返回保存后的 File。幂等：重复写覆盖。
   Future<File> saveBytes(
       String mediaId, MediaKind kind, Uint8List bytes) async {

@@ -181,32 +181,6 @@ class LlmProvider {
         ...?config.extraHeaders,
       };
 
-  /// 解析阻塞响应为 LlmResponse（Phase 1: 支持 tool_calls）
-  static LlmResponse parseBlockingResponse(String rawBody) {
-    final json = jsonDecode(rawBody) as Map<String, dynamic>;
-    final choices = json['choices'] as List?;
-    if (choices == null || choices.isEmpty) {
-      LoggerService.instance.w(
-        'LLM 返回空响应（choices 为空）',
-        category: LogCategory.ai,
-        tags: ['dsl', 'llm', 'empty_response'],
-      );
-      return const LlmResponse();
-    }
-    final first = choices.first as Map<String, dynamic>;
-    final message = first['message'] as Map<String, dynamic>?;
-    if (message == null) {
-      return LlmResponse(content: (first['text'] as String?) ?? '');
-    }
-    final content = (message['content'] as String?) ?? '';
-    final toolCallsRaw = message['tool_calls'] as List?;
-    final toolCalls = toolCallsRaw
-            ?.map((tc) => ToolCall.fromJson(tc as Map<String, dynamic>))
-            .toList() ??
-        [];
-    return LlmResponse(content: content, toolCalls: toolCalls);
-  }
-
   Stream<String> chatStream({
     required List<ChatMessage> messages,
     String? model,

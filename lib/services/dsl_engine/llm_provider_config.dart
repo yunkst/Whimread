@@ -1,7 +1,7 @@
 /// LLM Provider — 配置与消息模型
 ///
 /// 从原 `llm_provider.dart` 上帝文件拆分。本文件承载 wire-level DTO：
-/// [LlmConfig] 运行时配置、[ToolCall]/[LlmResponse]/[ChatMessage] 消息模型、
+/// [LlmConfig] 运行时配置、[ToolCall]/[ChatMessage] 消息模型、
 /// 以及 tool_call arguments 解析失败标记常量与 [markParseError] 辅助函数。
 library;
 
@@ -144,20 +144,6 @@ class ToolCall {
           'arguments': jsonEncode(arguments),
         },
       };
-}
-
-/// LLM 完整响应（Phase 1: 替代纯 String 返回）
-class LlmResponse {
-  final String content;
-  final List<ToolCall> toolCalls;
-
-  const LlmResponse({this.content = '', this.toolCalls = const []});
-
-  bool get hasToolCalls => toolCalls.isNotEmpty;
-
-  /// 兼容旧代码：隐式转换回纯文本
-  @override
-  String toString() => content;
 }
 
 // -- 消息 --

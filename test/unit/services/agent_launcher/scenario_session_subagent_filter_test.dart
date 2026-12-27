@@ -1,8 +1,8 @@
 /// 任务 8：ScenarioSession `_handleAgentEvent` 的 runId 过滤单元测试。
 ///
 /// 测试目标：纯函数 [shouldMainSessionHandleEvent] 在以下场景的判定：
-/// 1. event.runId == null（主 Agent 旧路径事件）→ 处理
-/// 2. event.runId == mainSessionId（主 Agent 自身打标）→ 处理
+/// 1. event.runId == null（未打标事件）→ 不处理，防止旧路径重新引入污染
+/// 2. event.runId == activeRunId（当前主 Agent run）→ 处理
 /// 3. event.runId 是本 session 派出的子 Agent run → 不处理（不污染主对话）
 /// 4. event.runId 是别 session 的子 Agent run → 不处理
 ///
@@ -17,25 +17,22 @@ import 'package:novel_app/services/novel_agent/agent_event.dart';
 
 void main() {
   group('shouldMainSessionHandleEvent', () {
-    test('runId == null（主 Agent 旧路径事件）→ 处理', () {
-      // 主 Agent 事件流不打 runId（service 不改路径），runId 始终为 null。
+    test('runId == null（未打标事件）→ 不处理', () {
       final event = TextDeltaEvent('hello');
-      expect(shouldMainSessionHandleEvent(event, '42'), isTrue);
+      expect(shouldMainSessionHandleEvent(event, '42'), isFalse);
     });
 
-    test('runId == null 时无论 mainSessionId 取值都处理（含 mainSessionId=null）', () {
+    test('activeRunId == null 时不接收任何事件', () {
       final event = AgentDoneEvent();
-      expect(shouldMainSessionHandleEvent(event, null), isTrue);
-      expect(shouldMainSessionHandleEvent(event, '42'), isTrue);
+      expect(shouldMainSessionHandleEvent(event, null), isFalse);
+      expect(shouldMainSessionHandleEvent(event, '42'), isFalse);
     });
 
-    test('runId == mainSessionId（主 Agent 自身打标事件）→ 处理', () {
-      // 预留：若未来主 Agent 也开始打标 runId（=sessionId.toString()），
-      // 主 session 仍要消费这些事件。
-      const mainSessionId = '42';
-      final event = TextDeltaEvent('main', runId: mainSessionId);
+    test('runId == activeRunId（当前主 Agent run）→ 处理', () {
+      const activeRunId = 'writing:42:3';
+      final event = TextDeltaEvent('main', runId: activeRunId);
       expect(
-        shouldMainSessionHandleEvent(event, mainSessionId),
+        shouldMainSessionHandleEvent(event, activeRunId),
         isTrue,
       );
     });
@@ -66,7 +63,8 @@ void main() {
       );
     });
 
-    test('所有事件类型（含 ToolCallEnd / Progress / Done / Error / Compaction）遵守同一过滤规则', () {
+    test('所有事件类型（含 ToolCallEnd / Progress / Done / Error / Compaction）遵守同一过滤规则',
+        () {
       const mainSessionId = '42';
       // 带 runId 但非 mainSessionId 的事件一律拒绝
       expect(
@@ -90,7 +88,7 @@ void main() {
         ),
         isFalse,
       );
-      // runId == null 的事件一律通过（不论类型）
+      // runId == null 的事件一律拒绝（不论类型）
       expect(
         shouldMainSessionHandleEvent(
           const CompactionEvent(
@@ -100,7 +98,24 @@ void main() {
             keptMessageCount: 5,
             droppedMessageCount: 2,
             droppedAgentFromIndex: 2,
-            compactionNote: '[上下文压缩|removedChars=10|originalChars=100|compactedChars=90|rewrittenCount=0|timestamp=0]\n早期 2 条消息已被压缩移除。',
+            compactionNote:
+                '[上下文压缩|removedChars=10|originalChars=100|compactedChars=90|rewrittenCount=0|timestamp=0]\n早期 2 条消息已被压缩移除。',
+          ),
+          mainSessionId,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldMainSessionHandleEvent(
+          const CompactionEvent(
+            removedChars: 10,
+            originalChars: 100,
+            compactedChars: 90,
+            keptMessageCount: 5,
+            droppedMessageCount: 2,
+            droppedAgentFromIndex: 2,
+            compactionNote: 'note',
+            runId: mainSessionId,
           ),
           mainSessionId,
         ),

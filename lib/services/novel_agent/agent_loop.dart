@@ -362,7 +362,6 @@ class AgentLoop {
           cancellationToken: cancellationToken,
         );
 
-
         // 2. 流结束后聚合 tool_calls
         final toolCalls = streamingResult.buildToolCalls();
         final fullContent = streamingResult.fullContent;
@@ -489,8 +488,8 @@ class AgentLoop {
         ));
 
         // 5. 执行工具调用（三种策略见 [_executeRoundTools]）
-        final batch =
-            await _executeRoundTools(toolCalls, messages, emit, cancellationToken);
+        final batch = await _executeRoundTools(
+            toolCalls, messages, emit, cancellationToken);
         if (batch.cancelled) {
           emit(const AgentDoneEvent()); // 检查点 C：批次中途被取消
           return;
@@ -706,11 +705,14 @@ class AgentLoop {
         keptMessageCount: result.keptMessageCount,
         droppedMessageCount: result.droppedMessageCount,
         droppedAgentFromIndex: result.droppedAgentFromIndex,
-        compactionNote: result.messages[1].content ?? '',
+        compactionNote: result.compactionNote ?? '',
         rewrittenContent: result.rewrittenContent,
       ));
     }
     _forceCompaction = false;
+    // 压缩后旧 usage 已不代表当前上下文；等待下一轮 LLM 返回新 usage，
+    // 否则会用上一轮超限值每轮重复触发压缩。
+    _lastPromptTokens = null;
   }
 
   /// 调用 LLM 并消费本轮流式响应：订阅 + 逐 chunk emit + 分类累积。

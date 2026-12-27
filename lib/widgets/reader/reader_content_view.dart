@@ -33,8 +33,8 @@ class ReaderContentView extends StatefulWidget {
       int charOffset, Offset globalPosition)? onSentenceLongPress;
 
   /// 当前选区（trim 坐标）查询：返回该段落是否处于选中态及范围
-  final ({int start, int end})? Function(
-      String chapterUrl, int paragraphIndex)? selectionProvider;
+  final ({int start, int end})? Function(String chapterUrl, int paragraphIndex)?
+      selectionProvider;
 
   /// 选区高亮背景色（阅读背景 r-sel 色 / 滚动模式固定琥珀）
   final Color? selectionColor;
@@ -46,8 +46,8 @@ class ReaderContentView extends StatefulWidget {
   final Color? markHighlightColor;
 
   /// 点击尾随标记图标（打开回看气泡）
-  final void Function(String chapterUrl, ReaderMark mark, Offset globalPosition)?
-      onMarkTap;
+  final void Function(
+      String chapterUrl, ReaderMark mark, Offset globalPosition)? onMarkTap;
 
   /// 揭示动画播完回调（父层据此撤销该段的旧文本占位与登记）
   final void Function(String chapterUrl, int index, String revealedText)?
@@ -60,6 +60,10 @@ class ReaderContentView extends StatefulWidget {
   final ScrollController scrollController;
   final Function() onPointerDown;
   final Function() onPointerUp;
+
+  /// 可选的外置全文编辑控制器。阅读页保存时直接读取最新文本，避免
+  /// debounce 尚未触发导致最后一段输入丢失。
+  final TextEditingController? fullTextController;
 
   const ReaderContentView({
     super.key,
@@ -80,6 +84,7 @@ class ReaderContentView extends StatefulWidget {
     required this.scrollController,
     required this.onPointerDown,
     required this.onPointerUp,
+    this.fullTextController,
   });
 
   @override
@@ -88,6 +93,7 @@ class ReaderContentView extends StatefulWidget {
 
 class _ReaderContentViewState extends State<ReaderContentView> {
   late TextEditingController _fullTextController;
+  late final bool _ownsFullTextController;
   Timer? _debounceTimer;
 
   /// 编辑模式全文（当前章段落按空行连接）
@@ -97,9 +103,11 @@ class _ReaderContentViewState extends State<ReaderContentView> {
   @override
   void initState() {
     super.initState();
-    _fullTextController = TextEditingController(
-      text: _editParagraphs(widget).join('\n\n'),
-    );
+    _ownsFullTextController = widget.fullTextController == null;
+    _fullTextController = widget.fullTextController ??
+        TextEditingController(
+          text: _editParagraphs(widget).join('\n\n'),
+        );
   }
 
   bool _listEquals(List<String> a, List<String> b) {
@@ -120,7 +128,10 @@ class _ReaderContentViewState extends State<ReaderContentView> {
 
     final oldParagraphs = _editParagraphs(oldWidget);
     final newParagraphs = _editParagraphs(widget);
-    if (!widget.isEditMode &&
+    if (!oldWidget.isEditMode && widget.isEditMode) {
+      // 从多章拼接阅读态进入编辑态时，编辑器只能包含当前章。
+      _fullTextController.text = newParagraphs.join('\n\n');
+    } else if (!widget.isEditMode &&
         (oldParagraphs.length != newParagraphs.length ||
             !_listEquals(oldParagraphs, newParagraphs))) {
       _fullTextController.text = newParagraphs.join('\n\n');
@@ -130,7 +141,7 @@ class _ReaderContentViewState extends State<ReaderContentView> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
-    _fullTextController.dispose();
+    if (_ownsFullTextController) _fullTextController.dispose();
     super.dispose();
   }
 
@@ -239,27 +250,25 @@ class _ReaderContentViewState extends State<ReaderContentView> {
             textBrightness: widget.textBrightness,
             isEditMode: false,
             revealNewText: reveal,
-            onRevealComplete:
-                widget.onParagraphRevealComplete == null
-                    ? null
-                    : (i, text) =>
-                        widget.onParagraphRevealComplete!(chapterUrl, i, text),
+            onRevealComplete: widget.onParagraphRevealComplete == null
+                ? null
+                : (i, text) =>
+                    widget.onParagraphRevealComplete!(chapterUrl, i, text),
             onLongPressAt: widget.onSentenceLongPress == null
                 ? null
                 : (offset, pos) => widget.onSentenceLongPress!(
                     chapterUrl, paragraphIndex, paragraph, offset, pos),
-            selection: widget.selectionProvider?.call(chapterUrl, paragraphIndex),
+            selection:
+                widget.selectionProvider?.call(chapterUrl, paragraphIndex),
             selectionColor: widget.selectionColor,
-            marks:
-                widget.marksByChapter[chapterUrl]
+            marks: widget.marksByChapter[chapterUrl]
                     ?.where((m) => m.paragraphIndex == paragraphIndex)
                     .toList() ??
                 const <ReaderMark>[],
             markHighlightColor: widget.markHighlightColor,
             onMarkTap: widget.onMarkTap == null
                 ? null
-                : (mark, pos) =>
-                    widget.onMarkTap!(chapterUrl, mark, pos),
+                : (mark, pos) => widget.onMarkTap!(chapterUrl, mark, pos),
           );
         },
       ),

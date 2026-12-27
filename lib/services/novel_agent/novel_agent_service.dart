@@ -23,58 +23,7 @@ import 'agent_loop.dart';
 import 'agent_scenario.dart';
 import 'agent_scenario_factory.dart';
 import 'agent_system_prompt.dart';
-
-/// 给一个未打标的事件打上 [runId]，原样保留其它字段。
-///
-/// 由 NovelAgentService.sendMessage/resumeFromMessages 在 runId 非空时把
-/// loop emit 包装一层（emit 回调本身没法做"加字段"，必须重新构造），
-/// 让 ScenarioSession 端的 [shouldMainSessionHandleEvent] 能用 runId 精确
-/// 区分本 session 与其它并发 session，避免跨场景事件污染。
-AgentEvent _tagEventWithRunId(AgentEvent event, String runId) {
-  return switch (event) {
-    TextDeltaEvent() => TextDeltaEvent(event.text, runId: runId),
-    ToolCallStartEvent() =>
-      ToolCallStartEvent(event.name, event.args, event.toolCallId, runId: runId),
-    ToolCallEndEvent() => ToolCallEndEvent(
-        event.name,
-        event.toolCallId,
-        event.result,
-        fullResult: event.fullResult,
-        success: event.success,
-        runId: runId,
-      ),
-    ToolProgressEvent() =>
-      ToolProgressEvent(event.toolCallId, event.generatedChars, runId: runId),
-    DraftDiscardedEvent() =>
-      DraftDiscardedEvent(event.toolCallIds, runId: runId),
-    ReasoningDeltaEvent() =>
-      ReasoningDeltaEvent(event.text, runId: runId),
-    AgentDoneEvent() => AgentDoneEvent(runId: runId),
-    AgentErrorEvent() =>
-      AgentErrorEvent(event.error, errorKind: event.errorKind, runId: runId),
-    InjectedUserInputEvent() =>
-      InjectedUserInputEvent(event.text, scenarioId: event.scenarioId, runId: runId),
-    RetryEvent() => RetryEvent(
-        attempt: event.attempt,
-        maxAttempts: event.maxAttempts,
-        delayMs: event.delayMs,
-        errorText: event.errorText,
-        emittedChars: event.emittedChars,
-        runId: runId,
-      ),
-    CompactionEvent() => CompactionEvent(
-        removedChars: event.removedChars,
-        originalChars: event.originalChars,
-        compactedChars: event.compactedChars,
-        keptMessageCount: event.keptMessageCount,
-        droppedMessageCount: event.droppedMessageCount,
-        droppedAgentFromIndex: event.droppedAgentFromIndex,
-        compactionNote: event.compactionNote,
-        rewrittenContent: event.rewrittenContent,
-        runId: runId,
-      ),
-  };
-}
+import 'subagent_state_projector.dart' show EventTagger;
 
 class NovelAgentService {
   final Ref ref;
@@ -90,6 +39,11 @@ class NovelAgentService {
   /// 按场景跟踪取消令牌
   final Map<String, CancellationToken> _tokensByScenario = {};
 
+  /// 按场景跟踪当前 runId。所有主 Agent 事件都必须带 runId，禁止裸事件
+  /// 进入全局广播流；否则并发场景会互相接收文本、工具事件与终态事件。
+  final Map<String, String> _runIdsByScenario = {};
+  int _runSequence = 0;
+
   /// 按场景排队的运行中补充消息（A 方案）。
   ///
   /// 当 `sendMessage` 检测到本场景已在运行时，把 user 文本追加到此队列，
@@ -102,7 +56,8 @@ class NovelAgentService {
   NovelAgentService(this.ref);
 
   /// 是否有指定场景正在运行
-  bool isRunningFor(String scenarioId) => _runningByScenario[scenarioId] == true;
+  bool isRunningFor(String scenarioId) =>
+      _runningByScenario[scenarioId] == true;
 
   /// 取某场景当前 run 的取消令牌（无运行返回 null）
   ///
@@ -136,17 +91,11 @@ class NovelAgentService {
       category: LogCategory.ai,
       tags: ['agent', 'service', 'inject', 'queue', scenarioId],
     );
-    _controller.add(InjectedUserInputEvent(text, scenarioId: scenarioId));
-  }
-
-  /// drain 本场景排队的补充消息（供 loop.run 的 pendingInjections 回调）。
-  /// 取出并清空队列；空队列返回 const [] 避免 alloc。
-  List<String> _drainInjections(String scenarioId) {
-    final list = _pendingInjectionsByScenario[scenarioId];
-    if (list == null || list.isEmpty) return const <String>[];
-    final out = List<String>.from(list);
-    list.clear();
-    return out;
+    final runId = _runIdsByScenario[scenarioId];
+    _controller.add(runId == null
+        ? InjectedUserInputEvent(text, scenarioId: scenarioId)
+        : EventTagger.tag(
+            InjectedUserInputEvent(text, scenarioId: scenarioId), runId));
   }
 
   /// 事件流
@@ -169,6 +118,7 @@ class NovelAgentService {
     // 取消 = 用户撤回本回合，排队的补充消息一并丢弃（避免孤狼）
     _pendingInjectionsByScenario.remove(scenarioId);
     _runningByScenario.remove(scenarioId);
+    _runIdsByScenario.remove(scenarioId);
     final token = _tokensByScenario[scenarioId];
     if (token != null) {
       LoggerService.instance.i(
@@ -189,6 +139,7 @@ class NovelAgentService {
     }
     _tokensByScenario.clear();
     _runningByScenario.clear();
+    _runIdsByScenario.clear();
   }
 
   /// 发送消息给 Agent
@@ -229,6 +180,8 @@ class NovelAgentService {
     }
 
     _runningByScenario[scenarioId] = true;
+    final effectiveRunId = runId ?? '${scenarioId}_run_${++_runSequence}';
+    _runIdsByScenario[scenarioId] = effectiveRunId;
     final token = CancellationToken();
     _tokensByScenario[scenarioId] = token;
     // 记录本次运行的注入队列身份：cancelFor 后新 run 可能换上自己的队列，
@@ -237,7 +190,8 @@ class NovelAgentService {
         _pendingInjectionsByScenario.putIfAbsent(scenarioId, () => <String>[]);
 
     try {
-      final env = await _buildAgentEnv(scenarioId, scenarioContext);
+      final env = await _buildAgentEnv(scenarioId, scenarioContext,
+          runId: effectiveRunId);
       if (env == null) return; // _buildAgentEnv 已 emit unavailableMessage
 
       try {
@@ -251,15 +205,13 @@ class NovelAgentService {
         // user message 注入——见各入口的 buildInitialMessages）
         final systemPrompt = env.scenario.buildSystemPrompt(scenarioContext);
 
-        final initialMessages = buildInitialMessages(
-            llm: env.llm, scenario: env.scenario);
+        final initialMessages =
+            buildInitialMessages(llm: env.llm, scenario: env.scenario);
 
-        // runId 非空时包装 emit：每个事件在 _controller.add 前打标，
-        // 让本 run 的事件只被 runId 匹配的 ScenarioSession 接收。
-        final emit = runId == null
-            ? (AgentEvent event) => _controller.add(event)
-            : (AgentEvent event) =>
-                _controller.add(_tagEventWithRunId(event, runId));
+        // 所有事件统一打 runId；主会话只接收与自身 activeRunId 精确匹配
+        // 的事件，子 Agent 与其它并发场景的事件一律忽略。
+        void emit(AgentEvent event) =>
+            _controller.add(EventTagger.tag(event, effectiveRunId));
 
         // 运行循环
         await loop.run(
@@ -267,7 +219,11 @@ class NovelAgentService {
           systemPrompt: systemPrompt,
           emit: emit,
           cancellationToken: token,
-          pendingInjections: () => _drainInjections(scenarioId),
+          pendingInjections: () {
+            final out = List<String>.from(myInjections);
+            myInjections.clear();
+            return out;
+          },
         );
 
         final cancelledTag = token.isCancelled ? ' (cancelled)' : '';
@@ -287,7 +243,10 @@ class NovelAgentService {
           stackTrace: stack.toString(),
           category: LogCategory.ai,
           tags: ['agent', 'service', errorTag, scenarioId]);
-      _controller.add(AgentErrorEvent(llmErrorUserMessage(e)));
+      _controller.add(EventTagger.tag(
+        AgentErrorEvent(llmErrorUserMessage(e)),
+        effectiveRunId,
+      ));
     } finally {
       // 只清理仍属于本次运行的条目：cancelFor 后新 run 可能已换上自己的
       // token/队列，旧 run 的 finally 不能把新 run 的一并清掉
@@ -295,6 +254,9 @@ class NovelAgentService {
       if (identical(_tokensByScenario[scenarioId], token)) {
         _runningByScenario.remove(scenarioId);
         _tokensByScenario.remove(scenarioId);
+      }
+      if (identical(_runIdsByScenario[scenarioId], effectiveRunId)) {
+        _runIdsByScenario.remove(scenarioId);
       }
       if (identical(_pendingInjectionsByScenario[scenarioId], myInjections)) {
         _pendingInjectionsByScenario.remove(scenarioId);
@@ -336,9 +298,8 @@ class NovelAgentService {
         );
         final dynamicPrefix = scenario.buildDynamicContext(scenarioContext);
         final combinedPrefix = '$contextPrefix$dynamicPrefix';
-        final userContent = combinedPrefix.isEmpty
-            ? userInput
-            : '$combinedPrefix$userInput';
+        final userContent =
+            combinedPrefix.isEmpty ? userInput : '$combinedPrefix$userInput';
 
         // 构造初始消息
         return [
@@ -420,15 +381,19 @@ class NovelAgentService {
   /// 返回 null 表示 AI 服务不可用（已 emit unavailableMessage error 事件）。
   Future<({LlmProvider llm, AgentScenario scenario})?> _buildAgentEnv(
     String scenarioId,
-    AgentScenarioContext scenarioContext,
-  ) async {
+    AgentScenarioContext scenarioContext, {
+    required String runId,
+  }) async {
     final configService = ref.read(llmConfigServiceProvider);
     final built = await configService.buildActiveProviderResult(scenarioId);
     final llm = built.provider;
     if (llm == null) {
-      _controller.add(AgentErrorEvent(
-        built.error ?? LlmConfigService.unavailableMessage,
-        errorKind: AgentErrorKind.notConfigured,
+      _controller.add(EventTagger.tag(
+        AgentErrorEvent(
+          built.error ?? LlmConfigService.unavailableMessage,
+          errorKind: AgentErrorKind.notConfigured,
+        ),
+        runId,
       ));
       return null;
     }

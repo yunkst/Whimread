@@ -24,8 +24,7 @@ class LlmConfigRepository extends BaseRepository
   Future<List<LlmProviderConfig>> getAll() {
     return guard('llm_config.getAll', () async {
       final db = await database;
-      final rows =
-          await db.query(_table, orderBy: 'sort_order ASC, id ASC');
+      final rows = await db.query(_table, orderBy: 'sort_order ASC, id ASC');
       final result = <LlmProviderConfig>[];
       for (final row in rows) {
         result.add(await _hydrate(row));
@@ -38,8 +37,8 @@ class LlmConfigRepository extends BaseRepository
   Future<LlmProviderConfig?> getById(int id) {
     return guard('llm_config.getById', () async {
       final db = await database;
-      final rows = await db.query(_table,
-          where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows =
+          await db.query(_table, where: 'id = ?', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return null;
       return _hydrate(rows.first);
     });
@@ -164,10 +163,14 @@ class LlmConfigRepository extends BaseRepository
     final id = row['id'] as int;
     var key = await _keyStore.read(id);
     final legacyKey = (row['api_key'] as String?)?.trim() ?? '';
-    if ((key == null || key.isEmpty) && legacyKey.isNotEmpty) {
+    if (legacyKey.isNotEmpty) {
       try {
-        await _keyStore.write(id, legacyKey);
-        key = legacyKey;
+        if (key == null || key.isEmpty) {
+          await _keyStore.write(id, legacyKey);
+          key = legacyKey;
+        }
+        // 清理旧列必须独立于“安全存储是否已有值”：上次若 write 成功、
+        // update 失败，下次仍要重试清空，不能把明文 Key 永久留在主库。
         final db = await database;
         await db.update(
           _table,

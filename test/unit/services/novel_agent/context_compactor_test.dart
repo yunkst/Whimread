@@ -183,8 +183,7 @@ void main() {
       final toolMsg = result.messages
           .where((m) => m.role == 'tool' && m.toolCallId == 'call_abc')
           .toList();
-      expect(toolMsg, hasLength(1),
-          reason: 'tool_call_id 关联性必须保留');
+      expect(toolMsg, hasLength(1), reason: 'tool_call_id 关联性必须保留');
 
       // 找到对应的 assistant tool_calls
       final assistantMsg = result.messages
@@ -193,8 +192,7 @@ void main() {
               m.toolCalls != null &&
               m.toolCalls!.any((tc) => tc.id == 'call_abc'))
           .toList();
-      expect(assistantMsg, hasLength(1),
-          reason: 'assistant tool_calls 必须保留');
+      expect(assistantMsg, hasLength(1), reason: 'assistant tool_calls 必须保留');
     });
 
     test('所有消息都很长时也能正常压缩', () {
@@ -306,8 +304,7 @@ void main() {
           content: null,
           toolCalls: [ToolCall(id: 'c1', name: 'list_novels', arguments: {})],
         ),
-        ChatMessage(
-            role: 'tool', content: '{"ok":true}', toolCallId: 'c1'),
+        ChatMessage(role: 'tool', content: '{"ok":true}', toolCallId: 'c1'),
       ];
 
       final result = compactor.compact(
@@ -316,15 +313,15 @@ void main() {
       );
 
       // 保留段里若存在 tool，则其 assistant(toolCalls) 必须也保留（配对完整）
-      final retained = result.messages.where((m) => m.role != 'system').toList();
+      final retained =
+          result.messages.where((m) => m.role != 'system').toList();
       if (retained.any((m) => m.role == 'tool')) {
         expect(retained.any((m) => m.role == 'assistant'), isTrue,
             reason: 'tool 存在则其 assistant(toolCalls) 必须也保留');
         final asst = retained.firstWhere(
             (m) => m.role == 'assistant' && (m.toolCalls?.isNotEmpty ?? false));
         for (final tc in asst.toolCalls!) {
-          expect(
-              retained.any((m) => m.role == 'tool' && m.toolCallId == tc.id),
+          expect(retained.any((m) => m.role == 'tool' && m.toolCallId == tc.id),
               isTrue,
               reason: 'toolCall ${tc.id} 必须有对应的 tool 结果，否则 API 400');
         }
@@ -368,7 +365,8 @@ void main() {
         systemPrompt: systemPrompt,
       );
 
-      final retained = result.messages.where((m) => m.role != 'system').toList();
+      final retained =
+          result.messages.where((m) => m.role != 'system').toList();
       // 保留段首条不得是 tool 消息（否则其 assistant 已被丢弃 → 400）
       expect(retained.first.role, isNot('tool'),
           reason: '保留段不能以 tool 消息开头（孤儿结果 → API 400）');
@@ -377,8 +375,10 @@ void main() {
           .where((m) =>
               m.role == 'assistant' && (m.toolCalls?.isNotEmpty ?? false))
           .toList();
-      final toolIds =
-          retained.where((m) => m.role == 'tool').map((m) => m.toolCallId).toSet();
+      final toolIds = retained
+          .where((m) => m.role == 'tool')
+          .map((m) => m.toolCallId)
+          .toSet();
       for (final a in asst) {
         for (final tc in a.toolCalls!) {
           expect(toolIds, contains(tc.id),
@@ -386,8 +386,7 @@ void main() {
         }
       }
       for (final id in toolIds) {
-        expect(
-            asst.any((a) => a.toolCalls!.any((tc) => tc.id == id)), isTrue,
+        expect(asst.any((a) => a.toolCalls!.any((tc) => tc.id == id)), isTrue,
             reason: 'tool 结果 $id 的 assistant 必须一并保留');
       }
     });
@@ -413,8 +412,8 @@ void main() {
 
       if (result.droppedMessageCount > 0) {
         expect(result.droppedAgentFromIndex, result.droppedMessageCount);
-        // compact 后保留段 = messages.sublist(droppedAgentFromIndex)
-        final expectedTail = messages.sublist(result.droppedAgentFromIndex);
+        // droppedAgentFromIndex 使用 agent 坐标（不含运行时 system prompt）。
+        final expectedTail = messages.sublist(result.droppedAgentFromIndex + 1);
         final actualTail =
             result.messages.where((m) => m.role != 'system').toList();
         expect(actualTail.length, expectedTail.length);
@@ -451,7 +450,8 @@ void main() {
     test('list_chapters → [list_chapters] N 章', () {
       final content = jsonEncode({
         'novel': {'id': 'n1'},
-        'chapters': List.generate(50, (i) => {'position': i + 1, 'title': 'ch$i'}),
+        'chapters':
+            List.generate(50, (i) => {'position': i + 1, 'title': 'ch$i'}),
         'count': 50,
       });
       final pair = _buildToolPair('c_list', 'list_chapters', content);
@@ -469,8 +469,8 @@ void main() {
         'results': [],
       });
       final pair = _buildToolPair('c_search', 'search_in_chapters', content);
-      final result = _compactAllPreserved([...pair],
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved([...pair], protectRecent: 0, longFieldChars: 1);
 
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
       expect(jsonDecode(toolMsg.content!), equals('[search] 搜"伏笔" 命中 3 章/7 处'));
@@ -479,14 +479,19 @@ void main() {
     test('execute_js register 模式 → [execute_js] register r-xxx', () {
       final content = jsonEncode({
         'title': 'something',
-        '__meta': {'run_id': 'abc12345-def', 'mode': 'register', 'store_size': 10},
+        '__meta': {
+          'run_id': 'abc12345-def',
+          'mode': 'register',
+          'store_size': 10
+        },
       });
       final pair = _buildToolPair('c_js1', 'execute_js', content);
-      final result = _compactAllPreserved([...pair],
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved([...pair], protectRecent: 0, longFieldChars: 1);
 
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
-      expect(jsonDecode(toolMsg.content!), equals('[execute_js] register r-abc12345'));
+      expect(jsonDecode(toolMsg.content!),
+          equals('[execute_js] register r-abc12345'));
     });
 
     test('execute_js replay 模式 → [execute_js] replay r-xxx', () {
@@ -494,11 +499,12 @@ void main() {
         '__meta': {'run_id': 'xyz98765', 'mode': 'replay', 'store_size': 5},
       });
       final pair = _buildToolPair('c_js2', 'execute_js', content);
-      final result = _compactAllPreserved([...pair],
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved([...pair], protectRecent: 0, longFieldChars: 1);
 
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
-      expect(jsonDecode(toolMsg.content!), equals('[execute_js] replay r-xyz98765'));
+      expect(jsonDecode(toolMsg.content!),
+          equals('[execute_js] replay r-xyz98765'));
     });
 
     test('execute_js 错误分支保留 error/message', () {
@@ -507,8 +513,8 @@ void main() {
         'message': '脚本执行超过 60 秒未返回',
       });
       final pair = _buildToolPair('c_js_err', 'execute_js', content);
-      final result = _compactAllPreserved([...pair],
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved([...pair], protectRecent: 0, longFieldChars: 1);
 
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
       final decoded = jsonDecode(toolMsg.content!) as Map<String, dynamic>;
@@ -521,7 +527,8 @@ void main() {
       final result = _compactAllPreserved([...pair], protectRecent: 0);
 
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
-      expect(jsonDecode(toolMsg.content!), equals('[some_unknown_tool] (1000 字符)'));
+      expect(jsonDecode(toolMsg.content!),
+          equals('[some_unknown_tool] (1000 字符)'));
     });
 
     test('损坏 JSON → fallback 通用模板，不崩溃', () {
@@ -551,8 +558,8 @@ void main() {
         ..._buildToolPair('c1', 'list_chapters', sameContent),
         ..._buildToolPair('c2', 'list_chapters', sameContent),
       ];
-      final result = _compactAllPreserved(messages,
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved(messages, protectRecent: 0, longFieldChars: 1);
 
       // 期望：最早的一条（i=1）被去重为 dup 标记（指向 i=3）
       // 最后一条（i=3）保留原文 → 但 Pass 2 也会改写它，因为 longFieldChars=1
@@ -573,8 +580,8 @@ void main() {
         ..._buildToolPair('c1', 'list_chapters', sameContent),
         ..._buildToolPair('c2', 'search_in_chapters', sameContent),
       ];
-      final result = _compactAllPreserved(messages,
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved(messages, protectRecent: 0, longFieldChars: 1);
 
       // 第一条应被去重为 dup 标记
       final toolMsgs = result.messages.where((m) => m.role == 'tool').toList();
@@ -590,8 +597,8 @@ void main() {
         ..._buildToolPair('c2', 'list_chapters', sameShort),
       ];
       // 长字段阈值设为 1，确保如果去重触发会变成 1-liner；dedup 阈值默认 200
-      final result = _compactAllPreserved(messages,
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved(messages, protectRecent: 0, longFieldChars: 1);
 
       // 因为 content 长度 2 < dedupThresholdChars=200，去重不触发
       // 但 longFieldChars=1，content 长度 2 > 1，Pass 2 1-liner 会触发
@@ -609,8 +616,8 @@ void main() {
         'count': 1,
       });
       final pair = _buildToolPair('c1', 'list_chapters', content);
-      final result = _compactAllPreserved([...pair],
-          protectRecent: 0, longFieldChars: 1);
+      final result =
+          _compactAllPreserved([...pair], protectRecent: 0, longFieldChars: 1);
 
       // 单条不会触发去重，但会被 1-liner 改写
       final toolMsg = result.messages.firstWhere((m) => m.role == 'tool');
@@ -639,7 +646,8 @@ void main() {
       expect(jsonDecode(toolMsgs[1].content!), contains('[list_chapters]'));
       // 后 6 条保留原文（含 chapters 数组）
       for (var i = 2; i < 8; i++) {
-        final decoded = jsonDecode(toolMsgs[i].content!) as Map<String, dynamic>;
+        final decoded =
+            jsonDecode(toolMsgs[i].content!) as Map<String, dynamic>;
         expect(decoded.containsKey('chapters'), isTrue);
       }
     });
@@ -651,7 +659,8 @@ void main() {
         ..._buildToolPair('c2', 'list_chapters',
             jsonEncode({'count': 2, 'chapters': List.filled(200, 'x')})),
       ];
-      final compactor = ContextCompactor(config: const CompactorConfig(
+      final compactor = ContextCompactor(
+          config: const CompactorConfig(
         maxContextChars: 1, // 强制可压缩
         preserveTailChars: 1000000, // 强制全保留（splitIndex=0）
         protectRecentToolResults: 0,
@@ -718,19 +727,23 @@ void main() {
       // 前 2 条 tool result 在可改写区间，应被改写
       // tool result 在原 messages 的索引是 1, 3, 5, 7, 9, 11, 13, 15（每对占 2 条）
       expect(result.rewrittenContent, hasLength(2));
-      expect(result.rewrittenContent[0].index, equals(1));
-      expect(result.rewrittenContent[1].index, equals(3));
+      expect(result.rewrittenContent[0].index, equals(0));
+      expect(result.rewrittenContent[1].index, equals(2));
     });
 
     test('改写后的消息在 result.messages 中以 1-liner 形式存在', () {
       // content 长度需 > longFieldChars=500 才被改写
-      final longResults = List.generate(50, (i) => {'position': i, 'snippet': 'x' * 20});
-      final pair = _buildToolPair('c1', 'search_in_chapters', jsonEncode({
-        'keyword': 'K',
-        'totalChaptersHit': 1,
-        'totalMatches': 2,
-        'results': longResults,
-      }));
+      final longResults =
+          List.generate(50, (i) => {'position': i, 'snippet': 'x' * 20});
+      final pair = _buildToolPair(
+          'c1',
+          'search_in_chapters',
+          jsonEncode({
+            'keyword': 'K',
+            'totalChaptersHit': 1,
+            'totalMatches': 2,
+            'results': longResults,
+          }));
       final result = _compactAllPreserved([...pair], protectRecent: 0);
 
       expect(result.rewrittenContent, isNotEmpty);
@@ -742,12 +755,14 @@ void main() {
     test('prePruneEnabled = false 时跳过预剪枝（行为退化为 v32）', () {
       final pair = _buildToolPair('c1', 'list_chapters',
           jsonEncode({'count': 1, 'chapters': List.filled(200, 'x')}));
-      final compactor = ContextCompactor(config: const CompactorConfig(
+      final compactor = ContextCompactor(
+          config: const CompactorConfig(
         maxContextChars: 1,
         preserveTailChars: 1000000,
         prePruneEnabled: false,
       ));
-      final result = compactor.compact(messages: [...pair], systemPrompt: 'sys');
+      final result =
+          compactor.compact(messages: [...pair], systemPrompt: 'sys');
 
       expect(result.rewrittenContent, isEmpty);
       // tool result 保留原文
@@ -765,20 +780,24 @@ void main() {
       }
 
       // 关闭预剪枝：splitIndex 偏大（丢更多）
-      final offCompactor = ContextCompactor(config: const CompactorConfig(
+      final offCompactor = ContextCompactor(
+          config: const CompactorConfig(
         maxContextChars: 1,
         preserveTailChars: 5000,
         prePruneEnabled: false,
       ));
-      final offResult = offCompactor.compact(messages: messages, systemPrompt: 'sys');
+      final offResult =
+          offCompactor.compact(messages: messages, systemPrompt: 'sys');
 
       // 开启预剪枝：老 tool result 缩成 1-liner，tail 能装更多消息 → splitIndex 更小
-      final onCompactor = ContextCompactor(config: const CompactorConfig(
+      final onCompactor = ContextCompactor(
+          config: const CompactorConfig(
         maxContextChars: 1,
         preserveTailChars: 5000,
         prePruneEnabled: true,
       ));
-      final onResult = onCompactor.compact(messages: messages, systemPrompt: 'sys');
+      final onResult =
+          onCompactor.compact(messages: messages, systemPrompt: 'sys');
 
       // 开启预剪枝后丢的消息数应 <= 关闭时
       expect(onResult.droppedMessageCount,
@@ -821,7 +840,8 @@ List<ChatMessage> _buildToolPair(
 /// 通常较短，可传 1 让所有超 1 字符的 tool result 都触发 1-liner。
 CompactionResult _compactAllPreserved(List<ChatMessage> messages,
     {int protectRecent = 6, int longFieldChars = 500}) {
-  final compactor = ContextCompactor(config: CompactorConfig(
+  final compactor = ContextCompactor(
+      config: CompactorConfig(
     maxContextChars: 1, // 强制 needsCompaction=true
     preserveTailChars: 1000000, // 巨大预算 → splitIndex=0（全保留）
     protectRecentToolResults: protectRecent,

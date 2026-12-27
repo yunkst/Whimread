@@ -42,12 +42,26 @@ class ReaderPageViewController {
   void jumpToPage(int page) => _state?._jumpTo(page);
 
   /// 定位到章内锚点（书签/列表条目跳转；章不匹配或越界时忽略）
-  void jumpToAnchor(ReadingAnchor anchor, String chapterUrl) =>
-      _state?._jumpToAnchor(anchor, chapterUrl);
+  void jumpToAnchor(ReadingAnchor anchor, String chapterUrl) {
+    final state = _state;
+    if (state == null ||
+        chapterUrl != state.widget.chapterKey ||
+        state._lastLayoutChapterKey != state.widget.chapterKey) {
+      return;
+    }
+    state._jumpToAnchor(anchor, chapterUrl);
+  }
 
-  /// 当前页的阅读锚点（写进度用；无内容时 null）
-  ReadingAnchor? currentAnchor(String chapterUrl) =>
-      _state?._currentAnchor(chapterUrl);
+  /// 当前页的阅读锚点（写进度用；无内容或章节不匹配时 null）
+  ReadingAnchor? currentAnchor(String chapterUrl) {
+    final state = _state;
+    if (state == null ||
+        chapterUrl != state.widget.chapterKey ||
+        state._lastLayoutChapterKey != state.widget.chapterKey) {
+      return null;
+    }
+    return state._currentAnchor(chapterUrl);
+  }
 }
 
 /// 分页阅读视图
@@ -209,6 +223,7 @@ class _ReaderPageViewState extends State<ReaderPageView>
     if (widget.chapterKey != old.chapterKey) {
       // 换章：保留旧排版到新正文完成后的帧末重排，避免 build 期同步量页。
       _anchorApplied = false;
+      _settlePending = true;
       _incomingPage = null;
       _busy = false;
       _turnCtrl.value = 1.0;
@@ -398,6 +413,8 @@ class _ReaderPageViewState extends State<ReaderPageView>
   /// 定位到含章内锚点的页（书签·笔记列表跳转用）
   void _jumpToAnchor(ReadingAnchor anchor, String chapterUrl) {
     if (anchor.chapterUrl != chapterUrl ||
+        chapterUrl != widget.chapterKey ||
+        _lastLayoutChapterKey != widget.chapterKey ||
         anchor.paragraphIndex < 0 ||
         anchor.paragraphIndex >= _display.length) {
       return;

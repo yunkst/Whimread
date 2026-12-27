@@ -6,6 +6,8 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../../core/providers/agent_chat_state.dart';
 import '../../utils/cancellation_token.dart';
 import 'agent_event.dart';
@@ -14,17 +16,21 @@ import 'agent_event.dart';
 enum SubagentRunState {
   /// 排队中（未达并发槽位）
   pending,
+
   /// 正在运行
   running,
+
   /// 正常完成
   completed,
+
   /// 异常终止
   failed,
+
   /// 被用户/主 Agent 取消
   cancelled,
 }
 
-class SubagentRun {
+class SubagentRun extends ChangeNotifier {
   final String runId;
   final String parentSessionId;
   final String task;
@@ -84,6 +90,9 @@ class SubagentRun {
   })  : createdAt = createdAt ?? DateTime.now(),
         state = SubagentRunState.pending,
         chatState = const AgentChatState();
+
+  /// 通知详情页/主气泡刷新可变状态。
+  void touch() => notifyListeners();
 
   /// 是否处于终态
   bool get isTerminal =>

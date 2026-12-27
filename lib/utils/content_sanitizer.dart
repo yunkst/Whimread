@@ -59,15 +59,22 @@ class ContentSanitizer {
     // 参数键——模型把工具调用回声成文本的形态。键名集合收窄到工具参数，
     // 正文里偶现的 `{"a":1,"b":2}`（程序员题材）不触发。
     const knownKeys = {
-      'position', 'oldString', 'newString', 'title', 'content', 'replaceAll',
-      'rewriteInstruction', 'summary', 'keyEvents', 'characterChanges',
+      'position',
+      'oldString',
+      'newString',
+      'title',
+      'content',
+      'replaceAll',
+      'rewriteInstruction',
+      'summary',
+      'keyEvents',
+      'characterChanges',
     };
     for (final line in content.split('\n')) {
       final t = line.trim();
       if (t.length >= 2 && t.startsWith('{') && t.endsWith('}')) {
         final keys = _tryDecodeJsonObjectKeys(t);
-        if (keys != null &&
-            keys.where(knownKeys.contains).length >= 2) {
+        if (keys != null && keys.where(knownKeys.contains).length >= 2) {
           return 'tool_call_echo';
         }
       }
@@ -78,7 +85,7 @@ class ContentSanitizer {
     // （正文对话用中文引号「“”」，ASCII 双引号后紧跟 JSON 键语法的概率
     // 趋近于零），键名限定为已知工具参数键进一步压低误伤。
     final embeddedEcho = RegExp(
-      r'"\s*,\s*"(oldString|newString|position|title|content|replaceAll)"\s*:',
+      '"\\s*,\\s*"(${knownKeys.map(RegExp.escape).join('|')})"\\s*:',
     );
     if (embeddedEcho.hasMatch(content)) return 'embedded_key_value';
 
@@ -114,7 +121,7 @@ class ContentSanitizer {
     result = _removeCodeBlocks(result);
     result = _removeInlineCode(result);
     result = _removeHeadings(result);
-    result = _removeHorizontalRules(result);  // 先于粗体/斜体，避免 *** 被误匹配
+    result = _removeHorizontalRules(result); // 先于粗体/斜体，避免 *** 被误匹配
     result = _removeBoldItalic(result);
     result = _removeBlockquotes(result);
     result = _cleanupEmptyLines(result);

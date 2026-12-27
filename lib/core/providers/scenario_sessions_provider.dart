@@ -55,7 +55,20 @@ class ScenarioSessionsNotifier
     _accessOrder.add(scenarioId);
 
     if (_sessions.containsKey(scenarioId)) {
-      return _sessions[scenarioId]!;
+      final existing = _sessions[scenarioId]!;
+      final id = existing.sessionId;
+      if (id != null &&
+          _ref.read(currentChatSessionIdProvider(scenarioId)) != id) {
+        // 场景菜单会把 provider 置空，但 ScenarioSession 仍保留原 id。
+        // 延迟回写，避免 get() 在其它 Provider build 期间修改状态。
+        _scheduleSync(() {
+          if (_ref.read(currentChatSessionIdProvider(scenarioId)) != id) {
+            _ref.read(currentChatSessionIdProvider(scenarioId).notifier).state =
+                id;
+          }
+        });
+      }
+      return existing;
     }
 
     // 懒创建
@@ -65,7 +78,8 @@ class ScenarioSessionsNotifier
       tags: ['sessions', 'create', scenarioId],
     );
 
-    final initialSessionId = _ref.read(currentChatSessionIdProvider(scenarioId));
+    final initialSessionId =
+        _ref.read(currentChatSessionIdProvider(scenarioId));
     final session = ScenarioSession(
       scenarioId: scenarioId,
       initialSessionId: initialSessionId,
@@ -230,8 +244,8 @@ class ScenarioSessionsNotifier
 ///
 /// 全局单例，管理所有场景的 ScenarioSession 实例。
 /// StateNotifierProvider 在 Riverpod 2.x 中默认不 autoDispose。
-final scenarioSessionsProvider =
-    StateNotifierProvider<ScenarioSessionsNotifier, Map<String, AgentChatState>>(
+final scenarioSessionsProvider = StateNotifierProvider<ScenarioSessionsNotifier,
+    Map<String, AgentChatState>>(
   (ref) {
     LoggerService.instance.i(
       'ScenarioSessionsNotifier 初始化',

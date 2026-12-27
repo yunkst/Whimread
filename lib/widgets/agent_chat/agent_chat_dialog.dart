@@ -80,7 +80,8 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.read(currentSessionProvider);
+    // 当前场景可能被头部菜单切换；发送时必须实时读取，不能捕获 build 时
+    // 的旧 ScenarioSession。
 
     // 监听 agent 全局事件流：CompactionEvent 弹一次性 SnackBar 提示。
     // ref.listen 只在事件从无到有 / 数据变化时触发；用 maybeOf 防御 dialog 关闭
@@ -121,7 +122,8 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
                 onHistory: () => _showHistorySheet(),
                 onNewSession: () => _startNewSession(),
                 onPickModel: () => _showModelPicker(),
-                onToggleFullscreen: () => setState(() => _isFullscreen = !_isFullscreen),
+                onToggleFullscreen: () =>
+                    setState(() => _isFullscreen = !_isFullscreen),
                 isFullscreen: _isFullscreen,
                 onClose: () => Navigator.of(context).maybePop(),
               ),
@@ -129,8 +131,8 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
               // 监听 RetrySignals，触发时 rebuild 并传给 AgentStatusStrip 读最新值）。
               ValueListenableBuilder<RetryState?>(
                 valueListenable: RetrySignals.instance.notifier,
-                builder: (context, _, child) =>
-                    AgentStatusStrip(onStop: _stopGeneration, onRetry: _retryLastRound),
+                builder: (context, _, child) => AgentStatusStrip(
+                    onStop: _stopGeneration, onRetry: _retryLastRound),
               ),
               Expanded(
                 child: AgentChatMessages(
@@ -143,9 +145,11 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
                 focusNode: _focusNode,
                 attachedMediaId: _attachedMediaId,
                 isPickingImage: _isPickingImage,
-                onSend: (text, mediaId) => _sendMessage(session, text, mediaId),
+                onSend: (text, mediaId) => _sendMessage(
+                    ref.read(currentSessionProvider), text, mediaId),
                 onAttachMedia: _onAttachTap,
-                onClearAttachment: (_) => setState(() => _attachedMediaId = null),
+                onClearAttachment: (_) =>
+                    setState(() => _attachedMediaId = null),
               ),
             ],
           ),
@@ -168,8 +172,7 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
   /// 空状态快捷提示：填入输入框并聚焦（不自动发送，给用户修改余地）。
   void _fillQuickPrompt(String text) {
     _inputController.text = text;
-    _inputController.selection =
-        TextSelection.collapsed(offset: text.length);
+    _inputController.selection = TextSelection.collapsed(offset: text.length);
     if (_focusNode.canRequestFocus) _focusNode.requestFocus();
   }
 
@@ -194,7 +197,9 @@ class _AgentChatDialogState extends ConsumerState<AgentChatDialog> {
   /// 污染新 session。
   Future<void> _startNewSession() async {
     final scenarioId = ref.read(currentAgentScenarioProvider);
-    await ref.read(scenarioSessionsProvider.notifier).startNewSession(scenarioId);
+    await ref
+        .read(scenarioSessionsProvider.notifier)
+        .startNewSession(scenarioId);
   }
 
   /// 弹出 AI 模型选择抽屉

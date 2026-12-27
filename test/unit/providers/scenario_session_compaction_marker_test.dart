@@ -20,6 +20,8 @@ import 'package:novel_app/core/providers/scenario_session.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
 import 'package:novel_app/utils/cancellation_token.dart';
 
 // ---------------------------------------------------------------------------
@@ -30,6 +32,7 @@ import 'package:novel_app/utils/cancellation_token.dart';
 class _SlowCompactionMock implements NovelAgentService {
   final _controller = StreamController<AgentEvent>.broadcast();
   final Map<String, bool> _running = {};
+  final Map<String, String> _runIds = {};
   final Duration _delay;
 
   _SlowCompactionMock({Duration delay = const Duration(milliseconds: 100)})
@@ -48,10 +51,10 @@ class _SlowCompactionMock implements NovelAgentService {
 
   @override
   bool isRunningFor(String scenarioId) => _running[scenarioId] == true;
+
   /// 取消令牌：mock 不做令牌簿记（cancelFor 直接放行 completer），恒为 null
   @override
   CancellationToken? tokenFor(String scenarioId) => null;
-
 
   @override
   Stream<AgentEvent> get events => _controller.stream;
@@ -69,21 +72,30 @@ class _SlowCompactionMock implements NovelAgentService {
       return;
     }
     _running[scenarioId] = true;
+    final effectiveRunId = runId ??
+        '$scenarioId:compaction:${DateTime.now().microsecondsSinceEpoch}';
+    _runIds[scenarioId] = effectiveRunId;
     try {
       await Future<void>.delayed(Duration.zero);
-      _controller.add(TextDeltaEvent('回复: $userInput'));
+      _controller.add(
+          EventTagger.tag(TextDeltaEvent('回复: $userInput'), effectiveRunId));
       if (emitToolCalls) {
         final id = 'call_${_toolCallSeq++}';
-        _controller.add(ToolCallStartEvent('read_chapter_content', {}, id));
-        _controller.add(ToolCallEndEvent('read_chapter_content', id,
-            '原始超长工具结果 $id', success: true));
+        _controller.add(EventTagger.tag(
+            ToolCallStartEvent('read_chapter_content', {}, id),
+            effectiveRunId));
+        _controller.add(EventTagger.tag(
+            ToolCallEndEvent('read_chapter_content', id, '原始超长工具结果 $id',
+                success: true),
+            effectiveRunId));
       }
       // 延迟，让 CompactionEvent 有机会在 AgentDoneEvent 之前被处理
       await Future<void>.delayed(_delay);
-      _controller.add(const AgentDoneEvent());
+      _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
       await Future<void>.delayed(Duration.zero);
     } finally {
       _running.remove(scenarioId);
+      _runIds.remove(scenarioId);
     }
   }
 
@@ -107,7 +119,8 @@ class _SlowCompactionMock implements NovelAgentService {
 
   @override
   void addEvent(AgentEvent event) {
-    _controller.add(event);
+    final runId = _runIds.values.isEmpty ? null : _runIds.values.first;
+    _controller.add(runId == null ? event : EventTagger.tag(event, runId));
   }
 
   @override
@@ -228,9 +241,27 @@ void main() {
       // 断言：头部仍是 user（marker 未插入）
       expect(session.agentMessages.first.role, 'user');
       // 不应包含任何 system 消息
-      expect(
-          session.agentMessages.any((m) => m.role == 'system'), isFalse,
+      expect(session.agentMessages.any((m) => m.role == 'system'), isFalse,
           reason: 'cut=0 时不应插入 marker');
+    });
+
+    test('cut=0 但有预剪枝改写时同步 tool 内容且不插入 marker', () async {
+      mockService.emitToolCalls = true;
+      final event = buildEvent(
+        droppedAgentFromIndex: 0,
+        rewrittenContent: [
+          (index: 2, newContent: '仅预剪枝后的 tool 内容'),
+        ],
+      );
+      final session = await setupWithCompactionEvent(
+        historyUserCount: 1,
+        event: event,
+      );
+
+      final msgs = session.agentMessages;
+      expect(msgs.any((m) => m.role == 'system'), isFalse);
+      expect(msgs[2].role, 'tool');
+      expect(msgs[2].content, '仅预剪枝后的 tool 内容');
     });
 
     test('marker 的 ChatMessage role 严格为 "system"（与 LLM ChatMessage 兼容）',

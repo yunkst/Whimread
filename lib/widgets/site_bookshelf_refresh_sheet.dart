@@ -56,7 +56,8 @@ class _SiteBookshelfRefreshSheetState
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Row(
               children: [
-                Icon(Icons.cloud_sync_outlined, size: 18, color: colors.primary),
+                Icon(Icons.cloud_sync_outlined,
+                    size: 18, color: colors.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -93,16 +94,16 @@ class _SiteBookshelfRefreshSheetState
               itemBuilder: (context, index) {
                 final script = widget.scripts[index];
                 final isSyncing = _syncingId == script.id;
-                final isOtherSyncing = _syncingId != null && !isSyncing;
                 return ListTile(
-                  enabled: !isOtherSyncing,
+                  enabled: _syncingId == null,
                   leading: const Icon(Icons.public),
                   title: Text(script.domain),
                   subtitle: Text(
                     script.sampleUrl.isEmpty
                         ? '未配置 sampleUrl，点击输入书架页 URL'
                         : script.sampleUrl,
-                    style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+                    style:
+                        TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -128,6 +129,7 @@ class _SiteBookshelfRefreshSheetState
   }
 
   Future<void> _onPickScript(SiteScript script) async {
+    if (_syncingId != null) return;
     // 1. 确定 fetch URL：脚本自带 sampleUrl 则预填；否则弹输入框让用户填
     String? url;
     if (script.sampleUrl.isNotEmpty) {
@@ -156,6 +158,7 @@ class _SiteBookshelfRefreshSheetState
   }
 
   Future<void> _runSync(SiteScript script, String url) async {
+    if (_syncingId != null) return;
     setState(() {
       _syncingId = script.id;
       _processed = 0;
@@ -163,8 +166,7 @@ class _SiteBookshelfRefreshSheetState
     });
 
     try {
-      final service =
-          ref.read(headlessWebViewBookshelfServiceProvider);
+      final service = ref.read(headlessWebViewBookshelfServiceProvider);
       final result = await service.fetchSiteBookshelf(url);
 
       if (!result.isSuccess) {
@@ -187,8 +189,7 @@ class _SiteBookshelfRefreshSheetState
       // 把用户输入的 URL 也写回 sample_url（旧版脚本回填，下次自动用）
       if (script.sampleUrl.isEmpty) {
         try {
-          await ref.read(siteScriptRepositoryProvider)
-              .updateScriptPart(
+          await ref.read(siteScriptRepositoryProvider).updateScriptPart(
                 domain: script.domain,
                 scriptType: 'bookshelf',
                 scriptJs: script.bookshelfJs,

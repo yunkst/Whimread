@@ -12,6 +12,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -87,33 +88,53 @@ class CoverCacheService {
     final cached = await getFile(url);
     if (cached != null) return cached;
     try {
-      final resp = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 15));
-      final bytes = resp.bodyBytes;
-      final contentType = resp.headers['content-type'] ?? '';
-      final looksLikeImage = contentType.startsWith('image/') ||
-          _hasImageMagic(bytes);
-      if (resp.statusCode != HttpStatus.ok ||
-          bytes.isEmpty ||
-          bytes.length > _maxBytes ||
-          !looksLikeImage) {
+      final client = http.Client();
+      try {
+        final resp = await client
+            .send(http.Request('GET', Uri.parse(url)))
+            .timeout(const Duration(seconds: 15));
+        final contentType = resp.headers['content-type'] ?? '';
+        if (resp.statusCode != HttpStatus.ok) {
+          await resp.stream.drain<void>();
+          return null;
+        }
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in resp.stream.timeout(
+          const Duration(seconds: 15),
+        )) {
+          if (builder.length + chunk.length > _maxBytes) {
+            LoggerService.instance.d(
+              'CoverCacheService.prefetch 超过大小上限: $url',
+              category: LogCategory.cache,
+              tags: ['cover_cache', 'too_large'],
+            );
+            return null;
+          }
+          builder.add(chunk);
+        }
+        final bytes = builder.takeBytes();
+        final looksLikeImage =
+            contentType.startsWith('image/') || _hasImageMagic(bytes);
+        if (bytes.isEmpty || !looksLikeImage) {
+          LoggerService.instance.d(
+            'CoverCacheService.prefetch 跳过: status=${resp.statusCode} '
+            'bytes=${bytes.length} contentType=$contentType',
+            category: LogCategory.cache,
+            tags: ['cover_cache', 'skipped'],
+          );
+          return null;
+        }
+        final file = await _pathFor(url);
+        await file.writeAsBytes(bytes, flush: true);
         LoggerService.instance.d(
-          'CoverCacheService.prefetch 跳过: status=${resp.statusCode} '
-          'bytes=${bytes.length} contentType=$contentType',
+          'CoverCacheService.prefetch 已缓存: ${bytes.length} bytes',
           category: LogCategory.cache,
-          tags: ['cover_cache', 'skipped'],
+          tags: ['cover_cache', 'write'],
         );
-        return null;
+        return file;
+      } finally {
+        client.close();
       }
-      final file = await _pathFor(url);
-      await file.writeAsBytes(bytes, flush: true);
-      LoggerService.instance.d(
-        'CoverCacheService.prefetch 已缓存: ${bytes.length} bytes',
-        category: LogCategory.cache,
-        tags: ['cover_cache', 'write'],
-      );
-      return file;
     } catch (e) {
       LoggerService.instance.d(
         'CoverCacheService.prefetch 下载失败: $e',
@@ -126,7 +147,7 @@ class CoverCacheService {
 
   /// 校验常见图片格式魔数（部分站点 content-type 缺失或返回 text/html 错误页）
   static bool _hasImageMagic(List<int> b) {
-    if (b.length < 4) return false;
+    if (b.length < 12) return false;
     if (b[0] == 0xFF && b[1] == 0xD8) return true; // JPEG
     if (b[0] == 0x89 && b[1] == 0x50) return true; // PNG
     if (b[0] == 0x47 && b[1] == 0x49) return true; // GIF

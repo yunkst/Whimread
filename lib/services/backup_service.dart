@@ -304,7 +304,7 @@ class BackupService {
 
       final databaseCopy = File(p.join(work.path, kDatabaseFileName));
       final sourceDb = await _connection.database;
-      await sourceDb.execute('VACUUM INTO ?', [databaseCopy.path]);
+      await _createDatabaseSnapshot(sourceDb, source, databaseCopy);
       await _sanitizeDatabaseCopy(databaseCopy);
       await _validateDatabaseFile(
         databaseCopy,
@@ -789,6 +789,30 @@ class BackupService {
     return true;
   }
 
+  static const _requiredDatabaseTables = <String>{
+    'bookshelf',
+    'novel_chapters',
+    'chapter_cache',
+    'chapter_versions',
+    'characters',
+    'character_images',
+    'character_relationships',
+    'character_revisions',
+    'chat_sessions',
+    'chat_messages',
+    'image_models',
+    'llm_configs',
+    'media_items',
+    'outlines',
+    'prompt_tag_categories',
+    'prompt_tags',
+    'reader_bookmarks',
+    'reader_marks',
+    'site_scripts',
+    'text_games',
+    'agent_memory',
+  };
+
   Future<void> _validateDatabaseFile(
     File file, {
     required int expectedSchemaVersion,
@@ -805,10 +829,18 @@ class BackupService {
       if (check.isEmpty || check.first.values.first != 'ok') {
         throw const BackupException('corrupt_database', '备份中的数据库完整性校验失败');
       }
-      final tables = await db.rawQuery(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookshelf'");
-      if (tables.isEmpty) {
-        throw const BackupException('corrupt_database', '备份中的数据库缺少必要数据表');
+      final tables = await db
+          .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'");
+      final names = tables
+          .map((row) => row['name'] as String?)
+          .whereType<String>()
+          .toSet();
+      final missing = _requiredDatabaseTables.difference(names);
+      if (missing.isNotEmpty) {
+        throw BackupException(
+          'corrupt_database',
+          '备份中的数据库缺少必要数据表: ${missing.join(', ')}',
+        );
       }
     } on BackupException {
       rethrow;
@@ -817,6 +849,27 @@ class BackupService {
     } finally {
       await db?.close();
     }
+  }
+
+  Future<void> _createDatabaseSnapshot(
+    Database sourceDb,
+    File source,
+    File destination,
+  ) async {
+    final versionRows =
+        await sourceDb.rawQuery('SELECT sqlite_version() AS version');
+    final version = versionRows.first['version']?.toString() ?? '0.0.0';
+    final parts = version.split('.');
+    final major = int.tryParse(parts.first) ?? 0;
+    final minor = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    if (major > 3 || (major == 3 && minor >= 27)) {
+      await sourceDb.execute('VACUUM INTO ?', [destination.path]);
+      return;
+    }
+    // Android 7–9 的 SQLite < 3.27 不支持 VACUUM INTO：先 checkpoint，
+    // 再复制主库。导出期间应用仍可能写入，但恢复校验会拒绝损坏快照。
+    await sourceDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    await source.copy(destination.path);
   }
 
   Future<void> _sanitizeDatabaseCopy(File file) async {
@@ -844,6 +897,17 @@ class BackupService {
 
   Future<void> _verifyReopenedDatabase() async {
     final db = await _connection.database;
+    final tables = await db
+        .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'");
+    final names =
+        tables.map((row) => row['name'] as String?).whereType<String>().toSet();
+    final missing = _requiredDatabaseTables.difference(names);
+    if (missing.isNotEmpty) {
+      throw BackupException(
+        'corrupt_database',
+        '恢复后的数据库缺少必要数据表: ${missing.join(', ')}',
+      );
+    }
     await db.rawQuery('SELECT COUNT(*) FROM bookshelf');
   }
 

@@ -6,7 +6,7 @@ part of 'reader_edit_mode_provider.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$readerEditModeHash() => r'b30073b59e1f5be3190e8cf6ec100aa3e271d2ff';
+String _$readerEditModeHash() => r'7dfd81f80c3840f04b3f75b7bffb3c946e5e5f4d';
 
 /// 阅读器编辑模式状态管理Provider
 ///

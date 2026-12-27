@@ -27,13 +27,13 @@ import '../media/media_view.dart';
 /// [novel] 小说数据；[size] 封面尺寸；[isReading] 是否显示「在读」标记；
 /// [isOriginal] 是否显示「原」印章（默认按 url.startsWith('custom://') 判定）。
 class NovelCover extends StatefulWidget {
-  const NovelCover({
+  NovelCover({
     super.key,
     required this.novel,
     this.width = 120,
     this.isReading = false,
     bool? isOriginal,
-  }) : isOriginal = isOriginal ?? false;
+  }) : isOriginal = isOriginal ?? novel.url.startsWith('custom://');
 
   final Novel novel;
   final double width;
@@ -71,6 +71,7 @@ class _NovelCoverState extends State<NovelCover> {
     // coverUrl 变化（如补录封面）时重新查缓存
     if (oldWidget.novel.coverUrl != widget.novel.coverUrl) {
       _cachedFile = null;
+      _useFallback = false;
       _loadCachedFile();
     }
   }

@@ -75,24 +75,11 @@ class AnnotationRewriteOutcome {
 
 /// 判定主 ScenarioSession 是否应处理某个 [AgentEvent]。
 ///
-/// 任务 8 引入：子 Agent（dispatch_subagent 派出）事件已被 EventTagger 打 runId
-/// 后发到全局 `agentService.events` 流，主 ScenarioSession 不能再无差别吸收这些
-/// 事件——否则子 Agent 的 TextDelta/ToolCall 会污染主对话历史。
-///
-/// 规则（简化版，不查 SubagentRegistry）：
-/// - [AgentEvent.runId] == null：主 Agent 旧路径事件（service 不改路径）→ 处理
-/// - [AgentEvent.runId] == [mainSessionId]：主 Agent 自身打标事件（预留）→ 处理
-/// - 其它（带 runId 但非主）：不论是本 session 派的子 Agent 还是别 session 的事件，
-///   一律忽略。主 session 只关心"这是不是我自己的事件"。
-///
-/// [mainSessionId] 为 null 时，只有 runId == null 的事件会被处理；任何带 runId
-/// 的事件都被视为子/外部事件而忽略。当前主 Agent 事件 runId 始终为 null，
-/// 传 null 仍然正确。
-bool shouldMainSessionHandleEvent(AgentEvent event, String? mainSessionId) {
-  final runId = event.runId;
-  if (runId == null) return true; // 主 Agent 旧路径
-  if (runId == mainSessionId) return true; // 主 Agent 自身打标（预留）
-  return false; // 子 Agent 或别 session 事件
+/// 主 Agent、子 Agent 与其它并发场景共享同一条广播流。只有 runId 与当前
+/// 主会话的 activeRunId 精确匹配的事件才能进入消息链；裸事件（runId=null）
+/// 一律忽略，避免历史兼容路径重新引入跨场景污染。
+bool shouldMainSessionHandleEvent(AgentEvent event, String? activeRunId) {
+  return activeRunId != null && event.runId == activeRunId;
 }
 
 /// 场景会话生命周期状态
@@ -133,6 +120,13 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   final List<AgentChatSegment> _pendingSegments = [];
   @override
   StreamSubscription<AgentEvent>? _agentSub;
+
+  /// 当前主 Agent run 的隔离 id。每轮递增，取消后立即清空；旧 run 的迟到
+  /// 事件因 id 不匹配不会进入新回合。文字游戏游玩页也读取此值过滤 GM 事件。
+  @override
+  String? _activeRunId;
+  int _runSequence = 0;
+  String? get activeRunId => _activeRunId;
 
   /// 失败轮 partial 起点（_agentMessages 索引）：finalize error 时记录为「最后一条 user 索引 + 1」
   /// retryLastRound 据此砍除失败轮残留。AgentDoneEvent 时清空。
@@ -362,6 +356,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     _sessionId = newSessionId;
     _pendingSegments.clear();
     _agentMessages.clear();
+    _activeSideStory = null;
     _lifecycle = SessionLifecycle.fresh;
 
     // 小说上下文跟随会话走：从 DB 恢复目标会话持久化的 currentNovelId，
@@ -720,6 +715,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     // 通过 service 层取消 agent_loop 正在检查的 token
     _ref.read(novelAgentServiceProvider).cancelFor(scenarioId);
     _isTokenCancelled = true;
+    _activeRunId = null;
     _agentSub?.cancel();
     _agentSub = null;
 
@@ -785,6 +781,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     );
     _pendingSegments.clear();
     _agentMessages.clear();
+    _activeSideStory = null;
 
     _state = AgentChatState(
       scenarioId: scenarioId,
@@ -809,8 +806,8 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   ///   避免 system prompt 与 user 输入语义错位。
   /// - AgentScenarioContext 携带 [_pendingRewriteTarget]，factory 据此构造
   ///   [AnnotationRewriteScenario] 把工具锁死在目标章节上。
-  /// - runId 传入 `_sessionId.toString()`，让所有事件打标 —— 本 run 的事件只被
-  ///   本 session（id 一致）接收，避免与其它并发场景互相污染。
+  /// - 每轮 runId 由会话逐轮生成，所有事件打标；取消后旧 run 的迟到事件
+  ///   不会进入新回合。
   /// - 返回 [AnnotationRewriteOutcome]：调用方据此决定是否清理章节标注
   ///   （成功 → 清；失败 → 保留以便重试）。
   ///
@@ -845,6 +842,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     await _ensureSessionId();
     _pendingSegments.clear();
     _agentMessages.clear();
+    _activeSideStory = null;
     _state = _state.copyWith(
       messages: const [],
       isLoading: false,
@@ -901,11 +899,9 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     );
 
     try {
-      // runId 传 sessionId.toString()：本 run 的事件只被本 session（id 一致）接收
       await _launchAgentRun(
         resume: false,
         userInput: userContent,
-        runId: _sessionId?.toString(),
       );
     } catch (e, st) {
       LoggerService.instance.e(
@@ -1086,6 +1082,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     }
     _agentSub?.cancel();
     _agentSub = null;
+    _activeRunId = null;
     // 兜底：若有调用方正 await _rewriteCompleter.future，dispose 时必须完成，
     // 否则协程永久挂起。
     _maybeCompleteRewriteCompleter(error: 'session disposed');
@@ -1103,15 +1100,18 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   ///
   /// - [resume]=true：走 resumeFromMessages 续跑，_agentMessages 原样全量传给
   ///   loop（不 append user、不注入阅读上下文前缀，user 已是 history 的一部分）。
-  /// - [resume]=false：走 sendMessage 新建 run，history 去掉末尾的 user
-  ///   （service 会 append 一份）；[userInput] 必填；[runId] 可选
-  ///   （标注重写传 sessionId 打标做事件过滤，主路径不传走旧路径事件）。
+  /// - runId 可选；默认由本会话生成逐轮递增的隔离 id，所有主路径事件都打标。
   Future<void> _launchAgentRun({
     required bool resume,
     String? userInput,
     String? runId,
   }) async {
     final agentService = _ref.read(novelAgentServiceProvider);
+    // 每轮主 Agent run 都使用独立 id；text_game 游玩页通过 activeRunId
+    // 动态读取，不再依赖 sessionId，取消后重发也不会接收旧 run 的事件。
+    final effectiveRunId =
+        runId ?? '$scenarioId:${_sessionId ?? 'pending'}:${++_runSequence}';
+    _activeRunId = effectiveRunId;
     await _agentSub?.cancel();
     _agentSub = agentService.events.listen(_handleAgentEvent);
 
@@ -1122,13 +1122,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     }
 
     final scenarioContext = await _buildScenarioContext();
-
-    // text_game 场景：所有运行统一打标 runId=sessionId，游玩页的事件流监听
-    // 据此精确接收本局事件（防止与其它场景并发运行时事件互相污染）；
-    // 本 session 自身的接收过滤（shouldMainSessionHandleEvent）对
-    // runId==sessionId 的事件放行，接收行为不变。
-    final effectiveRunId = runId ??
-        (scenarioId == ScenarioIds.textGame ? _sessionId?.toString() : null);
 
     if (resume) {
       await agentService.resumeFromMessages(
@@ -1183,6 +1176,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   ///   加载游戏设定构造 TextGameScenario）
   /// - 不注入阅读上下文 / 当前小说（游戏的 user 消息是玩家输入，
   ///   阅读上下文前缀会污染玩家语义）
+  @override
   Future<AgentScenarioContext> _buildScenarioContext() async {
     final isTextGame = scenarioId == ScenarioIds.textGame;
     final readingContext =

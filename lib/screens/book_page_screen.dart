@@ -64,6 +64,7 @@ class BookPageScreen extends ConsumerStatefulWidget {
 
 class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   final ScrollController _scrollController = ScrollController();
+  late Novel _novel;
 
   // 标记是否已经自动滚动到上次阅读位置
   bool _hasScrolledToLastRead = false;
@@ -86,14 +87,13 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   Future<void> _resolveNovelId() async {
     if (_novelId != null) return;
-    if (widget.novel.id != null) {
-      _novelId = widget.novel.id;
+    if (_novel.id != null) {
+      _novelId = _novel.id;
       return;
     }
     try {
-      final novel = await ref
-          .read(novelRepositoryProvider)
-          .getNovelByUrl(widget.novel.url);
+      final novel =
+          await ref.read(novelRepositoryProvider).getNovelByUrl(_novel.url);
       if (mounted && novel?.id != null) {
         setState(() => _novelId = novel!.id);
       }
@@ -105,13 +105,14 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   @override
   void initState() {
     super.initState();
-    _novelId = widget.novel.id;
+    _novel = widget.novel;
+    _novelId = _novel.id;
     unawaited(_resolveNovelId());
     // 设置当前阅读上下文
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(readingContextProvider.notifier).state = ReadingContext(
-        novelTitle: widget.novel.title,
-        novelUrl: widget.novel.url,
+        novelTitle: _novel.title,
+        novelUrl: _novel.url,
       );
     });
     // 番外模式：解析锚点章标题（一次性 DB 读，custom:// 宿主不触网）
@@ -158,14 +159,14 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   /// 监听预加载进度（直接放 build 内由 Riverpod 管理生命周期，移除原手写 flag）
   void _listenPreloadProgressInBuild() {
     ref.listen(
-      preloadProgressProvider(widget.novel),
+      preloadProgressProvider(_novel),
       (previous, next) {
         next.when(
           data: (update) {
             if (update.chapterUrl != null) {
               // 更新特定章节的缓存状态
               ref
-                  .read(chapterListProvider(widget.novel).notifier)
+                  .read(chapterListProvider(_novel).notifier)
                   .updateChapterCacheStatus(update.chapterUrl!, true);
             }
           },
@@ -183,23 +184,21 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     // 不再使用手写 _hasSetupListener 标志位。
     _listenPreloadProgressInBuild();
 
-    final state = ref.watch(chapterListProvider(widget.novel));
-    final notifier = ref.read(chapterListProvider(widget.novel).notifier);
+    final state = ref.watch(chapterListProvider(_novel));
+    final notifier = ref.read(chapterListProvider(_novel).notifier);
 
     // 本章番外徽标数据：番外创建/删除后 sideStorySignalProvider bump 自动重查
-    final sideStoryCountsAsync =
-        ref.watch(sideStoryCountsProvider(widget.novel.url));
+    final sideStoryCountsAsync = ref.watch(sideStoryCountsProvider(_novel.url));
     _sideStoryCounts = sideStoryCountsAsync.valueOrNull ?? const {};
 
     // 本章批注角标数据源（P2 划词标注，写路径 bump 信号自动重查）
-    _markCounts = ref
-            .watch(readerMarkCountByChapterProvider(widget.novel.url))
-            .valueOrNull ??
-        const {};
+    _markCounts =
+        ref.watch(readerMarkCountByChapterProvider(_novel.url)).valueOrNull ??
+            const {};
 
     // 首次加载完成时，自动滚动到上次阅读位置（通过 ref.listen 副作用驱动，
     // 不在 build 体内直接写 _hasScrolledToLastRead + 调度 postFrameCallback）
-    ref.listen(chapterListProvider(widget.novel), (previous, next) {
+    ref.listen(chapterListProvider(_novel), (previous, next) {
       if (!_hasScrolledToLastRead &&
           next.chapters.isNotEmpty &&
           next.lastReadChapterIndex >= 0) {
@@ -214,13 +213,13 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       length: 5,
       child: Scaffold(
         appBar: LibraryAppBar(
-          title: widget.novel.title,
-          subtitle: widget.novel.isSideStory
+          title: _novel.title,
+          subtitle: _novel.isSideStory
               ? '番外 · 挂载于「${_anchorChapterTitle ?? '原章节已移除'}」'
               : null,
-          brandMark: widget.novel.isSideStory ? '番' : '卷',
+          brandMark: _novel.isSideStory ? '番' : '卷',
           actions: [
-            if (widget.novel.isSideStory) _buildBackToMainButton(),
+            if (_novel.isSideStory) _buildBackToMainButton(),
             _buildOverflowMenu(state, notifier),
           ],
         ),
@@ -237,7 +236,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                         child: TabBarView(
                           children: [
                             BookPageChaptersTab(
-                              novel: widget.novel,
+                              novel: _novel,
                               state: state,
                               notifier: notifier,
                               scrollController: _scrollController,
@@ -254,7 +253,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) =>
-                                      ChapterSearchScreen(novel: widget.novel),
+                                      ChapterSearchScreen(novel: _novel),
                                 ),
                               ),
                               onRefresh: _refreshChaptersFromSource,
@@ -264,20 +263,19 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                                   _navigateToReader(chapter, state),
                               onSideStoryTap: _openChapterSideStories,
                               onChapterLongPress: (_) => ref
-                                  .read(chapterListProvider(widget.novel)
-                                      .notifier)
+                                  .read(chapterListProvider(_novel).notifier)
                                   .toggleReorderingMode(),
                               onInsertChapter: _showInsertChapterDialog,
                               onDeleteChapter: (chapter, index) =>
                                   _showDeleteChapterDialog(chapter, index),
                             ),
                             BookPageCharactersTab(
-                              novel: widget.novel,
+                              novel: _novel,
                               onManageCharacters: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) =>
-                                      CharacterListScreen(novel: widget.novel),
+                                      CharacterListScreen(novel: _novel),
                                 ),
                               ),
                             ),
@@ -285,33 +283,31 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
                               onOpenOutline: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) =>
-                                      OutlineScreen(novel: widget.novel),
+                                  builder: (_) => OutlineScreen(novel: _novel),
                                 ),
                               ),
                               onOpenBackground: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) => BackgroundSettingScreen(
-                                      novel: widget.novel),
+                                  builder: (_) =>
+                                      BackgroundSettingScreen(novel: _novel),
                                 ),
                               ),
                             ),
                             BookPageSideStoriesTab(
-                              isOriginal:
-                                  widget.novel.url.startsWith('custom://'),
+                              isOriginal: _novel.url.startsWith('custom://'),
                               sideStoryCount: _sideStoryCounts.values
                                   .fold<int>(0, (sum, count) => sum + count),
                               onOpenSideStories: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) =>
-                                      SideStoryListScreen(novel: widget.novel),
+                                      SideStoryListScreen(novel: _novel),
                                 ),
                               ),
                             ),
                             BookPageInteractionsTab(
-                              novelId: _novelId ?? widget.novel.id,
+                              novelId: _novelId ?? _novel.id,
                               onOpenGame: (gameId) => Navigator.push(
                                 context,
                                 MaterialPageRoute(
@@ -332,11 +328,11 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   /// 书头 hero：92px 封面 + 书名 + 作者/来源 tag + 章数进度 + 主按钮/AI 创作
   Widget _buildHero(ChapterListState state) {
     final c = context.appColors;
-    final novel = widget.novel;
+    final novel = _novel;
     final bool isOriginal = novel.url.startsWith('custom://');
     final int total = state.chapters.length;
     // 以目录 provider 的最新进度为准（阅读返回后 reloadLastReadChapter
-    // 只更新 state；此前读 widget.novel 旧快照导致 hero 进度/按钮不更新）。
+    // 只更新 state；此前读 _novel 旧快照导致 hero 进度/按钮不更新）。
     final int lastRead = state.lastReadChapterIndex;
     final double percent = total > 0 && lastRead >= 0
         ? ((lastRead + 1) / total).clamp(0.0, 1.0)
@@ -543,7 +539,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => ReaderScreen(
-          novel: widget.novel,
+          novel: _novel,
           chapter: chapters[index],
           chapters: chapters,
         ),
@@ -551,11 +547,9 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     );
     if (mounted) {
       await ref
-          .read(chapterListProvider(widget.novel).notifier)
+          .read(chapterListProvider(_novel).notifier)
           .reloadLastReadChapter();
-      await ref
-          .read(chapterListProvider(widget.novel).notifier)
-          .refreshCacheStatus();
+      await ref.read(chapterListProvider(_novel).notifier).refreshCacheStatus();
     }
   }
 
@@ -587,7 +581,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     ChapterListState state,
     ChapterList notifier,
   ) {
-    final isCustomNovel = widget.novel.url.startsWith('custom://');
+    final isCustomNovel = _novel.url.startsWith('custom://');
     return PopupMenuButton<String>(
       onSelected: (value) {
         switch (value) {
@@ -661,13 +655,16 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   Future<void> _editTitleOnBookPage() async {
     await NovelEditDialog.show(
       context: context,
-      originalTitle: widget.novel.title,
+      originalTitle: _novel.title,
       onConfirm: (newTitle) async {
         try {
           await ref
               .read(bookshelfMutationProvider.notifier)
-              .updateTitle(widget.novel.url, newTitle);
-          if (mounted) ToastUtils.showSuccess('书名修改成功', context: context);
+              .updateTitle(_novel.url, newTitle);
+          if (mounted) {
+            setState(() => _novel = _novel.copyWith(title: newTitle));
+            ToastUtils.showSuccess('书名修改成功', context: context);
+          }
         } catch (e, stackTrace) {
           if (!mounted) return;
           ErrorHelper.showErrorWithLog(
@@ -710,8 +707,11 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
           await ref.read(mediaProxyProvider).upload(bytes, MediaKind.image);
       await ref
           .read(bookshelfMutationProvider.notifier)
-          .updateCoverMediaId(widget.novel.url, mediaId);
-      if (mounted) ToastUtils.showSuccess('封面已设置', context: context);
+          .updateCoverMediaId(_novel.url, mediaId);
+      if (mounted) {
+        setState(() => _novel = _novel.copyWith(coverMediaId: mediaId));
+        ToastUtils.showSuccess('封面已设置', context: context);
+      }
     } catch (e, stackTrace) {
       if (!mounted) return;
       ErrorHelper.showErrorWithLog(
@@ -760,7 +760,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   /// 番外目录页跳回宿主小说的目录页
   Future<void> _goBackToMainNovel() async {
-    final anchorUrl = widget.novel.anchorNovelUrl;
+    final anchorUrl = _novel.anchorNovelUrl;
     if (anchorUrl == null) return;
     try {
       final mainNovel =
@@ -783,9 +783,9 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   /// 解析番外的锚点章标题（AppBar 副标题用）；宿主章已删除时保持 null
   Future<void> _resolveAnchorChapterTitle() async {
-    final anchorNovelUrl = widget.novel.anchorNovelUrl;
-    final anchorChapterUrl = widget.novel.anchorChapterUrl;
-    if (!widget.novel.isSideStory ||
+    final anchorNovelUrl = _novel.anchorNovelUrl;
+    final anchorChapterUrl = _novel.anchorChapterUrl;
+    if (!_novel.isSideStory ||
         anchorNovelUrl == null ||
         anchorChapterUrl == null) {
       return;
@@ -808,25 +808,25 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   /// 切换书架状态（移出走统一级联 + 二次确认；加入走 toggleBookshelf）
   Future<void> _handleToggleBookshelf(ChapterList notifier) async {
-    final state = ref.read(chapterListProvider(widget.novel));
+    final state = ref.read(chapterListProvider(_novel));
     try {
       if (state.isInBookshelf) {
         final mutation = ref.read(bookshelfMutationProvider.notifier);
-        final boundGames = await mutation.boundGames(widget.novel);
+        final boundGames = await mutation.boundGames(_novel);
         if (!mounted) return;
         final confirmed = await ConfirmDialog.show(
           context,
           title: '移出书架',
           message: boundGames.isEmpty
-              ? '把《${widget.novel.title}》移出书架吗？\n已缓存的章节会保留，'
+              ? '把《${_novel.title}》移出书架吗？\n已缓存的章节会保留，'
                   '之后可重新添加。'
-              : '《${widget.novel.title}》被 ${boundGames.length} 个文字游戏绑定'
+              : '《${_novel.title}》被 ${boundGames.length} 个文字游戏绑定'
                   '（共享其角色卡），移除后将一并删除这些游戏及其剧情记录，'
                   '已缓存的章节会保留。\n确定移出吗？',
           confirmText: '移出书架',
         );
         if (confirmed != true) return;
-        await mutation.removeNovelCascade(widget.novel);
+        await mutation.removeNovelCascade(_novel);
         if (mounted) {
           ToastUtils.showInfo('已从书架移除');
           // 同步目录 state.isInBookshelf（作品页 ⋯ 菜单文案依赖）
@@ -878,7 +878,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => ReaderScreen(
-          novel: widget.novel,
+          novel: _novel,
           chapter: chapter,
           chapters: state.chapters,
         ),
@@ -888,14 +888,12 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     // 返回时重新加载上次阅读位置并跳转
     if (mounted) {
       await ref
-          .read(chapterListProvider(widget.novel).notifier)
+          .read(chapterListProvider(_novel).notifier)
           .reloadLastReadChapter();
       // 刷新章节缓存标记：阅读期间被缓存的章节需要更新 isCached
       // ReaderContentController 直接写入 chapter_cache 时不经过 PreloadService，
       // 因此返回时需主动从本地数据库重新读取最新状态
-      await ref
-          .read(chapterListProvider(widget.novel).notifier)
-          .refreshCacheStatus();
+      await ref.read(chapterListProvider(_novel).notifier).refreshCacheStatus();
       // 滚动到上次阅读位置
       _scrollToLastReadChapter();
     }
@@ -907,7 +905,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => SideStoryListScreen(
-          novel: widget.novel,
+          novel: _novel,
           anchorChapterUrl: chapter.url,
           anchorChapterTitle: chapter.title,
         ),
@@ -917,7 +915,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   /// 滚动到上次阅读章节
   void _scrollToLastReadChapter() {
-    final state = ref.read(chapterListProvider(widget.novel));
+    final state = ref.read(chapterListProvider(_novel));
     if (state.lastReadChapterIndex < 0 || state.chapters.isEmpty) {
       return;
     }
@@ -928,7 +926,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
     // 2. 如果目标页不是当前页，先跳转到目标页
     if (targetPage != state.currentPage) {
-      ref.read(chapterListProvider(widget.novel).notifier).goToPage(targetPage);
+      ref.read(chapterListProvider(_novel).notifier).goToPage(targetPage);
     }
 
     // 3. 延迟滚动，确保页面跳转和ListView重建完成
@@ -961,13 +959,13 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
   /// 显示插入章节对话框
   Future<void> _showInsertChapterDialog(int afterIndex) async {
-    final state = ref.read(chapterListProvider(widget.novel));
+    final state = ref.read(chapterListProvider(_novel));
 
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
         builder: (context) => InsertChapterScreen(
-          novel: widget.novel,
+          novel: _novel,
           afterIndex: afterIndex,
           chapters: state.chapters,
         ),
@@ -983,28 +981,30 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     try {
       // 走 ChapterMutationNotifier 收口：单事务 shift+insert + bump signal
       // 触发章节列表软刷新
-      await ref.read(chapterMutationProvider.notifier).createChapter(
-            novelUrl: widget.novel.url,
-            title: title,
-            content: content,
-            insertIndex: insertIndex,
-          );
+      final newId =
+          await ref.read(chapterMutationProvider.notifier).createChapter(
+                novelUrl: _novel.url,
+                title: title,
+                content: content,
+                insertIndex: insertIndex,
+              );
 
       // createChapter 已 bump signal 触发章节列表软刷新；这里主动 await 一次
       // softReload，保证随后读取的 state.chapters 已包含新章节（导航需要）
       if (mounted) {
-        await ref.read(chapterListProvider(widget.novel).notifier).softReload();
+        await ref.read(chapterListProvider(_novel).notifier).softReload();
       }
 
       if (mounted) {
-        final newState = ref.read(chapterListProvider(widget.novel));
+        final newState = ref.read(chapterListProvider(_novel));
 
-        // 查找刚插入的章节
+        // 优先按新行 id 定位，避免章节重名时打开旧章节。
         final insertedChapter = newState.chapters.firstWhere(
-          (c) => c.title == title,
+          (c) => c.id == newId,
           orElse: () => newState.chapters.isNotEmpty
-              ? newState.chapters[insertIndex]
-              : newState.chapters.last,
+              ? newState
+                  .chapters[insertIndex.clamp(0, newState.chapters.length - 1)]
+              : throw StateError('插入后章节列表为空'),
         );
 
         // 跳转到阅读页面
@@ -1012,7 +1012,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
           context,
           MaterialPageRoute(
             builder: (context) => ReaderScreen(
-              novel: widget.novel,
+              novel: _novel,
               chapter: insertedChapter,
               chapters: newState.chapters,
             ),
@@ -1033,9 +1033,9 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
   /// 直接重读数据库；书源小说的重抓走 headless WebView、耗时较长，
   /// 需先确认，取消则列表保持原样。
   Future<void> _refreshChaptersFromSource() async {
-    if (widget.novel.url.startsWith('custom://')) {
+    if (_novel.url.startsWith('custom://')) {
       await ref
-          .read(chapterListProvider(widget.novel).notifier)
+          .read(chapterListProvider(_novel).notifier)
           .refreshChapters(forceRefresh: true);
       return;
     }
@@ -1050,7 +1050,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
 
     if (confirmed == true && mounted) {
       await ref
-          .read(chapterListProvider(widget.novel).notifier)
+          .read(chapterListProvider(_novel).notifier)
           .refreshChapters(forceRefresh: true);
     }
   }
@@ -1063,7 +1063,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
     Chapter chapter,
     int index,
   ) async {
-    final state = ref.read(chapterListProvider(widget.novel));
+    final state = ref.read(chapterListProvider(_novel));
 
     final confirmed = await ConfirmDialog.show(
       context,
@@ -1092,7 +1092,7 @@ class _BookPageScreenState extends ConsumerState<BookPageScreen> {
       // 触发章节列表软刷新，无需手动 refreshChapters
       await ref
           .read(chapterMutationProvider.notifier)
-          .deleteChapter(widget.novel.url, chapter.url);
+          .deleteChapter(_novel.url, chapter.url);
 
       // 显示成功提示
       if (mounted) {

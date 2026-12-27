@@ -47,6 +47,84 @@ void main() {
     expect(find.textContaining('页面出错了'), findsNothing);
   });
 
+  testWidgets('进入编辑态只装载当前章，不残留多章拼接文本', (tester) async {
+    final scrollController = ScrollController();
+    final editController = TextEditingController();
+    addTearDown(scrollController.dispose);
+    addTearDown(editController.dispose);
+    final first = ReaderChapterSegment(
+      chapterUrl: 'chapter-1',
+      chapterTitle: '第一章',
+      paragraphs: const ['上一章正文甲。', '上一章正文乙。'],
+    );
+    final second = ReaderChapterSegment(
+      chapterUrl: 'chapter-2',
+      chapterTitle: '第二章',
+      paragraphs: const ['当前章正文。'],
+    );
+
+    Widget build({required bool edit}) => MaterialApp(
+          home: Scaffold(
+            body: ReaderContentView(
+              segments: edit ? [second] : [first, second],
+              blockStartKeys: const {},
+              fontSize: 18,
+              isEditMode: edit,
+              isAutoScrolling: false,
+              onContentChanged: (_, __) {},
+              scrollController: scrollController,
+              fullTextController: editController,
+              onPointerDown: () {},
+              onPointerUp: () {},
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(build(edit: false));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(build(edit: true));
+    await tester.pumpAndSettle();
+
+    expect(editController.text, '当前章正文。');
+    expect(editController.text, isNot(contains('上一章正文')));
+  });
+
+  testWidgets('外置编辑控制器同步保留 debounce 前最后一次输入', (tester) async {
+    final scrollController = ScrollController();
+    final editController = TextEditingController();
+    addTearDown(scrollController.dispose);
+    addTearDown(editController.dispose);
+    final segment = ReaderChapterSegment(
+      chapterUrl: 'chapter-1',
+      chapterTitle: '第一章',
+      paragraphs: const ['旧正文。'],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderContentView(
+            segments: [segment],
+            blockStartKeys: const {},
+            fontSize: 18,
+            isEditMode: true,
+            isAutoScrolling: false,
+            onContentChanged: (_, __) {},
+            scrollController: scrollController,
+            fullTextController: editController,
+            onPointerDown: () {},
+            onPointerUp: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '最后一次输入，尚未经过 300ms。');
+    // 不推进 300ms debounce：保存方直接读取外置控制器也必须拿到最新文本。
+    expect(editController.text, '最后一次输入，尚未经过 300ms。');
+  });
+
   testWidgets('真实 provider、滚动控制器和进度线切换编辑模式首帧无异常', (tester) async {
     final controller = ReaderScrollController();
     addTearDown(controller.dispose);

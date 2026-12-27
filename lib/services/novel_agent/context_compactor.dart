@@ -33,11 +33,10 @@ import 'package:novel_app/services/logger_service.dart';
 
 import '../dsl_engine/llm_provider.dart';
 
-/// 预剪枝改写记录：被改写的 tool result 在"压缩前 messages"中的索引 + 新 content
+/// 预剪枝改写记录：被改写的 tool result 在「压缩前 agent 消息」中的索引 + 新 content。
 ///
-/// 索引语义与 [CompactionResult.droppedAgentFromIndex] 一致（基于压缩前 messages）。
-/// ScenarioSession 收到 [CompactionEvent] 后，先 removeRange(0, cut)，
-/// 再对 index >= cut 的 entry 平移到 `index - cut` 写入 [ChatMessage.content]。
+/// agent 消息不包含运行时 system prompt；因此 compactor 内部含 system 的索引
+/// 会在返回前统一减 1。ScenarioSession 直接按该坐标裁剪/改写内存与 DB。
 typedef RewrittenEntry = ({int index, String newContent});
 
 /// 压缩配置
@@ -149,16 +148,18 @@ class CompactionResult {
 
   /// agent 内部 messages 中被丢弃的起始索引 [0, droppedAgentFromIndex)
   ///
-  /// = 压缩前的 splitIndex。ScenarioSession 据此：
-  /// 内存 removeRange(0, droppedAgentFromIndex) + DB 以内存为基准原子重写（replaceMessages）。
+  /// 已去掉运行时 system prompt 的 1 条偏移。ScenarioSession 据此直接
+  /// removeRange(0, droppedAgentFromIndex)，并以内存为基准原子重写 DB。
   final int droppedAgentFromIndex;
 
-  /// P1 预剪枝改写记录（基于压缩前 messages 索引）
+  /// 实际插入的压缩提示；仅发生消息裁剪时非空。只有预剪枝改写时为 null，
+  /// 避免重复插入 system prompt / 空压缩标记。
+  final String? compactionNote;
+
+  /// P1 预剪枝改写记录（基于压缩前 agent 消息索引）
   ///
-  /// 落在 `[0, droppedAgentFromIndex)` 区间内的 entry 会被整条丢弃，ScenarioSession
-  /// 无须同步；`>= droppedAgentFromIndex` 的 entry 需平移到
-  /// `index - cut + 1`（+1 为 ScenarioSession 插入的头部压缩提示）写入 content。
-  /// 空列表表示未发生改写（预剪枝关闭或无 tool result 可改）。
+  /// 落在 `[0, droppedAgentFromIndex)` 区间内的 entry 会被整条丢弃；其余 entry
+  /// 在裁剪后平移到 `index - cut + 1`（+1 为头部压缩提示）。cut=0 时索引不变。
   final List<RewrittenEntry> rewrittenContent;
 
   const CompactionResult({
@@ -169,6 +170,7 @@ class CompactionResult {
     required this.keptMessageCount,
     required this.droppedMessageCount,
     required this.droppedAgentFromIndex,
+    this.compactionNote,
     this.rewrittenContent = const [],
   });
 
@@ -229,53 +231,59 @@ class ContextCompactor {
 
     // 3. 统计：原字符数在压缩提示之前就能算（messages 是入参，未变化）
     final originalChars = _estimateTotalChars(messages);
-    final droppedCount = splitIndex;
+    // messages[0] 是运行时 system prompt，不属于 ScenarioSession 的 agent
+    // 历史。对外裁剪/改写坐标必须去掉这 1 条偏移。
+    final agentSplitIndex = splitIndex > 0 ? splitIndex - 1 : 0;
+    final droppedCount = agentSplitIndex;
     final keptCount = pruned.messages.length - splitIndex;
-
-    // 4. 构造完整 compacted 列表（含占位压缩提示），用于测 compactedChars
-    //    占位值不影响最终长度差异（KV 数值宽度小于 20 字符，误差可忽略），
-    //    真实 KV 字段在第 5 步用最终 compactedChars/removedChars 覆写。
-    final compacted = <ChatMessage>[
-      // system prompt 始终保留
-      ChatMessage(role: 'system', content: systemPrompt),
-      // 压缩提示（告知 LLM 上下文已被压缩）— 含 KV 前缀供解析器还原
-      ChatMessage(
-        role: 'system',
-        content: _buildCompactionNote(
-          droppedCount: droppedCount,
-          keptCount: keptCount,
-          removedChars: 0, // 占位：先用占位值构造，下面用最终值覆写
-          originalChars: originalChars,
-          compactedChars: 0, // 占位
-          rewrittenCount: pruned.rewrittenContent.length,
-        ),
-      ),
-      // 保留尾部消息（splitIndex 已保证 tool_call/tool 配对完整）
-      ...pruned.messages.sublist(splitIndex),
+    final agentRewrites = [
+      for (final entry in pruned.rewrittenContent)
+        (index: entry.index - 1, newContent: entry.newContent),
     ];
+
+    // 4. 构造 compacted 列表。只有真正裁剪 agent 历史时才插入压缩提示；
+    //    仅预剪枝时直接使用剪枝后的原消息，避免重复 system prompt。
+    final bool hasTrim = agentSplitIndex > 0;
+    final List<ChatMessage> compacted = hasTrim
+        ? <ChatMessage>[
+            ChatMessage(role: 'system', content: systemPrompt),
+            ChatMessage(
+              role: 'system',
+              content: _buildCompactionNote(
+                droppedCount: droppedCount,
+                keptCount: keptCount,
+                removedChars: 0,
+                originalChars: originalChars,
+                compactedChars: 0,
+                rewrittenCount: agentRewrites.length,
+              ),
+            ),
+            ...pruned.messages.sublist(splitIndex),
+          ]
+        : List<ChatMessage>.of(pruned.messages);
 
     final compactedChars = _estimateTotalChars(compacted);
     final removedChars = originalChars - compactedChars;
-
-    // 5. 用真实统计覆写压缩提示内容（KV 字段精确）
-    compacted[1] = ChatMessage(
-      role: 'system',
-      content: _buildCompactionNote(
+    String? compactionNote;
+    if (hasTrim) {
+      // 5. 用真实统计覆写压缩提示内容（KV 字段精确）
+      compactionNote = _buildCompactionNote(
         droppedCount: droppedCount,
         keptCount: keptCount,
         removedChars: removedChars,
         originalChars: originalChars,
         compactedChars: compactedChars,
-        rewrittenCount: pruned.rewrittenContent.length,
-      ),
-    );
+        rewrittenCount: agentRewrites.length,
+      );
+      compacted[1] = ChatMessage(role: 'system', content: compactionNote);
+    }
 
     LoggerService.instance.i(
       '上下文压缩完成: $originalChars→$compactedChars 字 '
       '(释放 ${originalChars - compactedChars} 字, '
       '保留 $keptCount 条, 丢弃 $droppedCount 条, '
-      '预剪枝改写 ${pruned.rewrittenContent.length} 条, '
-      'droppedAgentFromIndex=$splitIndex)',
+      '预剪枝改写 ${agentRewrites.length} 条, '
+      'droppedAgentFromIndex=$agentSplitIndex)',
       category: LogCategory.ai,
       tags: ['agent', 'compaction', 'complete'],
     );
@@ -287,8 +295,9 @@ class ContextCompactor {
       compactedChars: compactedChars,
       keptMessageCount: keptCount,
       droppedMessageCount: droppedCount,
-      droppedAgentFromIndex: splitIndex,
-      rewrittenContent: pruned.rewrittenContent,
+      droppedAgentFromIndex: agentSplitIndex,
+      compactionNote: compactionNote,
+      rewrittenContent: agentRewrites,
     );
   }
 
@@ -553,8 +562,11 @@ class ContextCompactor {
   ///
   /// 只对 content.length > [CompactorConfig.dedupThresholdChars] 的消息参与去重。
   /// 算法：两遍扫描——第一遍记录每个 MD5 的最后出现索引；第二遍替换非最后索引。
-  ({List<ChatMessage> messages, List<RewrittenEntry> entries, Set<int> rewrittenIndexes})
-      _dedupOldToolResults(
+  ({
+    List<ChatMessage> messages,
+    List<RewrittenEntry> entries,
+    Set<int> rewrittenIndexes
+  }) _dedupOldToolResults(
     List<ChatMessage> messages,
     int protectEnd,
     Map<String, String> callIdToToolName,
@@ -588,8 +600,7 @@ class ContextCompactor {
       // 重复：替换为 dup 标记（指向最后一条）
       final toolName = callIdToToolName[m.toolCallId ?? ''] ?? 'unknown';
       final md5Short = md5.substring(0, 6);
-      final newContent =
-          jsonEncode('[$toolName dup of $lastIdx#$md5Short]');
+      final newContent = jsonEncode('[$toolName dup of $lastIdx#$md5Short]');
       entries.add((index: i, newContent: newContent));
       rewrittenIndexes.add(i);
       result[i] = ChatMessage(
@@ -600,7 +611,11 @@ class ContextCompactor {
         toolCalls: m.toolCalls,
       );
     }
-    return (messages: result, entries: entries, rewrittenIndexes: rewrittenIndexes);
+    return (
+      messages: result,
+      entries: entries,
+      rewrittenIndexes: rewrittenIndexes
+    );
   }
 
   /// Pass 2：1-liner 改写（仅在 [0, protectEnd) 内对长 content 做摘要）
@@ -623,8 +638,7 @@ class ContextCompactor {
       if (m.role != 'tool' || m.content == null) continue;
       if (m.content!.length <= _config.longFieldChars) continue;
 
-      final toolName =
-          callIdToToolName[m.toolCallId ?? ''] ?? 'unknown';
+      final toolName = callIdToToolName[m.toolCallId ?? ''] ?? 'unknown';
       final newContent = _summarizeToolResult(toolName, m.content!);
       entries.add((index: i, newContent: newContent));
       result[i] = ChatMessage(

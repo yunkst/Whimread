@@ -79,8 +79,7 @@ class TextGamePlayState {
   /// 首回合失败后也保持扉页（错误横幅叠加显示，开始按钮兼作重试入口），
   /// 不能因 error 非空就掉进一片空白的剧情列表。
   /// 运行中不算扉页（运行状态条/幕后在推进，首回合内容收尾后一并出现）。
-  bool get isEmptyGame =>
-      !initializing && !agentRunning && transcript.isEmpty;
+  bool get isEmptyGame => !initializing && !agentRunning && transcript.isEmpty;
 
   TextGamePlayState copyWith({
     TextGame? game,
@@ -113,7 +112,6 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
   final int _gameId;
 
   ScenarioSession? _session;
-  String? _runId; // sessionId.toString()，过滤本局事件
   StreamSubscription<AgentEvent>? _eventSub;
   bool _disposed = false;
 
@@ -128,7 +126,8 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
   /// 自本条玩家输入以来已自动补选的次数（至多 1 次，防无限续跑）
   int _autoNudgeCount = 0;
 
-  TextGamePlayController(this._ref, this._gameId) : super(const TextGamePlayState()) {
+  TextGamePlayController(this._ref, this._gameId)
+      : super(const TextGamePlayState()) {
     _init();
   }
 
@@ -157,7 +156,6 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
     await notifier.switchSession(ScenarioIds.textGame, game.chatSessionId);
     if (_disposed) return;
     _session = notifier.get(ScenarioIds.textGame);
-    _runId = _session?.sessionId?.toString();
 
     // 台词头像映射（共享角色卡 avatarMediaId；新角色卡无头像不影响渲染）
     final avatars = await _loadAvatars(game);
@@ -167,10 +165,8 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
     // 订阅 GM 幕后事件（思维链 / 工具动作；本局 runId 打标过滤）。
     // 剧情内容不走事件流——回合产出经消息链在回合收尾时一次性进入
     // transcript（见 TextGamePlayState.transcript 文档）
-    _eventSub = _ref
-        .read(novelAgentServiceProvider)
-        .events
-        .listen(_handleAgentEvent);
+    _eventSub =
+        _ref.read(novelAgentServiceProvider).events.listen(_handleAgentEvent);
 
     _reproject();
   }
@@ -204,10 +200,11 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
   /// 剧情正文不在此流里——回合内容一次性展示（见 state.transcript）。
   void _handleAgentEvent(AgentEvent event) {
     if (_disposed) return;
+    final runId = _session?.activeRunId;
     if (event is RetryEvent) {
       // 回合级网络重试：失败轮作废，思维链/动作标签一并清掉
       // （重试后 GM 会从头重写本回合）
-      if (_runId != null && event.runId == _runId) {
+      if (runId != null && event.runId == runId) {
         state = state.copyWith(
           gmThinking: '',
           gmAction: null,
@@ -218,7 +215,7 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
     }
     // GM 幕后：思维链实时累积（"GM 思考"开关开启时渲染）
     if (event is ReasoningDeltaEvent) {
-      if (_runId != null && event.runId == _runId) {
+      if (runId != null && event.runId == runId) {
         state = state.copyWith(gmThinking: state.gmThinking + event.text);
       }
       return;
@@ -226,7 +223,7 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
     // GM 幕后：动作开始 → 用动作标签替换思维链（思维链先于动作流式到达，
     // 不清空会跨轮堆积成文字墙）
     if (event is ToolCallStartEvent) {
-      if (_runId != null && event.runId == _runId) {
+      if (runId != null && event.runId == runId) {
         // 思维链清空、动作标签替换（勿传 clearGmAction: true——copyWith 里
         // 它优先于 gmAction，会把刚设置的标签无条件置 null）
         state = state.copyWith(
@@ -264,8 +261,7 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
 
   void _reproject() {
     if (_disposed || state.game == null) return;
-    final chatState =
-        _ref.read(scenarioSessionsProvider)[ScenarioIds.textGame];
+    final chatState = _ref.read(scenarioSessionsProvider)[ScenarioIds.textGame];
     if (chatState == null) return;
 
     final transcript = projectGameTranscript(
@@ -400,8 +396,7 @@ class TextGamePlayController extends StateNotifier<TextGamePlayState> {
     // 回溯即新的决定起点：解除取消标记、重开补选额度
     _cancelRequested = false;
     _autoNudgeCount = 0;
-    final ok =
-        await session.rollbackToMessage(anchor, contentCallback: (_) {});
+    final ok = await session.rollbackToMessage(anchor, contentCallback: (_) {});
     _reproject();
     return ok;
   }

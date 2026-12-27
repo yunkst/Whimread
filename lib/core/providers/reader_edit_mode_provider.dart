@@ -13,6 +13,9 @@ class ReaderEditMode extends _$ReaderEditMode {
   /// 切换编辑模式
   void toggle() => state = !state;
 
+  /// 显式设置编辑模式（系统返回/页面退出时收口）。
+  void setEnabled(bool value) => state = value;
+
   /// 启用编辑模式
 
   /// 禁用编辑模式

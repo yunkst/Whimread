@@ -252,8 +252,7 @@ List<GameRollBranch> parseRollBranches(Object? raw) {
   if (raw is! List) return const [];
   final parsed = <(String, double)>[];
   for (final item in raw) {
-    final label =
-        (item is Map ? item['label'] : item)?.toString().trim() ?? '';
+    final label = (item is Map ? item['label'] : item)?.toString().trim() ?? '';
     if (label.isEmpty) continue;
     final rawWeight = item is Map ? item['weight'] : null;
     final weight = rawWeight == null
@@ -310,7 +309,10 @@ GameDiceRoll rollDiceRollSegment(
         return (selected: decoded['selected'] as String, error: null);
       }
       if (decoded.containsKey('error')) {
-        return (selected: null, error: decoded['message']?.toString() ?? '判定失败');
+        return (
+          selected: null,
+          error: decoded['message']?.toString() ?? '判定失败'
+        );
       }
     }
   } catch (_) {
@@ -343,9 +345,6 @@ bool isSkippableSystemText(String text) {
 bool isFailedToolCall(AgentToolCall call) =>
     call.status == AgentToolStatus.error ||
     call.status == AgentToolStatus.rejected;
-
-/// narrate/speak 是否属于"剧情正文"工具（与生图/骰子等工具卡区分）
-bool isStoryStreamTool(String name) => name == 'narrate' || name == 'speak';
 
 /// 回合收尾诊断（游玩页「自动补选」兜底的判定输入）
 ///
@@ -467,15 +466,15 @@ List<GameSegment> projectGameTranscript(
                 // 校验失败的调用没有真正演出（工具返回纠错提示等 GM 重调），
                 // 不进剧情流——否则失败版 + 重调成功版重复渲染
                 if (isFailedToolCall(call)) break;
-                final text =
-                    normalizeStoryText(call.arguments['text']?.toString() ?? '');
+                final text = normalizeStoryText(
+                    call.arguments['text']?.toString() ?? '');
                 if (text.trim().isNotEmpty) {
                   result.add(GameNarration(text.trim()));
                 }
               case 'speak':
                 if (isFailedToolCall(call)) break;
-                final text =
-                    normalizeStoryText(call.arguments['text']?.toString() ?? '');
+                final text = normalizeStoryText(
+                    call.arguments['text']?.toString() ?? '');
                 final character =
                     call.arguments['character']?.toString().trim() ?? '';
                 if (text.trim().isNotEmpty) {
@@ -490,8 +489,7 @@ List<GameSegment> projectGameTranscript(
                         ));
                 }
               case 'create_scene_image':
-                final prompt =
-                    call.arguments['prompt']?.toString() ?? '';
+                final prompt = call.arguments['prompt']?.toString() ?? '';
                 final completed = call.status != AgentToolStatus.running;
                 result.add(GameSceneImage(
                   toolCallId: call.id,

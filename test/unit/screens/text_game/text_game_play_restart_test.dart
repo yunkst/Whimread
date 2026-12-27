@@ -26,6 +26,8 @@ import 'package:novel_app/screens/text_game/text_game_play_controller.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
 import 'package:novel_app/utils/cancellation_token.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -61,9 +63,11 @@ class _FakeNovelAgentService implements NovelAgentService {
     String? runId,
   }) async {
     // 等一帧让 ScenarioSession 的事件监听先注册上
+    final effectiveRunId = runId ?? 'text-game-test-run';
     await Future<void>.delayed(Duration.zero);
-    _controller.add(TextDeltaEvent('旁白：故事开始了。'));
-    _controller.add(const AgentDoneEvent());
+    _controller
+        .add(EventTagger.tag(TextDeltaEvent('旁白：故事开始了。'), effectiveRunId));
+    _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
     await Future<void>.delayed(Duration.zero);
   }
 
@@ -74,8 +78,9 @@ class _FakeNovelAgentService implements NovelAgentService {
     required AgentScenarioContext scenarioContext,
     String? runId,
   }) async {
+    final effectiveRunId = runId ?? 'text-game-test-resume';
     await Future<void>.delayed(Duration.zero);
-    _controller.add(const AgentDoneEvent());
+    _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
   }
 
   @override
@@ -123,21 +128,21 @@ void main() {
     container = ProviderContainer(overrides: [
       databaseConnectionProvider
           .overrideWithValue(DatabaseConnection.forTesting(db)),
-      novelAgentServiceProvider
-          .overrideWith((ref) => _FakeNovelAgentService()),
+      novelAgentServiceProvider.overrideWith((ref) => _FakeNovelAgentService()),
     ]);
     gameRepo = container.read(textGameRepositoryProvider);
     sessionRepo = container.read(chatSessionRepositoryProvider);
 
-    final novelRepo = container.read(novelRepositoryProvider) as NovelRepository;
+    final novelRepo =
+        container.read(novelRepositoryProvider) as NovelRepository;
     await novelRepo.createNovel(
         title: '流云志', author: '佚名', backgroundSetting: '修仙世界，灵气衰竭');
     final novel = (await novelRepo.getNovelByUrl('流云志'))!;
     final charRepo = container.read(characterRepositoryProvider);
-    final npcId =
-        await charRepo.createCharacter(Character(novelUrl: novel.url, name: '林昭'));
-    final playerId =
-        await charRepo.createCharacter(Character(novelUrl: novel.url, name: '沈砚'));
+    final npcId = await charRepo
+        .createCharacter(Character(novelUrl: novel.url, name: '林昭'));
+    final playerId = await charRepo
+        .createCharacter(Character(novelUrl: novel.url, name: '沈砚'));
 
     final sessionId = await sessionRepo.createSession(ChatSession(
       scenarioId: ScenarioIds.textGame,
@@ -189,8 +194,7 @@ void main() {
 
     await controller.restartGame();
 
-    expect(controller.state.isEmptyGame, isTrue,
-        reason: '回到「开始游戏」前的扉页状态');
+    expect(controller.state.isEmptyGame, isTrue, reason: '回到「开始游戏」前的扉页状态');
     expect(controller.state.transcript, isEmpty);
     expect(await _waitDbMessagesEmpty(sessionRepo, game.chatSessionId), isTrue,
         reason: 'DB 里的剧情消息链一并清空');

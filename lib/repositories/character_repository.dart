@@ -47,7 +47,7 @@ class CharacterRepository extends BaseRepository
           final id = await txn.insert(
             'characters',
             character.toMap(),
-            conflictAlgorithm: ConflictAlgorithm.replace,
+            conflictAlgorithm: ConflictAlgorithm.abort,
           );
           await _insertRevision(
             character.copyWith(id: id),
@@ -156,8 +156,7 @@ class CharacterRepository extends BaseRepository
         );
         return affected;
       },
-      message: (e) =>
-          '更新角色失败: ${character.name} (id=${character.id}) - $e',
+      message: (e) => '更新角色失败: ${character.name} (id=${character.id}) - $e',
       category: LogCategory.character,
       tags: ['character', 'update', 'failed'],
     );
@@ -226,7 +225,6 @@ class CharacterRepository extends BaseRepository
     return null;
   }
 
-
   // ========== 角色图片管理 ==========
 
   /// 更新角色头像的媒体资源ID（图像/视频）
@@ -236,8 +234,7 @@ class CharacterRepository extends BaseRepository
   /// [sourceRef] 版本来源定位（如「角色详情页」）
   /// 返回受影响的行数
   @override
-  Future<int> updateCharacterAvatarMediaId(
-      int characterId, String? mediaId,
+  Future<int> updateCharacterAvatarMediaId(int characterId, String? mediaId,
       {String? sourceRef}) async {
     final db = await database;
     // 头像变更与版本快照同事务（同 updateCharacter 的原子性标准）

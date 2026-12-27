@@ -41,7 +41,8 @@ void main() {
     String name = '默认模型',
     String description = '擅长通用场景',
     List<String> tags = const ['通用'],
-    ImageModelBackendType backendType = ImageModelBackendType.localDreamEmbedded,
+    ImageModelBackendType backendType =
+        ImageModelBackendType.localDreamEmbedded,
     String filePath = '/data/models/x.gguf',
     int fileSize = 1000,
     int sortOrder = 0,
@@ -155,6 +156,14 @@ void main() {
       final b = await repo.getById(idB);
       expect(a!.isDefault, false);
       expect(b!.isDefault, true);
+      expect((await repo.getAll()).where((m) => m.isDefault).length, 1);
+    });
+
+    test('save 直接设置 isDefault 也只保留一个默认', () async {
+      final idA = await repo.save(mk(name: 'A', isDefault: true));
+      final idB = await repo.save(mk(name: 'B', isDefault: true));
+      expect((await repo.getById(idA))!.isDefault, isFalse);
+      expect((await repo.getById(idB))!.isDefault, isTrue);
       expect((await repo.getAll()).where((m) => m.isDefault).length, 1);
     });
 

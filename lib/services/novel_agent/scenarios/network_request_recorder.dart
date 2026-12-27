@@ -98,7 +98,7 @@ class NetworkRequestRecorder {
     final record = NetworkRequestRecord(
       index: _nextIndex++,
       method: method ?? 'GET',
-      url: url,
+      url: _redactUrl(url, parsed),
       queryParams: parsed,
       requestHeaders: truncatedHeaders,
       isForMainFrame: isForMainFrame,
@@ -184,6 +184,22 @@ class NetworkRequestRecorder {
       return params;
     } catch (_) {
       return const {};
+    }
+  }
+
+  /// 用脱敏后的 query 重建 URL，并剥离 userInfo。query_params 与 url 必须
+  /// 使用同一份脱敏结果，避免敏感值从 url 字段泄漏到 LLM/持久化会话。
+  String _redactUrl(String url, Map<String, String> redactedParams) {
+    try {
+      final uri = Uri.parse(url);
+      return uri
+          .replace(
+            userInfo: '',
+            queryParameters: uri.hasQuery ? redactedParams : null,
+          )
+          .toString();
+    } catch (_) {
+      return '<invalid-url>';
     }
   }
 

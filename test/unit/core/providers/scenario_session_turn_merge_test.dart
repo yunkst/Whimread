@@ -20,6 +20,8 @@ import 'package:novel_app/models/agent_chat_message.dart';
 import 'package:novel_app/services/novel_agent/agent_event.dart';
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
 import 'package:novel_app/services/novel_agent/novel_agent_service.dart';
+import 'package:novel_app/services/novel_agent/subagent_state_projector.dart'
+    show EventTagger;
 import 'package:novel_app/utils/cancellation_token.dart';
 
 /// 脚本化 fake：sendMessage 时按脚本依次 emit 事件（脚本尾部自动补 AgentDone）
@@ -38,7 +40,8 @@ class ScriptedAgentService implements NovelAgentService {
   bool get isRunning => _runningByScenario.values.any((v) => v);
 
   @override
-  bool isRunningFor(String scenarioId) => _runningByScenario[scenarioId] == true;
+  bool isRunningFor(String scenarioId) =>
+      _runningByScenario[scenarioId] == true;
 
   @override
   CancellationToken? tokenFor(String scenarioId) => null;
@@ -66,10 +69,10 @@ class ScriptedAgentService implements NovelAgentService {
       // 等一帧让 ScenarioSession 的 listen 先注册上
       await Future<void>.delayed(Duration.zero);
       for (final e in script) {
-        _controller.add(e);
+        _controller.add(EventTagger.tag(e, runId!));
         await Future<void>.delayed(Duration.zero);
       }
-      _controller.add(const AgentDoneEvent());
+      _controller.add(EventTagger.tag(const AgentDoneEvent(), runId!));
       await Future<void>.delayed(Duration.zero);
     } finally {
       _runningByScenario.remove(scenarioId);
@@ -95,10 +98,10 @@ class ScriptedAgentService implements NovelAgentService {
     try {
       await Future<void>.delayed(Duration.zero);
       for (final e in scripts.isEmpty ? <AgentEvent>[] : scripts.removeAt(0)) {
-        _controller.add(e);
+        _controller.add(EventTagger.tag(e, runId!));
         await Future<void>.delayed(Duration.zero);
       }
-      _controller.add(const AgentDoneEvent());
+      _controller.add(EventTagger.tag(const AgentDoneEvent(), runId!));
       await Future<void>.delayed(Duration.zero);
     } finally {
       _runningByScenario.remove(scenarioId);
@@ -138,12 +141,10 @@ class ScriptedAgentService implements NovelAgentService {
 List<AgentEvent> multiRoundTurn(String tag) => [
       TextDeltaEvent('文本1$tag'),
       ToolCallStartEvent('read_chapter', const {}, 'c1_$tag'),
-      ToolCallEndEvent('read_chapter', 'c1_$tag', '章节内容',
-          fullResult: '章节内容'),
+      ToolCallEndEvent('read_chapter', 'c1_$tag', '章节内容', fullResult: '章节内容'),
       TextDeltaEvent('文本2$tag'),
       ToolCallStartEvent('create_chapter', const {}, 'c2_$tag'),
-      ToolCallEndEvent('create_chapter', 'c2_$tag', '已创建',
-          fullResult: '已创建'),
+      ToolCallEndEvent('create_chapter', 'c2_$tag', '已创建', fullResult: '已创建'),
       TextDeltaEvent('文本3$tag'),
     ];
 
@@ -164,8 +165,9 @@ void main() {
 
   group('多轮工具回合合并为一个气泡', () {
     test('回合结束后 5 段内容（文本/工具交替）合并为一条 assistant 消息', () async {
-      final session =
-          container.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
       service.scripts.add(multiRoundTurn('A'));
 
       await session.sendMessage(content: '写第一章');
@@ -190,17 +192,18 @@ void main() {
     });
 
     test('合并后的 segments 形状与回合流式时一致', () async {
-      final session =
-          container.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
       service.scripts.add(multiRoundTurn('B'));
       await session.sendMessage(content: '写第一章');
 
       // 回合进行中：streamingSegments 就是流式时序
-      final session2 =
-          container.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session2 = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
 
-      expect(session2.state.streamingSegments, isEmpty,
-          reason: '回合已结束，流式段已清空');
+      expect(session2.state.streamingSegments, isEmpty, reason: '回合已结束，流式段已清空');
 
       // 终态消息的 segments 形状应与流式 [text, tool, text, tool, text] 一致
       final shape = session2.state.messages[1].segments
@@ -210,8 +213,9 @@ void main() {
     });
 
     test('第二个回合作为 user 边界，渲染成独立的第二个 assistant 气泡', () async {
-      final session =
-          container.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
       service.scripts
         ..add(multiRoundTurn('X'))
         ..add(multiRoundTurn('Y'));
@@ -232,8 +236,9 @@ void main() {
     });
 
     test('合并后回滚到第二个 user 仍定位正确（UI 索引按回合组计数）', () async {
-      final session =
-          container.read(scenarioSessionsProvider.notifier).get(ScenarioIds.writing);
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
       service.scripts
         ..add(multiRoundTurn('X'))
         ..add(multiRoundTurn('Y'));
@@ -258,8 +263,7 @@ void main() {
       expect(remaining[0].role, AgentChatRole.user);
       expect(remaining[0].content, '第一问');
       expect(remaining[1].role, AgentChatRole.assistant);
-      expect(remaining[1].segments, hasLength(5),
-          reason: '第一回合的 5 段内容应完整保留');
+      expect(remaining[1].segments, hasLength(5), reason: '第一回合的 5 段内容应完整保留');
     });
   });
 }

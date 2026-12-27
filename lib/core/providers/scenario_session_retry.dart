@@ -31,6 +31,7 @@ mixin ScenarioSessionRetry {
   void _notifyStateChanged();
   void _notifyStateError(String message);
   Future<void> _resumeAgentRun();
+  Future<AgentScenarioContext> _buildScenarioContext();
   // 消息链单元（ScenarioSessionMessageChain）的具体成员——重试 select_novel /
   // create_novel / create_side_story 成功后同步会话状态，与正常
   // ToolCallEndEvent 路径一致。
@@ -194,8 +195,8 @@ mixin ScenarioSessionRetry {
     if (persisted == null) return;
 
     // 阶段三：重建执行（含"重试工具"日志 + 重跑 + 截断 + 同步 _currentNovel）
-    final newResultStr =
-        await _reexecuteRetryTool(toolName, located.toolArgs, toolCallId, toolIdx);
+    final newResultStr = await _reexecuteRetryTool(
+        toolName, located.toolArgs, toolCallId, toolIdx);
     if (newResultStr == null) return;
 
     // 阶段四：三处更新（内存真理源 / UI / DB）
@@ -240,7 +241,8 @@ mixin ScenarioSessionRetry {
   ///
   /// 返回 repo（阶段四落库复用同一实例）+ messageId；会话记录与内存不一致
   /// （toolIdx 越界）时提示并返回 null。
-  Future<({ChatSessionRepository repo, int? messageId})?> _resolveRetryMessageId(
+  Future<({ChatSessionRepository repo, int? messageId})?>
+      _resolveRetryMessageId(
     int sid,
     int toolIdx,
   ) async {
@@ -272,7 +274,9 @@ mixin ScenarioSessionRetry {
       tags: ['session', 'retry_tool', scenarioId, toolName],
     );
     try {
-      final scenario = WritingScenario(_ref);
+      final context = await _buildScenarioContext();
+      final scenario =
+          await AgentScenarioFactory(_ref).build(scenarioId, context);
       String rawResult;
       try {
         rawResult = await scenario.executeTool(
@@ -284,13 +288,23 @@ mixin ScenarioSessionRetry {
         await scenario.cleanup();
       }
 
-      // 截断为 formatted.llm（与 AgentLoop._executeSingleTool 落库路径一致）
-      Map<String, dynamic> result;
+      // 纯文本工具（章节正文）保持原样；JSON 错误绝不覆盖原本成功的 tool
+      // 消息。其它工具结果仍按 AgentLoop 同款截断/格式化。
+      Map<String, dynamic>? decoded;
       try {
-        result = jsonDecode(rawResult) as Map<String, dynamic>;
+        final value = jsonDecode(rawResult);
+        if (value is Map<String, dynamic>) decoded = value;
       } catch (_) {
-        result = {'raw': rawResult};
+        // 纯文本或损坏 JSON：按原路径处理。
       }
+      if (decoded?['error'] != null) {
+        _notifyStateError('重试失败: ${decoded!['message'] ?? decoded['error']}');
+        return null;
+      }
+      if (toolName == 'read_chapter_content' && decoded == null) {
+        return rawResult;
+      }
+      final result = decoded ?? <String, dynamic>{'raw': rawResult};
       final formatted = ToolResultFormatter(maxChars: 50000).format(result);
 
       if (toolName == 'select_novel' || toolName == 'create_novel') {
@@ -357,5 +371,4 @@ mixin ScenarioSessionRetry {
       }));
     }
   }
-
 }

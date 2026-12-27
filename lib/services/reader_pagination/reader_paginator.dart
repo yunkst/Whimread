@@ -117,18 +117,18 @@ abstract final class ReaderPaginator {
       if (remaining.isEmpty) continue;
       int offset = 0;
       while (remaining.isNotEmpty) {
-        final double sliceHeight =
-            _textHeight(remaining, input) + slicePadV;
+        final double sliceHeight = _textHeight(remaining, input) + slicePadV;
         if (used + sliceHeight <= height) {
           current.add(ReaderPageSlice(
-              paragraphIndex: i, start: offset, end: offset + remaining.length));
+              paragraphIndex: i,
+              start: offset,
+              end: offset + remaining.length));
           used += sliceHeight;
           break;
         }
         final double availForText = height - used - slicePadV;
-        final int lines = availForText > 0
-            ? (availForText / lineHeightPx).floor()
-            : 0;
+        final int lines =
+            availForText > 0 ? (availForText / lineHeightPx).floor() : 0;
         final bool canSplit = availForText >= minSplitPx && lines >= 1;
         if (!canSplit && current.isNotEmpty) {
           // 剩余空间不足最小行数：整段去下页（当前页已推进，不会死循环）
@@ -140,8 +140,7 @@ abstract final class ReaderPaginator {
         // 生成空页（小视口+大 textScaler 下会卡死 UI isolate）。
         final int budgetLines = lines >= 1 ? lines : 1;
         final int cut = _offsetForLines(remaining, budgetLines, input);
-        final int safeCut =
-            _safeCut(remaining, cut > 0 ? cut : 1);
+        final int safeCut = _safeCut(remaining, cut > 0 ? cut : 1);
         current.add(ReaderPageSlice(
             paragraphIndex: i, start: offset, end: offset + safeCut));
         pushPage();
@@ -298,16 +297,4 @@ List<ReaderPageLayout> paginateChapter({
     textScaler: textScaler,
     contentSize: contentSize,
   ));
-}
-
-/// 小工具：在页列表里按值找切片（测试与标注定位用）
-extension ReaderPageLayoutX on List<ReaderPageLayout> {
-  ReaderPageSlice? firstSliceOf(int paragraphIndex) {
-    for (final ReaderPageLayout page in this) {
-      for (final ReaderPageSlice slice in page.slices) {
-        if (slice.paragraphIndex == paragraphIndex) return slice;
-      }
-    }
-    return null;
-  }
 }

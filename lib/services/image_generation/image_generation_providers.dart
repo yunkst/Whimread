@@ -10,7 +10,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/providers/database_providers.dart' show databaseConnectionProvider;
 import '../../models/image_model.dart';
 import '../media/media_proxy.dart';
 import '../local_dream_embedded/engine_manager.dart';
@@ -47,11 +46,10 @@ final localDreamReadinessProvider =
   return (binary: binary, qnn: qnn);
 });
 
-final localDreamEmbeddedBackendProvider = Provider<LocalDreamEmbeddedBackend>(
-    (ref) {
-  final dbConn = ref.watch(databaseConnectionProvider);
+final localDreamEmbeddedBackendProvider =
+    Provider<LocalDreamEmbeddedBackend>((ref) {
   return LocalDreamEmbeddedBackend(
-    mediaProxy: MediaProxy(dbConn: dbConn),
+    mediaProxy: ref.watch(mediaProxyProvider),
     engineManager: ref.watch(localDreamEmbeddedEngineManagerProvider),
   );
 });
@@ -68,12 +66,12 @@ final imageGenerationBackendsProvider =
 /// 按 backendType 取出对应后端（family）
 ///
 /// backendType 不识别时（历史残留行）回退到嵌入式引擎（唯一实现）
-final imageGenerationBackendByTypeProvider = Provider.family<
-    ImageGenerationBackend, ImageModelBackendType>((ref, type) {
+final imageGenerationBackendByTypeProvider =
+    Provider.family<ImageGenerationBackend, ImageModelBackendType>((ref, type) {
   final backends = ref.watch(imageGenerationBackendsProvider);
   return backends[type] ?? ref.watch(localDreamEmbeddedBackendProvider);
 });
 
 /// 生图统一提交门面（模型选取 + 请求构造 + 错误码映射）
-final imageGenerationServiceProvider = Provider<ImageGenerationService>(
-    (ref) => ImageGenerationService(ref));
+final imageGenerationServiceProvider =
+    Provider<ImageGenerationService>((ref) => ImageGenerationService(ref));

@@ -5,6 +5,7 @@ import '../models/chapter.dart';
 import '../models/chapter_version.dart';
 import '../models/search_result.dart';
 import '../services/logger_service.dart';
+import '../utils/custom_id_generator.dart';
 import 'base_repository.dart';
 import '../core/interfaces/repositories/i_chapter_repository.dart';
 import '../core/interfaces/repositories/i_chapter_version_repository.dart';
@@ -172,31 +173,69 @@ class ChapterRepository extends BaseRepository
     );
   }
 
-
   /// 缓存章节内容
   @override
-  Future<int> cacheChapter(
-      String novelUrl, Chapter chapter, String content) {
+  Future<int> cacheChapter(String novelUrl, Chapter chapter, String content) {
     return guard(
       'chapter.cacheChapter',
       () async {
         final db = await database;
-        final result = await db.insert(
-          'chapter_cache',
-          {
-            'novelUrl': novelUrl,
-            'chapterUrl': chapter.url,
-            'title': chapter.title,
-            'content': content,
-            'chapterIndex': chapter.chapterIndex,
-            'cachedAt': DateTime.now().millisecondsSinceEpoch,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-
-        _addCachedInMemory(chapter.url);
-
-        return result;
+        return db.transaction<int>((txn) async {
+          final oldRows = await txn.query(
+            'chapter_cache',
+            columns: ['id', 'content'],
+            where: 'chapterUrl = ?',
+            whereArgs: [chapter.url],
+            limit: 1,
+          );
+          final int result;
+          if (oldRows.isEmpty) {
+            result = await txn.insert(
+              'chapter_cache',
+              {
+                'novelUrl': novelUrl,
+                'chapterUrl': chapter.url,
+                'title': chapter.title,
+                'content': content,
+                'chapterIndex': chapter.chapterIndex,
+                'cachedAt': DateTime.now().millisecondsSinceEpoch,
+              },
+            );
+          } else {
+            final oldContent = oldRows.first['content'] as String?;
+            if (oldContent != null &&
+                oldContent.isNotEmpty &&
+                oldContent != content) {
+              await _versionRepo.saveVersion(
+                ChapterVersion(
+                  chapterUrl: chapter.url,
+                  content: oldContent,
+                  source: 'refresh',
+                  createdAt: DateTime.now().millisecondsSinceEpoch,
+                  contentLength: oldContent.length,
+                ),
+                executor: txn,
+              );
+              await _versionRepo.evictOldestVersions(chapter.url,
+                  maxCount: 5, executor: txn);
+            }
+            result = oldRows.first['id'] as int;
+            await txn.update(
+              'chapter_cache',
+              {
+                'novelUrl': novelUrl,
+                'title': chapter.title,
+                'content': content,
+                'chapterIndex': chapter.chapterIndex,
+                'cachedAt': DateTime.now().millisecondsSinceEpoch,
+              },
+              where: 'id = ?',
+              whereArgs: [result],
+            );
+          }
+          _addCachedInMemory(chapter.url);
+          return result;
+        });
       },
       message: (e) => '缓存章节内容失败: ${chapter.title} - $e',
       category: LogCategory.database,
@@ -336,20 +375,39 @@ class ChapterRepository extends BaseRepository
       String novelUrl, List<Chapter> chapters) async {
     final db = await database;
 
-    // 批量 upsert：单 batch 一次 commit，避免逐章串行落盘
-    final batch = db.batch();
-    for (var i = 0; i < chapters.length; i++) {
-      // 优先使用章节自身的 chapterIndex，否则使用列表顺序
-      final chapterIndex = chapters[i].chapterIndex ?? i;
-      batch.rawInsert('''
-        INSERT INTO novel_chapters (novelUrl, chapterUrl, title, chapterIndex, isUserInserted)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(novelUrl, chapterUrl) DO UPDATE SET
-          title = excluded.title,
-          chapterIndex = excluded.chapterIndex
-      ''', [novelUrl, chapters[i].url, chapters[i].title, chapterIndex, chapters[i].isUserInserted ? 1 : 0]);
-    }
-    await batch.commit(noResult: true);
+    // Android 7–9 自带 SQLite 低于 3.24，不支持 UPSERT。改用事务内
+    // SELECT + UPDATE/INSERT，兼容 minSdk 24 并保持批量导入原子性。
+    await db.transaction((txn) async {
+      for (var i = 0; i < chapters.length; i++) {
+        final chapterIndex = chapters[i].chapterIndex ?? i;
+        final existing = await txn.query(
+          'novel_chapters',
+          columns: ['id'],
+          where: 'novelUrl = ? AND chapterUrl = ?',
+          whereArgs: [novelUrl, chapters[i].url],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('novel_chapters', {
+            'novelUrl': novelUrl,
+            'chapterUrl': chapters[i].url,
+            'title': chapters[i].title,
+            'chapterIndex': chapterIndex,
+            'isUserInserted': chapters[i].isUserInserted ? 1 : 0,
+          });
+        } else {
+          await txn.update(
+            'novel_chapters',
+            {
+              'title': chapters[i].title,
+              'chapterIndex': chapterIndex,
+            },
+            where: 'id = ?',
+            whereArgs: [existing.first['id']],
+          );
+        }
+      }
+    });
 
     await _reorderChapters(novelUrl);
     LoggerService.instance.i(
@@ -450,7 +508,6 @@ class ChapterRepository extends BaseRepository
     await batch.commit(noResult: true);
   }
 
-
   /// 将章节URL添加到内存缓存（LRU淘汰策略）
   ///
   /// 使用 LinkedHashSet 实现 LRU：
@@ -498,13 +555,11 @@ class ChapterRepository extends BaseRepository
           whereArgs: [novelUrl, chapterUrl],
         );
       },
-      message: (e) =>
-          '标记已读失败: novelUrl=$novelUrl chapterUrl=$chapterUrl - $e',
+      message: (e) => '标记已读失败: novelUrl=$novelUrl chapterUrl=$chapterUrl - $e',
       category: LogCategory.database,
       tags: ['chapter', 'mark_read', 'failed'],
     );
   }
-
 
   /// 获取小说的总章节数
   ///
@@ -708,8 +763,8 @@ class ChapterRepository extends BaseRepository
           var snippet = '';
           var rebased = matchPositions;
           if (matchPositions.isNotEmpty) {
-            windowStart = (minStart - _kSearchSnippetPadding)
-                .clamp(0, content.length);
+            windowStart =
+                (minStart - _kSearchSnippetPadding).clamp(0, content.length);
             final windowEnd =
                 (maxEnd + _kSearchSnippetPadding).clamp(0, content.length);
             snippet = content.substring(windowStart, windowEnd);
@@ -783,8 +838,7 @@ class ChapterRepository extends BaseRepository
           result.isNotEmpty ? (result.first['maxIndex'] as int? ?? 0) : 0;
     }
 
-    final chapterUrl =
-        'custom://chapter/${DateTime.now().millisecondsSinceEpoch}';
+    final chapterUrl = CustomIdGenerator.next('custom://chapter/');
 
     late final int ncId;
     await guard(
@@ -832,8 +886,7 @@ class ChapterRepository extends BaseRepository
           );
         });
       },
-      message: (e) =>
-          '事务创建自定义章节失败: novelUrl=$novelUrl title=$title - $e',
+      message: (e) => '事务创建自定义章节失败: novelUrl=$novelUrl title=$title - $e',
       category: LogCategory.database,
       tags: ['chapter', 'custom', 'create_with_shift', 'failed'],
     );
@@ -854,8 +907,7 @@ class ChapterRepository extends BaseRepository
   /// 「delete + getCachedNovelChapters + cacheNovelChapters(remaining)」
   /// 三步非原子的缺陷。
   @override
-  Future<void> deleteChapterAndReindex(
-      String novelUrl, String chapterUrl) {
+  Future<void> deleteChapterAndReindex(String novelUrl, String chapterUrl) {
     return guard(
       'chapter.deleteChapterAndReindex',
       () async {

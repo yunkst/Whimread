@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 ///
 /// 统一空状态视觉规范：80 号图标（alpha 0.25）+ headlineSmall 标题 +
 /// bodyMedium 描述（可选）+ 可选 CTA 按钮。
-///
-/// 范本参考：[EmptyBookshelfView]。
 class EmptyStateView extends StatelessWidget {
   const EmptyStateView({
     super.key,

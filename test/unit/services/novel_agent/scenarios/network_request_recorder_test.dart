@@ -34,14 +34,15 @@ void main() {
     final snap = r.snapshot(limit: 100);
     expect(snap['total'], 3);
     final reqs = (snap['requests'] as List).cast<Map<String, dynamic>>();
-    expect(reqs.first['url'], 'https://x.com/1');  // index 0 已被淘汰
+    expect(reqs.first['url'], 'https://x.com/1'); // index 0 已被淘汰
     expect(reqs.last['url'], 'https://x.com/3');
   });
 
   test('snapshot url_contains 过滤', () {
     final r = NetworkRequestRecorder();
     r.add(method: 'GET', url: 'https://x.com/api/chapter', headers: const {});
-    r.add(method: 'GET', url: 'https://x.com/static/main.js', headers: const {});
+    r.add(
+        method: 'GET', url: 'https://x.com/static/main.js', headers: const {});
     final snap = r.snapshot(urlContains: 'chapter', limit: 100);
     expect(snap['returned'], 1);
     expect(
@@ -64,9 +65,9 @@ void main() {
 
   test('snapshot since_index 过滤', () {
     final r = NetworkRequestRecorder();
-    r.add(method: 'GET', url: 'https://x.com/a', headers: const {});  // index 0
-    r.add(method: 'GET', url: 'https://x.com/b', headers: const {});  // index 1
-    r.add(method: 'GET', url: 'https://x.com/c', headers: const {});  // index 2
+    r.add(method: 'GET', url: 'https://x.com/a', headers: const {}); // index 0
+    r.add(method: 'GET', url: 'https://x.com/b', headers: const {}); // index 1
+    r.add(method: 'GET', url: 'https://x.com/c', headers: const {}); // index 2
     final snap = r.snapshot(sinceIndex: 0, limit: 100);
     final reqs = (snap['requests'] as List).cast<Map<String, dynamic>>();
     expect(reqs.length, 2);
@@ -122,7 +123,23 @@ void main() {
     final snap = r.snapshot(limit: 100);
     final qp = (((snap['requests'] as List).single
         as Map<String, dynamic>)['query_params']) as Map;
-    expect(qp['a'], '2');  // Uri.queryParameters 多值时取最后一个
+    expect(qp['a'], '2'); // Uri.queryParameters 多值时取最后一个
+  });
+
+  test('url 字段同步脱敏敏感 query 与 userInfo', () {
+    final r = NetworkRequestRecorder();
+    r.add(
+      method: 'GET',
+      url: 'https://user:pass@x.com/a?token=secret-token&sign=abc&page=2',
+      headers: const {},
+    );
+    final request = ((r.snapshot(limit: 100)['requests'] as List).single)
+        as Map<String, dynamic>;
+    expect(request['url'], isNot(contains('secret-token')));
+    expect(request['url'], isNot(contains('abc')));
+    expect(request['url'], isNot(contains('user:pass')));
+    expect(request['url'], contains('page=2'));
+    expect(request['url'], contains('%3Credacted%3E'));
   });
 
   test('clear 清空记录 + 重置 index', () {
@@ -134,7 +151,7 @@ void main() {
     expect(snap['total'], 1);
     expect(
       ((snap['requests'] as List).single as Map<String, dynamic>)['index'],
-      0,  // clear 后 index 从 0 重新计
+      0, // clear 后 index 从 0 重新计
     );
   });
 

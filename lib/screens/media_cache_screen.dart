@@ -15,7 +15,9 @@ import '../../core/theme/app_typography.dart';
 import '../../services/media/media_proxy.dart';
 import '../../services/media/media_store.dart';
 import '../../services/media/media_types.dart';
+import '../../services/logger_service.dart';
 import '../../utils/format_utils.dart';
+import '../../utils/toast_utils.dart';
 import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/media/media_view.dart';
 import 'media_preview_screen.dart';
@@ -61,8 +63,7 @@ class _MediaCacheScreenState extends ConsumerState<MediaCacheScreen> {
       _filter == null ? _all : _all.where((i) => i.kind == _filter).toList();
 
   Future<void> _deleteItem(MediaItem item) async {
-    final localOnlyWarn =
-        item.localOnly ? '\n\n该媒体是本地唯一副本，删除后不可恢复。' : '';
+    final localOnlyWarn = item.localOnly ? '\n\n该媒体是本地唯一副本，删除后不可恢复。' : '';
     final confirmed = await ConfirmDialog.show(
       context,
       title: '删除媒体',
@@ -84,19 +85,34 @@ class _MediaCacheScreenState extends ConsumerState<MediaCacheScreen> {
     }
   }
 
+  List<MediaItem> get _aiGenerated =>
+      _all.where((i) => i.source == MediaSource.aiGenerated).toList();
+
   Future<void> _clearAll() async {
+    final targets = _aiGenerated;
+    if (targets.isEmpty) return;
     final confirmed = await ConfirmDialog.show(
       context,
-      title: '清空媒体',
-      message: '将删除全部媒体（含本地唯一副本，删除后不可恢复）。是否继续？',
+      title: '清空 AI 媒体缓存',
+      message: '将删除全部 AI 生成图片（${targets.length} 项）。用户上传的本地唯一副本不会被删除。是否继续？',
       confirmText: '清空',
       isDangerous: true,
     );
     if (confirmed != true || !mounted) return;
-    for (final item in _all) {
-      await ref.read(mediaProxyProvider).delete(item.mediaId);
+    try {
+      for (final item in targets) {
+        await ref.read(mediaProxyProvider).delete(item.mediaId);
+      }
+    } catch (e, stackTrace) {
+      LoggerService.instance.w(
+        '清空 AI 媒体缓存失败: $e',
+        stackTrace: stackTrace.toString(),
+        category: LogCategory.database,
+        tags: ['media_cache', 'clear_ai', 'failed'],
+      );
+      if (mounted) ToastUtils.showError('清理失败，请重试', context: context);
     }
-    _refresh();
+    if (mounted) await _refresh();
   }
 
   @override
@@ -140,10 +156,10 @@ class _MediaCacheScreenState extends ConsumerState<MediaCacheScreen> {
                         ),
                       ),
                       TextButton.icon(
-                        onPressed: _all.isEmpty ? null : _clearAll,
+                        onPressed: _aiGenerated.isEmpty ? null : _clearAll,
                         icon: const Icon(Icons.cleaning_services_outlined,
                             size: 18),
-                        label: const Text('清空全部'),
+                        label: const Text('清空 AI 缓存'),
                       ),
                     ],
                   ),
