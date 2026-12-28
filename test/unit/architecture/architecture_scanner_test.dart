@@ -89,5 +89,29 @@ void main() {
         4,
       );
     });
+
+    test('resolveRelative 保留 POSIX 绝对路径的根斜杠（Linux CI 回归）', () {
+      // CI 的临时目录是 /tmp/...：首段 split 后是空串，根斜杠曾被丢弃导致
+      // part 文件归并不上（Windows 盘符路径首段 'C:' 非空，本地测不出来）。
+      expect(
+        ArchitectureScanner.resolveRelative(
+            '/tmp/architecture_scanner_x/lib/foo.dart', 'foo_part.dart'),
+        '/tmp/architecture_scanner_x/lib/foo_part.dart',
+      );
+      expect(
+        ArchitectureScanner.resolveRelative(
+            '/tmp/architecture_scanner_x/lib/foo.dart', '../share/b.dart'),
+        '/tmp/architecture_scanner_x/share/b.dart',
+      );
+      // 相对路径与 Windows 风格行为不变
+      expect(
+        ArchitectureScanner.resolveRelative('lib/foo.dart', 'bar.dart'),
+        'lib/bar.dart',
+      );
+      expect(
+        ArchitectureScanner.resolveRelative(r'C:\repo\lib\foo.dart', 'x.dart'),
+        'C:/repo/lib/x.dart',
+      );
+    });
   });
 }

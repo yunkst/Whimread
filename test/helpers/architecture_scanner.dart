@@ -31,6 +31,9 @@ class ArchitectureScanner {
   static String resolveRelative(String fromFile, String target) {
     final normalized = normalizePath(fromFile);
     final dir = normalized.substring(0, normalized.lastIndexOf('/') + 1);
+    // POSIX 绝对路径以 '/' 开头：split('/') 产生的首空段若被当垃圾丢弃，
+    // 根斜杠就丢了（Windows 盘符路径首段 'C:' 非空不受影响，Linux CI 才炸）。
+    final isAbsolute = dir.startsWith('/');
     final parts = <String>[];
     for (final part in '$dir$target'.split('/')) {
       if (part.isEmpty || part == '.') continue;
@@ -40,7 +43,7 @@ class ArchitectureScanner {
         parts.add(part);
       }
     }
-    return parts.join('/');
+    return (isAbsolute ? '/' : '') + parts.join('/');
   }
 
   /// 去除注释但保留字符串内容，避免 URL 中的 `//` 被当成注释。
