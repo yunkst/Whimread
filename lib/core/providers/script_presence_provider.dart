@@ -42,13 +42,6 @@ class ScriptPresenceNotifier extends Notifier<Map<String, bool>> {
     if (state[domain] == hasCachedChapterListJs) return;
     state = {...state, domain: hasCachedChapterListJs};
   }
-
-  /// 清除某域名的缓存（脚本被删除/重新生成时可调用，强制下次重新查库）
-  void invalidateDomain(String domain) {
-    if (!state.containsKey(domain)) return;
-    final next = {...state}..remove(domain);
-    state = next;
-  }
 }
 
 /// 查询函数类型：domain → 该域名是否有 chapter_list_js 缓存脚本

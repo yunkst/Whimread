@@ -11,11 +11,20 @@ import '../../core/providers/reading_context_providers.dart';
 import '../../models/paragraph_annotation.dart';
 import '../../repositories/agent_memory_repository.dart';
 import '../dsl_engine/llm_provider.dart' show ChatMessage;
+import '../../utils/cancellation_token.dart';
 import '../logger_service.dart';
 
 // 导出 ChatMessage：AgentScenario 接口方法签名依赖它，
 // 所有场景实现（implements AgentScenario）需可见。
 export '../dsl_engine/llm_provider.dart' show ChatMessage;
+
+/// 启动阶段收到取消；调用方应静默结束而不是展示为 Agent 故障。
+class AgentRunCancelledException implements Exception {
+  const AgentRunCancelledException();
+
+  @override
+  String toString() => 'Agent run cancelled';
+}
 
 /// Agent 场景上下文（动态参数，由调用方提供）
 class AgentScenarioContext {
@@ -32,6 +41,10 @@ class AgentScenarioContext {
 
   /// 当前页面 URL（webview_extract 场景使用）
   final String? currentUrl;
+
+  /// 本次运行的取消令牌。由 ScenarioSession 在启动前创建，贯穿场景构建、
+  /// WebView 初始化、LLM 启动和工具确认；独立调用方可留空。
+  final CancellationToken? cancellationToken;
 
   /// 是否使用 Headless WebView 模式（webview_extract 场景专用）
   ///
@@ -80,6 +93,7 @@ class AgentScenarioContext {
     this.readingContext,
     this.webviewController,
     this.currentUrl,
+    this.cancellationToken,
     this.useHeadlessWebView = false,
     this.currentNovelId,
     this.currentNovelTitle,
@@ -475,11 +489,12 @@ class MemoryPatchResult {
     required this.allMemories,
   });
 
-  factory MemoryPatchResult.ok(String message) =>
-      MemoryPatchResult._(success: true, message: message, allMemories: const []);
+  factory MemoryPatchResult.ok(String message) => MemoryPatchResult._(
+      success: true, message: message, allMemories: const []);
 
   factory MemoryPatchResult.error(String message, List<String> allMemories) =>
-      MemoryPatchResult._(success: false, message: message, allMemories: allMemories);
+      MemoryPatchResult._(
+          success: false, message: message, allMemories: allMemories);
 }
 
 /// patch_memory 工具定义（OpenAI Function Calling schema）
@@ -496,8 +511,7 @@ const Map<String, dynamic> patchMemoryToolDefinition = {
   'type': 'function',
   'function': {
     'name': 'patch_memory',
-    'description':
-        '修改/添加/删除当前场景的经验记忆。\n'
+    'description': '修改/添加/删除当前场景的经验记忆。\n'
         '记忆会持久化到本地数据库，并在下次对话的 system prompt 中以编号列表出现。\n'
         '记忆列表见 system prompt 末尾的「## 经验记忆」段，每条形如 `[1] 内容`。\n'
         '使用场景：\n'
@@ -522,12 +536,11 @@ const Map<String, dynamic> patchMemoryToolDefinition = {
           'type': 'integer',
           'description':
               '要替换/删除的记忆编号（1-based，来自 system prompt「## 经验记忆」段的 [N] 标记）。'
-              '省略或传 0 表示新增。',
+                  '省略或传 0 表示新增。',
         },
         'newText': {
           'type': 'string',
-          'description':
-              '新记忆内容。为空或省略表示删除（此时 index 必填）。',
+          'description': '新记忆内容。为空或省略表示删除（此时 index 必填）。',
         },
       },
       'required': <String>[],

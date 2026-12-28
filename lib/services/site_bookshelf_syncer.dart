@@ -50,7 +50,7 @@ class SiteBookshelfSyncer {
   /// （www/手机域、详情页 vs 章节目录页），归一化也未必相等。
   /// 返回 true 时该条计为 alreadyExists 并跳过，不新增。
   /// [addNovel] 把单本小说加入书架（调用方应走 BookshelfMutationNotifier
-  /// 以触发 invalidate(bookshelfNovelsProvider)）。entry 自带封面槽位
+  /// 以触发书架查询 family 刷新）。entry 自带封面槽位
   /// （cover_url）时随 Novel 一并写入。
   /// [backfillCover] 可选：已存在条目的封面回填 (novelUrl, coverUrl)。
   /// 仅当该条已存在**且**自带非空封面时调用；调用方自行处理"已存 URL

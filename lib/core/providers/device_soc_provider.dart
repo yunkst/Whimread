@@ -40,8 +40,6 @@ class DeviceSocInfo {
     required this.socModel,
     required this.npuSuffix,
   });
-
-  bool get hasNpu => npuSuffix != null;
 }
 
 /// 与 MainActivity 的 DEVICE_CHANNEL 对接（见 MainActivity#readSocInfo）
@@ -57,8 +55,8 @@ String? _normalizeSoc(Object? raw) {
 
 Future<String?> _socModelFromNative() async {
   try {
-    final payload = await _deviceChannel
-        .invokeMethod<Map<Object?, Object?>>('socInfo');
+    final payload =
+        await _deviceChannel.invokeMethod<Map<Object?, Object?>>('socInfo');
     return _normalizeSoc(payload?['socModel']);
   } on MissingPluginException {
     return null; // 非 Android / 测试环境，不算异常
@@ -123,8 +121,7 @@ final deviceSocProvider = FutureProvider<DeviceSocInfo>((ref) async {
       androidVersion: '-',
       sdkInt: 0,
       socModel: nativeSoc,
-      npuSuffix:
-          nativeSoc == null ? null : chipsetSuffixForSoc(nativeSoc),
+      npuSuffix: nativeSoc == null ? null : chipsetSuffixForSoc(nativeSoc),
     );
     LoggerService.instance.w(
       '设备信息读取失败，仅按原生 SoC 判定 NPU：socModel=${result.socModel ?? "无"}',

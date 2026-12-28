@@ -151,30 +151,9 @@ class ScenarioSessionsNotifier
     return _sessions[scenarioId];
   }
 
-  /// 获取所有活跃 session 的 scenarioId
-  List<String> get activeSessionIds => _sessions.keys.toList();
-
-  /// 是否有指定场景的 session
-  bool hasSession(String scenarioId) => _sessions.containsKey(scenarioId);
-
   /// 是否有指定场景正在运行
   bool isRunning(String scenarioId) {
     return _sessions[scenarioId]?.isRunning ?? false;
-  }
-
-  /// 销毁指定场景的 session
-  void disposeSession(String scenarioId) {
-    final session = _sessions.remove(scenarioId);
-    if (session != null) {
-      session.dispose();
-      _accessOrder.remove(scenarioId);
-      state = <String, AgentChatState>{...state}..remove(scenarioId);
-      LoggerService.instance.i(
-        'ScenarioSessions 销毁 session: $scenarioId',
-        category: LogCategory.ai,
-        tags: ['sessions', 'dispose', scenarioId],
-      );
-    }
   }
 
   /// 销毁所有 session

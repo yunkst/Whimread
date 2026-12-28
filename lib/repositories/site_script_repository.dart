@@ -107,6 +107,44 @@ class SiteScriptRepository extends BaseRepository {
     );
   }
 
+  /// WebView 提取场景使用的只读原始行查询。
+  Future<bool> hasAnyScript(String domain) {
+    return guard('site_script.hasAnyScript', () async {
+      final db = await database;
+      final rows = await db.query(
+        'site_scripts',
+        columns: ['id'],
+        where: 'domain = ?',
+        whereArgs: [domain],
+        limit: 1,
+      );
+      return rows.isNotEmpty;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> queryByDomain(String domain) {
+    return guard('site_script.queryByDomain', () async {
+      final db = await database;
+      return db.query(
+        'site_scripts',
+        where: 'domain = ?',
+        whereArgs: [domain],
+        orderBy: 'last_used_at DESC',
+      );
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listRecent({int limit = 20}) {
+    return guard('site_script.listRecent', () async {
+      final db = await database;
+      return db.query(
+        'site_scripts',
+        orderBy: 'last_used_at DESC',
+        limit: limit,
+      );
+    });
+  }
+
   /// 按 ID 查询
   Future<SiteScript?> getById(String id) {
     return guard(
@@ -297,85 +335,85 @@ class SiteScriptRepository extends BaseRepository {
         // 各自 INSERT 产生重复行。闭包内 db 影子化为事务执行器。
         return db.transaction<({bool success, String? id, String? reason})>(
             (txn) async {
-        final db = txn;
-        final existing = await db.query(
-          'site_scripts',
-          where: 'domain = ?',
-          whereArgs: [domain],
-          orderBy: 'last_used_at DESC',
-          limit: 1,
-        );
-
-        if (existing.isEmpty) {
-          // 首次保存：INSERT 一条新记录，本次列写脚本 + ocr，其余列填空串占位。
-          // 其余类型由后续 save_script 调同样的方法补齐，无需前置工具。
-          final insertId = _newScriptId();
-          await db.insert('site_scripts', {
-            'id': insertId,
-            'domain': domain,
-            'url_pattern': '',
-            'chapter_list_js':
-                scriptType == 'chapter_list' ? scriptJs : '',
-            'chapter_content_js':
-                scriptType == 'chapter_content' ? scriptJs : '',
-            'bookshelf_js': scriptType == 'bookshelf' ? scriptJs : '',
-            'chapter_list_ocr': scriptType == 'chapter_list' ? (ocr ? 1 : 0) : 0,
-            'chapter_content_ocr':
-                scriptType == 'chapter_content' ? (ocr ? 1 : 0) : 0,
-            'sample_url': testUrl ?? '',
-            'display_name': effectiveDisplayName ?? '',
-            'preferred_mode': preferredMode ?? 0,
-            'created_at': now,
-            'last_used_at': now,
-            'use_count': 0,
-            'verified': 0,
-          });
-          LoggerService.instance.i(
-            'updateScriptPart (insert): domain=$domain type=$scriptType ocr=$ocr id=$insertId',
-            category: LogCategory.database,
-            tags: ['site_script', 'update_part', 'insert'],
+          final db = txn;
+          final existing = await db.query(
+            'site_scripts',
+            where: 'domain = ?',
+            whereArgs: [domain],
+            orderBy: 'last_used_at DESC',
+            limit: 1,
           );
-          return (success: true, id: insertId, reason: null);
-        }
 
-        // 已存在：UPDATE 对应列（+ 对应 ocr 列，bookshelf 除外）+ last_used_at，
-        // verified 重置为 0。
-        final id = existing.first['id'] as String;
-        final Map<String, Object?> updateValues = switch (scriptType) {
-          'chapter_list' => {
-              'chapter_list_js': scriptJs,
-              'chapter_list_ocr': ocr ? 1 : 0,
-            },
-          'chapter_content' => {
-              'chapter_content_js': scriptJs,
-              'chapter_content_ocr': ocr ? 1 : 0,
-            },
-          // bookshelf：无 ocr 列，只写脚本
-          _ => {'bookshelf_js': scriptJs},
-        };
-        updateValues['last_used_at'] = DateTime.now().millisecondsSinceEpoch;
-        updateValues['verified'] = 0;
-        if (testUrl != null) updateValues['sample_url'] = testUrl;
-        // 显示名仅在实际提供时覆盖，分次保存互不清空
-        if (effectiveDisplayName != null) {
-          updateValues['display_name'] = effectiveDisplayName;
-        }
-        // 创作模式仅在实际提供时覆盖
-        if (preferredMode != null) {
-          updateValues['preferred_mode'] = preferredMode;
-        }
-        await db.update(
-          'site_scripts',
-          updateValues,
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-        LoggerService.instance.i(
-          'updateScriptPart (update): domain=$domain type=$scriptType ocr=$ocr id=$id',
-          category: LogCategory.database,
-          tags: ['site_script', 'update_part', 'update'],
-        );
-        return (success: true, id: id, reason: null);
+          if (existing.isEmpty) {
+            // 首次保存：INSERT 一条新记录，本次列写脚本 + ocr，其余列填空串占位。
+            // 其余类型由后续 save_script 调同样的方法补齐，无需前置工具。
+            final insertId = _newScriptId();
+            await db.insert('site_scripts', {
+              'id': insertId,
+              'domain': domain,
+              'url_pattern': '',
+              'chapter_list_js': scriptType == 'chapter_list' ? scriptJs : '',
+              'chapter_content_js':
+                  scriptType == 'chapter_content' ? scriptJs : '',
+              'bookshelf_js': scriptType == 'bookshelf' ? scriptJs : '',
+              'chapter_list_ocr':
+                  scriptType == 'chapter_list' ? (ocr ? 1 : 0) : 0,
+              'chapter_content_ocr':
+                  scriptType == 'chapter_content' ? (ocr ? 1 : 0) : 0,
+              'sample_url': testUrl ?? '',
+              'display_name': effectiveDisplayName ?? '',
+              'preferred_mode': preferredMode ?? 0,
+              'created_at': now,
+              'last_used_at': now,
+              'use_count': 0,
+              'verified': 0,
+            });
+            LoggerService.instance.i(
+              'updateScriptPart (insert): domain=$domain type=$scriptType ocr=$ocr id=$insertId',
+              category: LogCategory.database,
+              tags: ['site_script', 'update_part', 'insert'],
+            );
+            return (success: true, id: insertId, reason: null);
+          }
+
+          // 已存在：UPDATE 对应列（+ 对应 ocr 列，bookshelf 除外）+ last_used_at，
+          // verified 重置为 0。
+          final id = existing.first['id'] as String;
+          final Map<String, Object?> updateValues = switch (scriptType) {
+            'chapter_list' => {
+                'chapter_list_js': scriptJs,
+                'chapter_list_ocr': ocr ? 1 : 0,
+              },
+            'chapter_content' => {
+                'chapter_content_js': scriptJs,
+                'chapter_content_ocr': ocr ? 1 : 0,
+              },
+            // bookshelf：无 ocr 列，只写脚本
+            _ => {'bookshelf_js': scriptJs},
+          };
+          updateValues['last_used_at'] = DateTime.now().millisecondsSinceEpoch;
+          updateValues['verified'] = 0;
+          if (testUrl != null) updateValues['sample_url'] = testUrl;
+          // 显示名仅在实际提供时覆盖，分次保存互不清空
+          if (effectiveDisplayName != null) {
+            updateValues['display_name'] = effectiveDisplayName;
+          }
+          // 创作模式仅在实际提供时覆盖
+          if (preferredMode != null) {
+            updateValues['preferred_mode'] = preferredMode;
+          }
+          await db.update(
+            'site_scripts',
+            updateValues,
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+          LoggerService.instance.i(
+            'updateScriptPart (update): domain=$domain type=$scriptType ocr=$ocr id=$id',
+            category: LogCategory.database,
+            tags: ['site_script', 'update_part', 'update'],
+          );
+          return (success: true, id: id, reason: null);
         });
       },
       message: (e) => 'updateScriptPart 失败: domain=$domain - $e',

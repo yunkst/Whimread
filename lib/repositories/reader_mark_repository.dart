@@ -125,11 +125,44 @@ class ReaderMarkRepository extends BaseRepository
   Future<int> delete(int id) {
     return guard('reader_mark.delete', () async {
       final db = await database;
-      final affected = await db.delete(_table, where: 'id = ?', whereArgs: [id]);
+      final affected =
+          await db.delete(_table, where: 'id = ?', whereArgs: [id]);
       LoggerService.instance.d(
         '删除划词标注: id=$id affected=$affected',
         category: LogCategory.database,
         tags: ['reader_mark', 'delete'],
+      );
+      return affected;
+    });
+  }
+
+  @override
+  Future<int> deleteSnapshotForChapter(
+    String chapterUrl,
+    List<ReaderMark> snapshot, {
+    DatabaseExecutor? executor,
+  }) {
+    return guard('reader_mark.deleteSnapshotForChapter', () async {
+      final entries = snapshot.where((mark) => mark.id != null).toList();
+      if (entries.isEmpty) return 0;
+      final db = executor ?? await database;
+      final clauses = <String>[];
+      final args = <Object?>[chapterUrl];
+      for (final mark in entries) {
+        clauses.add('(id = ? AND updatedAt = ?)');
+        args.add(mark.id);
+        args.add(mark.updatedAt);
+      }
+      final affected = await db.delete(
+        _table,
+        where: 'chapterUrl = ? AND (${clauses.join(' OR ')})',
+        whereArgs: args,
+      );
+      LoggerService.instance.d(
+        '按快照条件删除章节划词标注: chapterUrl=$chapterUrl '
+        'snapshot=${entries.length} count=$affected',
+        category: LogCategory.database,
+        tags: ['reader_mark', 'delete_by_chapter_snapshot'],
       );
       return affected;
     });

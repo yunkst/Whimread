@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'preferences_service.dart';
+import '../utils/url_redactor.dart';
 
 /// 日志级别
 enum LogLevel {
@@ -337,13 +338,31 @@ class LoggerService {
       [String? stackTrace,
       LogCategory category = LogCategory.general,
       List<String> tags = const []]) {
+    final effectiveMessage = category == LogCategory.crawler
+        ? UrlRedactor.redactText(message)
+        : message;
+    final effectiveTags = List<String>.from(tags);
+    if (category == LogCategory.crawler &&
+        !effectiveTags.any((tag) => tag.startsWith('domain:'))) {
+      final urlMatch = RegExp(r'''https?://[^\s<>"'`]+''', caseSensitive: false)
+          .firstMatch(message);
+      final domainMatch =
+          RegExp(r'''\bdomain=([^\s,;]+)''').firstMatch(message);
+      final candidate = urlMatch?.group(0) ?? domainMatch?.group(1);
+      if (candidate != null) {
+        final normalized =
+            candidate.contains('://') ? candidate : 'https://$candidate';
+        final tag = UrlRedactor.domainTag(normalized);
+        if (tag != 'domain:') effectiveTags.add(tag);
+      }
+    }
     final entry = LogEntry(
       timestamp: DateTime.now(),
       level: level,
-      message: message,
+      message: effectiveMessage,
       stackTrace: stackTrace,
       category: category,
-      tags: tags,
+      tags: effectiveTags,
     );
 
     _logs.add(entry);

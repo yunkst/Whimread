@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/services/llm_logger/llm_logger.dart';
-import 'package:novel_app/services/llm_logger/llm_call_record.dart';
 
 import '../test_bootstrap.dart';
 
@@ -83,41 +82,6 @@ void main() {
       // 最新写入的应在最前
       expect(recent.first.id, 'order-2');
       expect(recent.last.id, 'order-0');
-    });
-  });
-
-  group('LlmCallRecord - previewText / durationText', () {
-    LlmCallRecord makeRecord({
-      String id = 'p-1',
-      int? durationMs = 1234,
-    }) {
-      return LlmCallRecord(
-        id: id,
-        timestamp: DateTime.utc(2026, 7, 2, 10, 0, 0),
-        endpoint: 'https://example.com/v1/chat/completions',
-        model: 'test-model',
-        isStreaming: false,
-        requestBody: '{"model":"test-model","messages":[{"role":"user",'
-            '"content":"hello world"}]}',
-        responseBody: '{"id":"resp-$id","usage":{"prompt_tokens":10,'
-            '"completion_tokens":20,"total_tokens":30}}',
-        durationMs: durationMs,
-        isSuccess: true,
-        promptTokens: 10,
-        completionTokens: 20,
-        totalTokens: 30,
-      );
-    }
-
-    test('previewText 提取最后一条 content', () {
-      // requestBody 最后一条 content 为 "hello world"
-      expect(makeRecord().previewText, contains('hello world'));
-    });
-
-    test('durationText 格式化毫秒与秒与空值', () {
-      expect(makeRecord(durationMs: 800).durationText, '800ms');
-      expect(makeRecord(durationMs: 1500).durationText, '1.5s');
-      expect(makeRecord(durationMs: null).durationText, '-');
     });
   });
 }

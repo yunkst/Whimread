@@ -105,9 +105,6 @@ class LocalDreamModelPackDownloader {
               receiveTimeout: const Duration(seconds: 60),
             ));
 
-  @visibleForTesting
-  bool hasActiveDownload(int modelId) => _cancelTokens.containsKey(modelId);
-
   void dispose() {
     _onChanged.close();
     _progressSamples.close();

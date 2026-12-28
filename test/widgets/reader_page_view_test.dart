@@ -1,5 +1,7 @@
 // ignore_for_file: lines_longer_than_80_chars
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,6 +31,16 @@ Widget _host({
   VoidCallback? onInitialAnchorApplied,
   ReaderPageViewController? controller,
   String chapterKey = 'ch-1',
+  bool? tapToTurnPages,
+  bool Function(int direction)? canRequestChapterBoundary,
+  ReaderBoundaryTarget? Function(int direction)? peekChapterBoundary,
+  Future<ReaderBoundaryTarget?> Function(int direction)? resolveChapterBoundary,
+  void Function(ReaderBoundaryTarget target, int pageIndex)?
+      onChapterBoundarySettled,
+  ValueChanged<int>? onChapterBoundaryEdge,
+  ValueChanged<ReaderPageLayoutMetrics>? onLayoutMetricsChanged,
+  int chapterIndex = 0,
+  int totalChapters = 1,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -49,6 +61,15 @@ Widget _host({
             onCenterTap: onCenterTap,
             onRequestNextChapter: onRequestNextChapter,
             onRequestPreviousChapter: onRequestPreviousChapter,
+            tapToTurnPages: tapToTurnPages,
+            canRequestChapterBoundary: canRequestChapterBoundary,
+            peekChapterBoundary: peekChapterBoundary,
+            resolveChapterBoundary: resolveChapterBoundary,
+            onChapterBoundarySettled: onChapterBoundarySettled,
+            onChapterBoundaryEdge: onChapterBoundaryEdge,
+            onLayoutMetricsChanged: onLayoutMetricsChanged,
+            chapterIndex: chapterIndex,
+            totalChapters: totalChapters,
             controller: controller,
           ),
         ),
@@ -141,6 +162,7 @@ void main() {
         chapterUrl: 'ch-1',
         paragraphIndex: 1,
         paragraphRatio: 0.5,
+        semanticVersion: null,
       ),
       controller: controller,
     ));
@@ -152,8 +174,9 @@ void main() {
     final anchor = controller.currentAnchor('ch-1');
     expect(anchor, isNotNull);
     expect(anchor!.paragraphIndex, 1);
-    // 锚点 = 当前页首位置（页粒度）：比率落在中点前后一页内
-    expect(anchor.paragraphRatio, inExclusiveRange(0.1, 0.55));
+    // 旧锚点按字符比例恢复；写回时迁移为当前垂直比例语义。
+    expect(anchor.semanticVersion, ReadingAnchor.currentSemanticVersion);
+    expect(anchor.paragraphRatio, closeTo(0.25, 0.05));
   });
 
   testWidgets('入场锚点晚于首帧到达：重排并恢复，不只记录标记', (tester) async {
@@ -174,6 +197,7 @@ void main() {
         chapterUrl: 'ch-1',
         paragraphIndex: 1,
         paragraphRatio: 0.5,
+        semanticVersion: null,
       ),
       onInitialAnchorApplied: () => applied++,
     ));
@@ -224,7 +248,8 @@ void main() {
         lineHeight: 2.0,
         letterSpacingEm: 0,
         indent: false,
-        pageMode: ReaderPageMode.none,
+        contentMode: ReaderContentMode.paged,
+        pageTurnAnimation: ReaderPageTurnAnimation.none,
       ),
       onPageSettled: (p) => settled = p,
     ));
@@ -511,5 +536,379 @@ void main() {
     // 间距 = pageInsets(20) + ParagraphWidget 内边距 8 = 28；双重应用会是 48。
     expect(textRect.left - pageRect.left, lessThan(40));
     expect(textRect.top - pageRect.top, lessThan(40));
+  });
+
+  ReaderBoundaryTarget nextTarget([List<String>? paragraphs]) =>
+      ReaderBoundaryTarget(
+        chapterKey: 'ch-2',
+        chapterIndex: 1,
+        rawParagraphs: paragraphs ?? const ['下一章首页正文。'],
+      );
+
+  test('三等分热区纯函数边界：1/3 与 2/3 归中间区，永不翻页', () {
+    expect(ReaderPageTapZones.zoneAt(0.0), ReaderTapZone.previous);
+    expect(ReaderPageTapZones.zoneAt(1 / 3 - 0.0001), ReaderTapZone.previous);
+    expect(ReaderPageTapZones.zoneAt(1 / 3), ReaderTapZone.menu);
+    expect(ReaderPageTapZones.zoneAt(0.5), ReaderTapZone.menu);
+    expect(ReaderPageTapZones.zoneAt(2 / 3), ReaderTapZone.menu);
+    expect(ReaderPageTapZones.zoneAt(2 / 3 + 0.0001), ReaderTapZone.next);
+  });
+
+  testWidgets('三等分热区组件边界：左/中/右 1/3 落点与翻页一致', (tester) async {
+    int centerTaps = 0;
+    final controller = ReaderPageViewController();
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      onCenterTap: () => centerTaps++,
+      controller: controller,
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 1);
+
+    await tapOrigin(tester, 99, 120);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 0);
+
+    // 100 = 1/3 边界 -> 中间菜单
+    await tapOrigin(tester, 100, 120);
+    await tester.pumpAndSettle();
+    expect(centerTaps, 1);
+    expect(controller.currentPage, 0);
+
+    // 200 = 2/3 边界 -> 中间菜单
+    await tapOrigin(tester, 200, 120);
+    await tester.pumpAndSettle();
+    expect(centerTaps, 2);
+    expect(controller.currentPage, 0);
+
+    await tapOrigin(tester, 201, 120);
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 1);
+  });
+
+  testWidgets('tapToTurnPages=false：点击任意位置只呼菜单，滑动仍可翻页', (tester) async {
+    int centerTaps = 0;
+    final controller = ReaderPageViewController();
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      settings: const ReaderDisplaySettings(
+        fontSize: 10,
+        lineHeight: 2.0,
+        letterSpacingEm: 0,
+        indent: false,
+        tapToTurnPages: false,
+      ),
+      onCenterTap: () => centerTaps++,
+      controller: controller,
+    ));
+    await tester.pumpAndSettle();
+    await tapOrigin(tester, 270, 120);
+    await tester.pumpAndSettle();
+    expect(centerTaps, 1);
+    expect(controller.currentPage, 0);
+
+    await tapOrigin(tester, 30, 120);
+    await tester.pumpAndSettle();
+    expect(centerTaps, 2);
+    expect(controller.currentPage, 0);
+
+    // 滑动翻页仍可用
+    final Offset dragOrigin =
+        tester.getTopLeft(find.byType(ReaderPageView)) + const Offset(250, 120);
+    final gesture = await tester.startGesture(dragOrigin);
+    await gesture.moveBy(const Offset(-60, 0),
+        timeStamp: const Duration(milliseconds: 60));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-120, 0),
+        timeStamp: const Duration(milliseconds: 100));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-120, 0),
+        timeStamp: const Duration(milliseconds: 140));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(controller.currentPage, 1);
+  });
+
+  testWidgets('章末点击跨章：下一章已就绪立即用翻页动画进入首页', (tester) async {
+    final controller = ReaderPageViewController();
+    int peekCalls = 0;
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      chapterIndex: 0,
+      totalChapters: 2,
+      canRequestChapterBoundary: (_) => true,
+      peekChapterBoundary: (direction) {
+        peekCalls++;
+        return direction > 0 ? nextTarget() : null;
+      },
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+
+    await tapOrigin(tester, 270, 120);
+    await tester.pump();
+    // 动画首帧：incoming（下一章首页）已进入舞台，尚未落定
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+    expect(find.textContaining('风'), findsOneWidget);
+    expect(settled, isEmpty);
+
+    // 动画期间连点：不跨多章、不重复触发
+    await tapOrigin(tester, 270, 120);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+
+    expect(peekCalls, 1);
+    expect(settled.length, 1);
+    expect(settled.single.target.chapterKey, 'ch-2');
+    expect(settled.single.page, 0);
+    expect(controller.currentPage, 0);
+    expect(controller.pageCount, 1);
+    expect(controller.currentAnchor('ch-2'), isNotNull);
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+    expect(find.textContaining('风'), findsNothing);
+    expect(find.text('2 / 2 章'), findsOneWidget);
+  });
+
+  testWidgets('章末点击跨章：未就绪保留当前页+加载指示，连点只触发一次', (tester) async {
+    final controller = ReaderPageViewController();
+    final completer = Completer<ReaderBoundaryTarget?>();
+    int resolveCalls = 0;
+    int centerTaps = 0;
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      chapterIndex: 0,
+      totalChapters: 2,
+      onCenterTap: () => centerTaps++,
+      canRequestChapterBoundary: (_) => true,
+      peekChapterBoundary: (_) => null,
+      resolveChapterBoundary: (direction) {
+        resolveCalls++;
+        return completer.future;
+      },
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+
+    await tapOrigin(tester, 270, 120);
+    await tester.pump();
+    expect(resolveCalls, 1);
+    expect(find.text('正在加载下一章…'), findsOneWidget);
+    expect(find.textContaining('风'), findsOneWidget);
+    expect(settled, isEmpty);
+
+    // 加载期间重复点击：手势锁定，不触发第二次加载/菜单
+    await tapOrigin(tester, 270, 120);
+    await tapOrigin(tester, 30, 120);
+    await tapOrigin(tester, 150, 120);
+    await tester.pump();
+    expect(resolveCalls, 1);
+    expect(centerTaps, 0);
+    expect(find.textContaining('风'), findsOneWidget);
+
+    completer.complete(nextTarget());
+    await tester.pumpAndSettle();
+    expect(resolveCalls, 1);
+    expect(settled.length, 1);
+    expect(settled.single.page, 0);
+    expect(find.text('正在加载下一章…'), findsNothing);
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+  });
+
+  testWidgets('章末跨章加载失败：停留原页+轻量重试，重试成功后进入下一章', (tester) async {
+    final controller = ReaderPageViewController();
+    int resolveCalls = 0;
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      chapterIndex: 0,
+      totalChapters: 2,
+      canRequestChapterBoundary: (_) => true,
+      peekChapterBoundary: (_) => null,
+      resolveChapterBoundary: (direction) async {
+        resolveCalls++;
+        if (resolveCalls == 1) throw StateError('network failed');
+        return nextTarget();
+      },
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+
+    await tapOrigin(tester, 270, 120);
+    await tester.pumpAndSettle();
+    expect(resolveCalls, 1);
+    expect(settled, isEmpty);
+    expect(find.text('下一章加载失败，点击重试'), findsOneWidget);
+    expect(find.textContaining('风'), findsOneWidget);
+
+    await tester.tap(find.text('下一章加载失败，点击重试'));
+    await tester.pumpAndSettle();
+    expect(resolveCalls, 2);
+    expect(settled.length, 1);
+    expect(settled.single.page, 0);
+    expect(find.text('下一章加载失败，点击重试'), findsNothing);
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+  });
+
+  testWidgets('章首反向跨章落上一章最后一页（已就绪动画过渡）', (tester) async {
+    final controller = ReaderPageViewController();
+    final prevTarget = ReaderBoundaryTarget(
+      chapterKey: 'ch-prev',
+      chapterIndex: 0,
+      rawParagraphs: ['上一章开头。', '雨' * 1000],
+    );
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: const ['当前章首页。'],
+      controller: controller,
+      chapterKey: 'ch-2',
+      chapterIndex: 1,
+      totalChapters: 2,
+      canRequestChapterBoundary: (direction) => direction < 0,
+      peekChapterBoundary: (direction) => direction < 0 ? prevTarget : null,
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+
+    await tapOrigin(tester, 30, 120);
+    await tester.pump();
+    expect(settled, isEmpty);
+    expect(find.textContaining('雨'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    expect(settled.length, 1);
+    expect(settled.single.target.chapterKey, 'ch-prev');
+    expect(settled.single.page, greaterThan(0));
+    expect(controller.currentPage, settled.single.page);
+    expect(controller.currentAnchor('ch-prev'), isNotNull);
+    expect(find.textContaining('雨'), findsOneWidget);
+    expect(find.text('1 / 2 章'), findsOneWidget);
+  });
+
+  testWidgets('全书边界（首章首页/末章末页）只提示不触发加载', (tester) async {
+    final controller = ReaderPageViewController();
+    final edges = <int>[];
+    int peekCalls = 0;
+    int resolveCalls = 0;
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      canRequestChapterBoundary: (_) => false,
+      peekChapterBoundary: (_) {
+        peekCalls++;
+        return null;
+      },
+      resolveChapterBoundary: (_) async {
+        resolveCalls++;
+        return null;
+      },
+      onChapterBoundaryEdge: edges.add,
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+    await tapOrigin(tester, 270, 120);
+    await tester.pumpAndSettle();
+    expect(edges, [1]);
+    expect(peekCalls, 0);
+    expect(resolveCalls, 0);
+    expect(find.textContaining('正在加载'), findsNothing);
+
+    controller.jumpToPage(0);
+    await tester.pumpAndSettle();
+    await tapOrigin(tester, 30, 120);
+    await tester.pumpAndSettle();
+    expect(edges, [1, -1]);
+    expect(resolveCalls, 0);
+  });
+
+  testWidgets('none 模式跨章：就绪即硬切到下一章首页', (tester) async {
+    final controller = ReaderPageViewController();
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      settings: const ReaderDisplaySettings(
+        fontSize: 10,
+        lineHeight: 2.0,
+        letterSpacingEm: 0,
+        indent: false,
+        contentMode: ReaderContentMode.paged,
+        pageTurnAnimation: ReaderPageTurnAnimation.none,
+      ),
+      controller: controller,
+      chapterIndex: 0,
+      totalChapters: 2,
+      canRequestChapterBoundary: (_) => true,
+      peekChapterBoundary: (direction) => direction > 0 ? nextTarget() : null,
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+
+    await tapOrigin(tester, 270, 120);
+    await tester.pump();
+    expect(settled.length, 1);
+    expect(settled.single.page, 0);
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+    expect(find.textContaining('风'), findsNothing);
+    expect(controller.currentPage, 0);
+    expect(find.text('2 / 2 章'), findsOneWidget);
+  });
+
+  testWidgets('章末左滑跨章：已就绪复用同一套拖拽/翻页动画进入下一章', (tester) async {
+    final controller = ReaderPageViewController();
+    final settled = <({ReaderBoundaryTarget target, int page})>[];
+    await tester.pumpWidget(_host(
+      paragraphs: chapters,
+      controller: controller,
+      chapterIndex: 0,
+      totalChapters: 2,
+      canRequestChapterBoundary: (_) => true,
+      peekChapterBoundary: (direction) => direction > 0 ? nextTarget() : null,
+      onChapterBoundarySettled: (target, page) =>
+          settled.add((target: target, page: page)),
+    ));
+    await tester.pumpAndSettle();
+    controller.jumpToPage(controller.pageCount - 1);
+    await tester.pumpAndSettle();
+
+    final Offset dragOrigin =
+        tester.getTopLeft(find.byType(ReaderPageView)) + const Offset(250, 120);
+    final gesture = await tester.startGesture(dragOrigin);
+    await gesture.moveBy(const Offset(-60, 0),
+        timeStamp: const Duration(milliseconds: 60));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-120, 0),
+        timeStamp: const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
+    await gesture.moveBy(const Offset(-120, 0),
+        timeStamp: const Duration(milliseconds: 140));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(settled.length, 1);
+    expect(settled.single.page, 0);
+    expect(find.textContaining('下一章首页正文'), findsOneWidget);
   });
 }

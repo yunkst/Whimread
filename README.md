@@ -82,11 +82,11 @@
 ## 下载与开始
 
 - **最新稳定版：[v3.3.0](https://github.com/yunkst/Whimread/releases/tag/v3.3.0)**，适合大多数用户。
-- **最新预览版：[v3.4.0-preview.3](https://github.com/yunkst/Whimread/releases/tag/v3.4.0-preview.3)**，用于提前体验新功能，可能包含未稳定改动。
+- **最新预览版：[v3.4.0-preview.6](https://github.com/yunkst/Whimread/releases/tag/v3.4.0-preview.6)**，用于提前体验新功能，可能包含未稳定改动。
 - 两个版本均提供 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三种 Android APK；现代手机通常选择 `arm64-v8a`。
 - 下载后按设备提示允许安装未知来源应用，选择与设备架构对应的 APK 安装即可。
 - 发布页提供 `SHA256SUMS.txt`，可据此校验下载文件。
-- 功能随版本演进；本地备份恢复是当前开发版新能力，稳定版与已发布的 preview.3 尚未包含。
+- 功能随版本演进；本地备份恢复已包含在当前 `preview.6` 源码中，稳定版尚未包含。
 
 **AI 费用说明：** 在「我的 → AI 供应商」中添加你自己的 OpenAI 兼容供应商与 API Key。Key 保存在本机安全存储，但 AI 请求会发往你所选择的供应商；是否收费、如何计费，由该供应商决定。
 
@@ -134,7 +134,7 @@ Whimread 是本地优先客户端，不是云同步产品。理解数据流向�
 <details>
 <summary>技术栈、构建与文档</summary>
 
-Whimread 使用 Flutter 3.35.x、Dart、Riverpod 与 SQLite，采用本地优先架构。当前源码版本为 `3.4.0-preview.3+177`，正式发布平台为 Android。章节获取通过 Headless WebView 与本地提取脚本完成；AI 层使用 OpenAI 兼容接口与 Agent 工具调用。
+Whimread 使用 Flutter 3.35.x、Dart、Riverpod 与 SQLite，采用本地优先架构。当前源码版本为 `3.4.0-preview.6+180`，正式发布平台为 Android。章节获取通过 Headless WebView 与本地提取脚本完成；AI 层使用 OpenAI 兼容接口与 Agent 工具调用。
 
 ```bash
 git clone https://github.com/yunkst/Whimread.git
@@ -147,9 +147,14 @@ flutter run
 常用校验：
 
 ```bash
-flutter analyze
-flutter test test/unit/ test/bug/
+flutter analyze --no-fatal-infos
+flutter test --no-pub --coverage test/unit/ test/bug/ test/widgets/ test/widget/ test/screens/
+./scripts/check_coverage.sh --no-test
 ```
+
+覆盖率阈值与 include/exclude 只配置在 `docs/coverage_config.yaml`；CI 在代码生成后
+执行 `git diff --exit-code` 校验生成文件新鲜度。测试目录与门禁说明见
+[`docs/TESTING.md`](docs/TESTING.md)。
 
 - [模块级说明](CLAUDE.md)
 - [开发者文档](docs/README.md)

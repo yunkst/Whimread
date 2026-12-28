@@ -28,7 +28,17 @@ class NovelUrlNormalizer {
   /// - scheme/host 小写、去默认端口（80/443）、去 fragment、去路径尾部 `/`
   /// - query 保留（个别站点用 query 区分页面，抹掉风险大于收益）
   /// - 解析失败 → 返回 trim 后的原文（保守：只做精确比较）
-  static String normalize(String url) {
+  static String normalize(String url) => _normalize(url, keepQuery: true);
+
+  /// 两个地址是否指向同一个页面文档。
+  ///
+  /// 在 [normalize] 基础上再忽略查询串：用于「提取期间页面是否被导航走」
+  /// 的判定——SPA 页面常在用户停留期间改写查询参数（埋点、来源标记），文档
+  /// 本身没变，按 [looselyEquals] 比较会把这种改写误判成跳转。
+  static bool sameDocument(String a, String b) =>
+      _normalize(a, keepQuery: false) == _normalize(b, keepQuery: false);
+
+  static String _normalize(String url, {required bool keepQuery}) {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return trimmed;
     if (trimmed.toLowerCase().startsWith(_originalPrefix)) return trimmed;
@@ -43,7 +53,8 @@ class NovelUrlNormalizer {
 
     final host = uri.host.toLowerCase();
     var port = uri.hasPort ? uri.port : 0;
-    if ((scheme == 'http' && port == 80) || (scheme == 'https' && port == 443)) {
+    if ((scheme == 'http' && port == 80) ||
+        (scheme == 'https' && port == 443)) {
       port = 0;
     }
     var path = uri.path;
@@ -52,13 +63,12 @@ class NovelUrlNormalizer {
     }
     if (path == '/') path = '';
     final portPart = port > 0 ? ':$port' : '';
-    final query = uri.hasQuery ? '?${uri.query}' : '';
+    final query = keepQuery && uri.hasQuery ? '?${uri.query}' : '';
     return '$scheme://$host$portPart$path$query';
   }
 
   /// 两个 URL 归一化后是否相同（"同一本书"的宽松判定）
-  static bool looselyEquals(String a, String b) =>
-      normalize(a) == normalize(b);
+  static bool looselyEquals(String a, String b) => normalize(a) == normalize(b);
 
   /// 去掉 `www.`/`m.`/`mobile.` 前缀后的 host（小写），用于同站判定。
   /// 只剥一层前缀：`www.x.com` 与 `m.x.com` 都归到 `x.com`。

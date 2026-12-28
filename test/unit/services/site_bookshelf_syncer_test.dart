@@ -34,6 +34,7 @@ void main() {
 
       expect(result.added, 3);
       expect(result.alreadyExists, 0);
+      expect(result.totalFromSite - result.added - result.alreadyExists, 0);
       expect(result.totalFromSite, 3);
       expect(addedNovels, hasLength(3));
       expect(addedNovels.first, 'https://a.com/1');
@@ -49,6 +50,7 @@ void main() {
 
       expect(result.added, 2);
       expect(result.alreadyExists, 1);
+      expect(result.totalFromSite - result.added - result.alreadyExists, 0);
       expect(addedNovels, ['https://a.com/1', 'https://a.com/3']);
     });
 
@@ -77,9 +79,13 @@ void main() {
         },
       );
 
-      // 三本都尝试过（异常被吞），计为 added=3（异常被吞不加区分，简化语义）
       expect(calls, 3);
       expect(result.totalFromSite, 3);
+      expect(result.added, 2);
+      expect(result.alreadyExists, 0);
+      // 当前结果契约未单独暴露 failed，以总数恒等式锁定失败条目数，
+      // 避免异常被吞后仍被误计为 added。
+      expect(result.totalFromSite - result.added - result.alreadyExists, 1);
     });
 
     test('progress 回调逐条推进', () async {
@@ -130,6 +136,7 @@ void main() {
       );
       expect(result.added, 2);
       expect(result.alreadyExists, 1);
+      expect(result.totalFromSite - result.added - result.alreadyExists, 0);
       expect(addedNovels, ['https://a.com/1', 'https://a.com/3']);
     });
 
@@ -208,12 +215,12 @@ void main() {
     });
 
     test('summary 文案组合', () {
-      const r1 = SiteBookshelfSyncResult(
-          added: 2, alreadyExists: 1, totalFromSite: 3);
+      const r1 =
+          SiteBookshelfSyncResult(added: 2, alreadyExists: 1, totalFromSite: 3);
       expect(r1.summary, '新增 2 本，已存在 1 本');
 
-      const r2 = SiteBookshelfSyncResult(
-          added: 0, alreadyExists: 0, totalFromSite: 0);
+      const r2 =
+          SiteBookshelfSyncResult(added: 0, alreadyExists: 0, totalFromSite: 0);
       expect(r2.summary, '未发现可同步内容');
     });
   });

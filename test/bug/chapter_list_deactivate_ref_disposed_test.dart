@@ -6,18 +6,17 @@
 /// 微任务可能在 widget dispose 之后才运行，触发 Riverpod 的
 /// `_assertNotDisposed`，导致 [async-unhandled] 崩溃。
 ///
-/// 修复后:deactivate 同步执行 `ref.read(...)`，并用 `mounted` 兜底。
+/// 修复后:deactivate 通过 build 期捕获的根 ProviderContainer 安排微任务清理，
+/// 即使 State 已 dispose 也不会再访问失效的 ref。
 ///
-/// 本测试构造一个最小可渲染的 ChapterListScreenRiverpod，
-/// 用 overrides 钉死 chapterListProvider / preloadProgressProvider，
-/// 让屏幕走"空章节列表"分支；随后 pop 离开页面并 pumpAndSettle
-/// 排空所有微任务，断言:
-/// 1) 期间无未捕获异常（旧实现会在 microtask 阶段抛 Bad state）；
-/// 2) 离开后 readingContextProvider 已被清成 none。
+/// 本测试构造一个最小可渲染的 BookPageScreen，用 overrides 钉死
+/// chapterListProvider 等依赖，让屏幕走"空章节列表"分支；随后 pop 离开页面并
+/// 排空微任务，确定性断言:
+/// 1) 期间无未捕获异常；
+/// 2) readingContextProvider 已被清成 none。
 ///
-/// 运行:
-///   cd novel_app
-///   flutter test test/bug/chapter_list_deactivate_ref_disposed_test.dart
+/// 运行（在仓库根目录）:
+///   flutter test --no-pub test/bug/chapter_list_deactivate_ref_disposed_test.dart
 library;
 
 import 'package:flutter/material.dart';
@@ -33,14 +32,15 @@ import 'package:novel_app/core/providers/text_game_providers.dart';
 import 'package:novel_app/core/providers/side_story_providers.dart';
 import 'package:novel_app/models/novel.dart';
 import 'package:novel_app/screens/book_page_screen.dart';
+import 'package:novel_app/services/logger_service.dart';
 
 /// 一个静态空状态的伪 ChapterList notifier。
 ///
-/// 继承公开的 ChapterList（其内部 extends _$ChapterList），build 直接
-/// 返回非Loading 的空状态，避免触发真实数据库 / Headless WebView 链路。
-class _FakeChapterList extends ChapterList {
+/// 继承稳定 URL family 的 ChapterListByUrl，build 直接返回非 Loading 的
+/// 空状态，避免触发真实数据库 / Headless WebView 链路。
+class _FakeChapterList extends ChapterListByUrl {
   @override
-  ChapterListState build(Novel novel) {
+  ChapterListState build(String novelUrl) {
     return const ChapterListState(
       isLoading: false,
       chapters: [],
@@ -61,6 +61,8 @@ void main() {
   testWidgets(
     'deactivate 后排空微任务不抛 "Cannot use ref after disposed"，且清空 readingContext',
     (tester) async {
+      LoggerService.resetForTesting();
+      addTearDown(LoggerService.resetForTesting);
       final novel = Novel(
         title: '测试小说',
         author: '佚名',
@@ -91,7 +93,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            chapterListProvider(novel).overrideWith(() => _FakeChapterList()),
+            chapterListByUrlProvider.overrideWith(() => _FakeChapterList()),
+            preloadProgressByUrlProvider(novel.url)
+                .overrideWith((ref) => const Stream.empty()),
             // v58 起章节列表页 build 会 watch sideStoryCountsProvider（番外
             // 徽标）——必须钉死：真实实现走 DB，在 testWidgets 的 fake_async
             // 区等不到 ffi isolate 的真实事件（pumpAndSettle 卡死）；报错
@@ -104,8 +108,7 @@ void main() {
                 .overrideWith((ref) async => const <String, int>{}),
             characterListProvider(novel.url)
                 .overrideWith((ref) async => const <Character>[]),
-            textGamesProvider.overrideWith(
-                (ref) => _StaticGamesNotifier(ref)),
+            textGamesProvider.overrideWith((ref) => _StaticGamesNotifier(ref)),
           ],
           child: child,
         ),
@@ -125,19 +128,19 @@ void main() {
           tester.state<NavigatorState>(find.byType(Navigator).first);
       navigator.pop();
 
-      // 排空所有微任务 + 帧——旧实现的 Future.microtask 会在此抛 Bad state
+      // 排空所有微任务 + 帧——旧实现的 Future.microtask 会在此抛 Bad state。
       await tester.pumpAndSettle();
-      // P3 作品页的 LoggerService 持久化回退会安排一个 1s 的持久化
-      // Timer，推进假时钟冲掉它（避免 pending-Timer 不变量误报）
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
+      // 取消日志持久化回退 Timer，而不是推进固定 2 秒假时钟掩盖 pending Timer。
+      LoggerService.resetForTesting();
 
-      // 离开后 readingContext 已被清成 none(microtask 内的 mounted 兜底
-      // 会保证 widget 未 dispose 时清除)。注:这是 desirable 但不强制——
-      // 即便微任务跳过清除(deactivate→dispose 同帧发生),也不会抛任何异常。
-      // 这里只断言"没有未捕获异常",把"是否清空"作为软信号:
-      // 跑通测试 = 没崩;无论 hasContext 是 true/false 都可接受。
-      capturedRef.read(readingContextProvider);
+      // 离开后必须确定性清空上下文，而不是把 true/false 都当作通过。
+      final contextAfterPop = capturedRef.read(readingContextProvider);
+      expect(contextAfterPop.hasContext, isFalse);
+      expect(contextAfterPop.novelTitle, isNull);
+      expect(contextAfterPop.novelUrl, isNull);
+      expect(contextAfterPop.chapterTitle, isNull);
+      expect(contextAfterPop.chapterUrl, isNull);
+      expect(contextAfterPop.quote, isNull);
     },
   );
 }

@@ -51,8 +51,7 @@ class VersionPreviewPage extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<VersionPreviewPage> createState() =>
-      _VersionPreviewPageState();
+  ConsumerState<VersionPreviewPage> createState() => _VersionPreviewPageState();
 }
 
 class _VersionPreviewPageState extends ConsumerState<VersionPreviewPage> {
@@ -69,7 +68,7 @@ class _VersionPreviewPageState extends ConsumerState<VersionPreviewPage> {
   Widget build(BuildContext context) {
     // 跟随阅读器设置：字号 / 亮度。未加载完成时使用阅读器默认 18 / 1.0。
     final settingsAsync = ref.watch(readerSettingsStateNotifierProvider);
-    final fontSize = settingsAsync.value?.fontSize ?? 18.0;
+    final fontSize = settingsAsync.value?.display.fontSize ?? 18.0;
     final textBrightness = settingsAsync.value?.textBrightness ?? 1.0;
 
     final theme = Theme.of(context);

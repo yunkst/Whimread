@@ -1,7 +1,7 @@
 /// 脚本缓存感知（script_presence_provider）+ FAB 金色化 测试
 ///
 /// 覆盖：
-/// - ScriptPresenceNotifier：put / 同值跳过 / invalidateDomain
+/// - ScriptPresenceNotifier：put / 同值跳过
 /// - webviewHasCachedChapterListScriptProvider：
 ///   domain 为 null → false；缓存未命中 → false；缓存命中 → true
 /// - refreshScriptPresence：成功写回 / 抛异常静默跳过
@@ -42,20 +42,6 @@ void main() {
       notifier.put('a.com', false);
       expect(container.read(scriptPresenceByDomainProvider)['a.com'], isFalse);
     });
-
-    test('invalidateDomain 移除条目（未存在的 domain 无副作用）', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final notifier = container.read(scriptPresenceByDomainProvider.notifier);
-
-      notifier.put('a.com', true);
-      notifier.invalidateDomain('a.com');
-      expect(container.read(scriptPresenceByDomainProvider), isEmpty);
-
-      // 移除不存在的 domain：不抛
-      notifier.invalidateDomain('not.exist');
-      expect(container.read(scriptPresenceByDomainProvider), isEmpty);
-    });
   });
 
   group('webviewHasCachedChapterListScriptProvider', () {
@@ -64,7 +50,8 @@ void main() {
         webviewCurrentDomainProvider.overrideWithValue(null),
       ]);
       addTearDown(container.dispose);
-      expect(container.read(webviewHasCachedChapterListScriptProvider), isFalse);
+      expect(
+          container.read(webviewHasCachedChapterListScriptProvider), isFalse);
     });
 
     test('domain 非空但缓存未命中 → false', () {
@@ -72,7 +59,8 @@ void main() {
         webviewCurrentDomainProvider.overrideWithValue('nope.com'),
       ]);
       addTearDown(container.dispose);
-      expect(container.read(webviewHasCachedChapterListScriptProvider), isFalse);
+      expect(
+          container.read(webviewHasCachedChapterListScriptProvider), isFalse);
     });
 
     test('缓存命中 true → true；命中 false → false', () {
@@ -86,7 +74,8 @@ void main() {
       expect(container.read(webviewHasCachedChapterListScriptProvider), isTrue);
 
       notifier.put('a.com', false);
-      expect(container.read(webviewHasCachedChapterListScriptProvider), isFalse);
+      expect(
+          container.read(webviewHasCachedChapterListScriptProvider), isFalse);
     });
   });
 

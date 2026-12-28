@@ -14,7 +14,7 @@ import 'book_page_pagination.dart';
 class BookPageChaptersTab extends StatelessWidget {
   final Novel novel;
   final ChapterListState state;
-  final ChapterList notifier;
+  final ChapterListLogic notifier;
   final ScrollController scrollController;
   final Map<String, int> sideStoryCounts;
   final Map<String, int> markCounts;
@@ -104,7 +104,8 @@ class BookPageChaptersTab extends StatelessWidget {
     );
   }
 
-  Widget _buildNormalChapterList(ChapterListState state, ChapterList notifier) {
+  Widget _buildNormalChapterList(
+      ChapterListState state, ChapterListLogic notifier) {
     final pageChapters = _getCurrentPageChapters(state);
 
     return RefreshIndicator(
@@ -144,7 +145,7 @@ class BookPageChaptersTab extends StatelessWidget {
   }
 
   Widget _buildReorderableChapterList(
-      ChapterListState state, ChapterList notifier) {
+      ChapterListState state, ChapterListLogic notifier) {
     return ReorderableListView.builder(
       itemCount: state.chapters.length,
       onReorder: (oldIndex, newIndex) =>

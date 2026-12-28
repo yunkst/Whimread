@@ -67,6 +67,10 @@ class MockNovelAgentService implements NovelAgentService {
   /// 慢速回合中先发一个不结束的工具调用，用于验证取消时补配对 tool 消息。
   bool emitRunningTool = false;
 
+  /// 失败前先完成一个只读工具，用于验证失败轮重试保留成功工具链。
+  bool emitSuccessfulToolBeforeFail = false;
+  final List<AgentScenarioContext> scenarioContexts = [];
+
   MockNovelAgentService({this.delay});
 
   @override
@@ -106,6 +110,7 @@ class MockNovelAgentService implements NovelAgentService {
     }
 
     sendMessageCallCount++;
+    scenarioContexts.add(scenarioContext);
     sendMessageScenarioIds.add(scenarioId);
     sendMessageUserInputs.add(userInput);
     _runningByScenario[scenarioId] = true;
@@ -126,6 +131,19 @@ class MockNovelAgentService implements NovelAgentService {
       await Future<void>.delayed(Duration.zero);
 
       if (shouldFail) {
+        if (emitSuccessfulToolBeforeFail) {
+          const id = 'successful-before-failure';
+          _emit(
+              ToolCallStartEvent(
+                  'read_chapter_content', const {'chapter': 1}, id),
+              myRunId);
+          await Future<void>.delayed(Duration.zero);
+          _emit(
+              ToolCallEndEvent('read_chapter_content', id, '{"content":"已读取"}',
+                  fullResult: '{"content":"已读取"}', success: true),
+              myRunId);
+          await Future<void>.delayed(Duration.zero);
+        }
         // 失败路径：可选地先发一段半成品，再 emit AgentErrorEvent
         if (emitPartialBeforeFail) {
           _emit(TextDeltaEvent('[$scenarioId] 半成品回复...'), myRunId);
@@ -554,7 +572,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       // 验证已创建 8 个
-      expect(sessions.activeSessionIds.length, 8);
+      expect(container.read(scenarioSessionsProvider).length, 8);
 
       // 创建第 9 个，应触发淘汰
       sessions.get('scenario_8');
@@ -563,22 +581,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       // 淘汰后应仍然 <= 8
-      expect(sessions.activeSessionIds.length, lessThanOrEqualTo(8));
-    });
-
-    test('disposeSession 手动销毁指定场景', () async {
-      final sessions = container.read(scenarioSessionsProvider.notifier);
-
-      final writingSession = sessions.get(ScenarioIds.writing);
-      await writingSession.sendMessage(content: '消息');
-      expect(sessions.hasSession(ScenarioIds.writing), isTrue);
-
-      sessions.disposeSession(ScenarioIds.writing);
-      expect(sessions.hasSession(ScenarioIds.writing), isFalse);
-
-      // 再次 get 会创建新 session
-      final newSession = sessions.get(ScenarioIds.writing);
-      expect(newSession.state.messages, isEmpty, reason: '新 session 应该是空的');
+      expect(container.read(scenarioSessionsProvider).length,
+          lessThanOrEqualTo(8));
     });
   });
 
@@ -718,6 +722,62 @@ void main() {
   // ===========================================================================
 
   group('retryLastRound', () {
+    test('启动前令牌贯通 service，取消后同一令牌立即失效', () async {
+      final slowMock =
+          MockNovelAgentService(delay: const Duration(milliseconds: 100));
+      final slowContainer = ProviderContainer(overrides: [
+        novelAgentServiceProvider.overrideWith((ref) => slowMock),
+      ]);
+      addTearDown(slowContainer.dispose);
+      final session = slowContainer
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
+
+      final run = session.sendMessage(content: '慢启动');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(slowMock.scenarioContexts, hasLength(1));
+      final token = slowMock.scenarioContexts.single.cancellationToken;
+      expect(token, isNotNull);
+      expect(token!.isCancelled, isFalse);
+      await session.cancel();
+      expect(token.isCancelled, isTrue);
+      await run;
+    });
+
+    test('失败轮已有成功工具时，重试保留完整工具配对且只砍后续 partial', () async {
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
+      mockService.failNextRounds = 1;
+      mockService.emitSuccessfulToolBeforeFail = true;
+      mockService.emitPartialBeforeFail = true;
+
+      await session.sendMessage(content: '读取并总结');
+      expect(session.state.error, isNotNull);
+      expect(mockService.scenarioContexts.single.cancellationToken, isNotNull,
+          reason: '启动前创建的令牌必须贯通到 service');
+
+      await session.retryLastRound();
+      final resumed = mockService.resumeFromMessagesInitialMessages.single;
+      final toolCall = resumed
+          .whereType<ChatMessage>()
+          .lastWhere((m) => m.role == 'assistant');
+      expect((toolCall.toolCalls ?? const []).single.id,
+          'successful-before-failure');
+      final result =
+          resumed.whereType<ChatMessage>().lastWhere((m) => m.role == 'tool');
+      expect(result.toolCallId, 'successful-before-failure');
+      expect(result.content, '{"content":"已读取"}');
+      expect(
+          resumed
+              .whereType<ChatMessage>()
+              .any((m) => (m.content ?? '').contains('半成品')),
+          isFalse);
+      expect(resumed.last, isA<ChatMessage>());
+      expect((resumed.last as ChatMessage).role, 'user',
+          reason: 'tool 后需继续提示才能续跑');
+    });
+
     test('失败首轮重试 → 走 resumeFromMessages 续跑，error 清空', () async {
       final sessions = container.read(scenarioSessionsProvider.notifier);
       final session = sessions.get(ScenarioIds.writing);

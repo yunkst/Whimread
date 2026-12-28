@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
 
 import 'package:novel_app/services/headless_webview_content_service.dart';
+import 'package:novel_app/services/headless_webview_runtime.dart';
 import 'package:novel_app/services/crawler/crawl_request_resolver.dart';
 import 'package:novel_app/repositories/site_script_repository.dart';
 import 'package:novel_app/models/site_script.dart';
@@ -25,25 +26,29 @@ import '../../helpers/test_database_setup.dart';
 
 class MockSiteScriptRepository extends Mock implements SiteScriptRepository {
   @override
-  Future<SiteScript?> getByDomain(String domain) =>
-      super.noSuchMethod(
+  Future<SiteScript?> getByDomain(String domain) => super.noSuchMethod(
         Invocation.method(#getByDomain, [domain]),
         returnValue: Future<SiteScript?>.value(null),
         returnValueForMissingStub: Future<SiteScript?>.value(null),
       ) as Future<SiteScript?>;
 
   @override
-  Future<SiteScript?> findByUrlHost(String host) =>
-      super.noSuchMethod(
+  Future<SiteScript?> findByUrlHost(String host) => super.noSuchMethod(
         Invocation.method(#findByUrlHost, [host]),
         returnValue: Future<SiteScript?>.value(null),
         returnValueForMissingStub: Future<SiteScript?>.value(null),
       ) as Future<SiteScript?>;
 
   @override
-  Future<void> setVerified(String id, bool verified) =>
-      super.noSuchMethod(
+  Future<void> setVerified(String id, bool verified) => super.noSuchMethod(
         Invocation.method(#setVerified, [id, verified]),
+        returnValue: Future<void>.value(),
+        returnValueForMissingStub: Future<void>.value(),
+      ) as Future<void>;
+
+  @override
+  Future<void> markUsed(String id) => super.noSuchMethod(
+        Invocation.method(#markUsed, [id]),
         returnValue: Future<void>.value(),
         returnValueForMissingStub: Future<void>.value(),
       ) as Future<void>;
@@ -75,7 +80,8 @@ SiteScript _makeScript({
   String id = 'test-script-1',
   String domain = 'www.example.com',
   String chapterListJs = '',
-  String chapterContentJs = '(async function(){ const PAGE_URL = \'{{URL}}\'; return JSON.stringify({title: "test", content: "test content"}); })()',
+  String chapterContentJs =
+      '(async function(){ const PAGE_URL = \'{{URL}}\'; return JSON.stringify({title: "test", content: "test content"}); })()',
   int verified = 1,
 }) {
   return SiteScript(
@@ -274,12 +280,27 @@ void main() {
       verifyNever(mockScriptRepo.setVerified(script.id, false));
     }, skip: '需要 flutter_inappwebview 平台实现（纯 Dart 测试环境不可用）');
 
-    test('失败后成功 → 清除失败计数，标记已使用', () async {
-      // 这个测试验证 _recordSuccess 的逻辑：
-      // 失败计数被清除，markUsed 被调用
-      // 但由于成功路径需要真实 WebView，这里验证编译正确性
-      // 实际行为由集成测试覆盖
-      expect(service, isNotNull);
+    test('失败后成功 → 真实清除失败计数并标记已使用', () {
+      final script =
+          _makeScript(id: 'script-recovered', domain: 'www.example.com');
+      final runtime = HeadlessWebViewRuntime(
+        scriptRepo: mockScriptRepo,
+        logPrefix: 'HeadlessWebViewTest',
+      );
+      addTearDown(runtime.dispose);
+
+      runtime.recordFailure(script.id);
+      runtime.recordFailure(script.id);
+      runtime.recordSuccess(script.id);
+      runtime.recordFailure(script.id);
+
+      // 成功后计数从 0 重新开始：新增 1 次失败不应触发三连败阈值。
+      verifyNever(mockScriptRepo.setVerified(script.id, false));
+      verify(mockScriptRepo.markUsed(script.id)).called(1);
+
+      runtime.recordFailure(script.id);
+      runtime.recordFailure(script.id);
+      verify(mockScriptRepo.setVerified(script.id, false)).called(1);
     });
 
     test('不同脚本的失败计数独立', () async {

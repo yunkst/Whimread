@@ -125,9 +125,6 @@ class PromptTagManagementNotifier
     }
   }
 
-  /// 重新加载分类（CRUD 后调用）
-  Future<void> reloadCategories() => _loadCategories();
-
   int _tagGroupRequestId = 0;
 
   /// 加载指定分类下按名聚合的标签分组

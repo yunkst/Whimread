@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/theme/reader_palette.dart';
+import '../../models/reader_display_settings.dart';
 import '../../models/reader_mark.dart';
 import '../paragraph_widget.dart';
+import '../../models/paragraph_metrics.dart';
 import 'reader_chapter_segment.dart';
 
 /// ReaderContentView - 阅读器内容视图
@@ -23,7 +26,15 @@ class ReaderContentView extends StatefulWidget {
   /// 用于当前章检测与定位；视图按段把标记渲染为 0 高度条目
   final Map<String, GlobalKey> blockStartKeys;
 
-  final double fontSize;
+  /// 完整阅读排版设置。滚动与编辑态必须与分页使用同一套字段。
+  final ReaderDisplaySettings settings;
+
+  /// 阅读背景色板（正文、选区、划线均从此取值）。
+  final ReaderBackground palette;
+
+  /// 兼容旧调用；阅读渲染实际使用 [settings.fontSize]。
+  final double? fontSize;
+
   final double textBrightness;
   final bool isEditMode;
   final bool isAutoScrolling;
@@ -69,7 +80,9 @@ class ReaderContentView extends StatefulWidget {
     super.key,
     required this.segments,
     required this.blockStartKeys,
-    required this.fontSize,
+    required this.settings,
+    required this.palette,
+    this.fontSize,
     this.textBrightness = 1.0,
     required this.isEditMode,
     required this.isAutoScrolling,
@@ -95,6 +108,7 @@ class _ReaderContentViewState extends State<ReaderContentView> {
   late TextEditingController _fullTextController;
   late final bool _ownsFullTextController;
   Timer? _debounceTimer;
+  bool _editDirty = false;
 
   /// 编辑模式全文（当前章段落按空行连接）
   List<String> _editParagraphs(ReaderContentView widget) =>
@@ -108,6 +122,11 @@ class _ReaderContentViewState extends State<ReaderContentView> {
         TextEditingController(
           text: _editParagraphs(widget).join('\n\n'),
         );
+    // 分页 → 编辑时 ReaderContentView 首次挂载，外置控制器仍是空值。
+    // 必须在 initState 同步当前章正文，不能依赖 didUpdateWidget 的边沿触发。
+    if (widget.isEditMode) {
+      _fullTextController.text = _editParagraphs(widget).join('\n\n');
+    }
   }
 
   bool _listEquals(List<String> a, List<String> b) {
@@ -124,16 +143,22 @@ class _ReaderContentViewState extends State<ReaderContentView> {
 
     if (oldWidget.isEditMode && !widget.isEditMode) {
       widget.onContentChanged(-1, _fullTextController.text);
+      _editDirty = false;
     }
 
     final oldParagraphs = _editParagraphs(oldWidget);
     final newParagraphs = _editParagraphs(widget);
+    final paragraphsChanged = oldParagraphs.length != newParagraphs.length ||
+        !_listEquals(oldParagraphs, newParagraphs);
     if (!oldWidget.isEditMode && widget.isEditMode) {
       // 从多章拼接阅读态进入编辑态时，编辑器只能包含当前章。
       _fullTextController.text = newParagraphs.join('\n\n');
-    } else if (!widget.isEditMode &&
-        (oldParagraphs.length != newParagraphs.length ||
-            !_listEquals(oldParagraphs, newParagraphs))) {
+      _editDirty = false;
+    } else if (widget.isEditMode && paragraphsChanged && !_editDirty) {
+      // 编辑 surface 首次挂载时若章节块尚未同步，后续正文到达仍要补齐；
+      // 但用户已经输入后不得用旧正文覆盖编辑内容。
+      _fullTextController.text = newParagraphs.join('\n\n');
+    } else if (!widget.isEditMode && paragraphsChanged) {
       _fullTextController.text = newParagraphs.join('\n\n');
     }
   }
@@ -158,7 +183,10 @@ class _ReaderContentViewState extends State<ReaderContentView> {
         // 触发「attached to multiple scroll views」断言。
         child: ListView(
           controller: widget.scrollController,
-          padding: const EdgeInsets.all(16.0),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.settings.pageMargin,
+            vertical: 16.0,
+          ),
           children: [_buildFullTextEditor()],
         ),
       );
@@ -168,9 +196,11 @@ class _ReaderContentViewState extends State<ReaderContentView> {
   }
 
   Widget _buildFullTextEditor() {
+    final style = ParagraphMetrics.bodyStyle(settings: widget.settings);
     return TextField(
       controller: _fullTextController,
       maxLines: null,
+      textAlign: widget.settings.align.textAlign,
       decoration: InputDecoration(
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
@@ -183,16 +213,13 @@ class _ReaderContentViewState extends State<ReaderContentView> {
             Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
         hintText: '开始编辑章节内容...',
         hintStyle: TextStyle(
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+          color: widget.palette.inkDimColor,
         ),
         contentPadding: const EdgeInsets.all(16.0),
       ),
-      style: TextStyle(
-        fontSize: widget.fontSize,
-        height: 1.8,
-        letterSpacing: 0.5,
-      ),
+      style: style.copyWith(color: _textColor),
       onChanged: (value) {
+        _editDirty = true;
         _debounceTimer?.cancel();
         _debounceTimer = Timer(const Duration(milliseconds: 300), () {
           widget.onContentChanged(-1, value);
@@ -201,15 +228,30 @@ class _ReaderContentViewState extends State<ReaderContentView> {
     );
   }
 
+  Color get _textColor {
+    final ink = widget.palette.inkColor;
+    final brightness = widget.textBrightness.clamp(0.0, 1.0);
+    return ink.withValues(alpha: ink.a * brightness);
+  }
+
   Widget _buildReadingMode(BuildContext context) {
     final layout = ReaderFlatLayout(widget.segments);
+    final style = ParagraphMetrics.bodyStyle(settings: widget.settings);
+    final textAlign = widget.settings.align.textAlign;
+    final selectionColor =
+        widget.selectionColor ?? widget.palette.selectionColor;
+    final markHighlightColor =
+        widget.markHighlightColor ?? widget.palette.highlightColor;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => widget.onPointerDown(),
       onPointerUp: (_) => widget.onPointerUp(),
       child: ListView.builder(
         controller: widget.scrollController,
-        padding: const EdgeInsets.all(16.0),
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.settings.pageMargin,
+          vertical: 16.0,
+        ),
         itemCount: layout.itemCount,
         itemBuilder: (context, index) {
           // 尾部占位（末章底部留白）
@@ -239,16 +281,24 @@ class _ReaderContentViewState extends State<ReaderContentView> {
             (s) => s.chapterUrl == chapterUrl,
           );
           final reveal = segment.pendingReveals[paragraphIndex];
+          final displayText = ParagraphMetrics.pageParagraphText(
+            paragraph.trim(),
+            indent: widget.settings.indent,
+          );
 
           return ParagraphWidget(
             // 稳定 key：顶部拼接插入条目时元素可跨索引匹配，
             // 避免段落 State（揭示动画等）错挂到别的段落
             key: ValueKey('p_${chapterUrl}_$paragraphIndex'),
-            paragraph: paragraph,
+            paragraph: displayText,
             index: paragraphIndex,
-            fontSize: widget.fontSize,
+            fontSize: widget.settings.fontSize,
             textBrightness: widget.textBrightness,
             isEditMode: false,
+            trimText: false,
+            styleOverride: style,
+            textAlign: textAlign,
+            textColorOverride: _textColor,
             revealNewText: reveal,
             onRevealComplete: widget.onParagraphRevealComplete == null
                 ? null
@@ -257,15 +307,15 @@ class _ReaderContentViewState extends State<ReaderContentView> {
             onLongPressAt: widget.onSentenceLongPress == null
                 ? null
                 : (offset, pos) => widget.onSentenceLongPress!(
-                    chapterUrl, paragraphIndex, paragraph, offset, pos),
+                    chapterUrl, paragraphIndex, paragraph.trim(), offset, pos),
             selection:
                 widget.selectionProvider?.call(chapterUrl, paragraphIndex),
-            selectionColor: widget.selectionColor,
+            selectionColor: selectionColor,
             marks: widget.marksByChapter[chapterUrl]
                     ?.where((m) => m.paragraphIndex == paragraphIndex)
                     .toList() ??
                 const <ReaderMark>[],
-            markHighlightColor: widget.markHighlightColor,
+            markHighlightColor: markHighlightColor,
             onMarkTap: widget.onMarkTap == null
                 ? null
                 : (mark, pos) => widget.onMarkTap!(chapterUrl, mark, pos),

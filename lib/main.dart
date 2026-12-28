@@ -18,6 +18,7 @@ import 'core/providers/agent_scenario_provider.dart';
 import 'core/providers/resource_bootstrap_providers.dart';
 import 'core/theme/app_colors.dart';
 import 'utils/toast_utils.dart';
+import 'utils/cancellation_token.dart';
 import 'widgets/common/confirm_dialog.dart';
 import 'services/logger_service.dart';
 import 'services/llm_logger/llm_logger.dart';
@@ -49,6 +50,7 @@ GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 Future<bool> _confirmDestructiveTool(
   String toolName,
   Map<String, dynamic> arguments,
+  CancellationToken? cancellationToken,
 ) async {
   final navState = appNavigatorKey.currentState;
   final context = navState?.overlay?.context;
@@ -70,6 +72,7 @@ Future<bool> _confirmDestructiveTool(
     icon: Icons.warning_amber_rounded,
     isDangerous: true,
     barrierDismissible: false,
+    cancellationToken: cancellationToken,
   );
   return approved == true;
 }
@@ -204,7 +207,7 @@ void main() async {
   };
 
   // 高风险 Agent 工具执行前必须人工确认（提示注入防线）
-  ToolConfirmation.handler = _confirmDestructiveTool;
+  ToolConfirmation.cancellableHandler = _confirmDestructiveTool;
 
   // 捕获未处理的异步错误
   runZonedGuarded(() async {

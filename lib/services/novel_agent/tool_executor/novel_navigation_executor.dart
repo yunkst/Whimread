@@ -87,7 +87,7 @@ class NovelNavigationExecutor with ToolExecutorHelpers {
       description: description,
       backgroundSetting: null,
     );
-    // 走 Notifier 收口：写库 + invalidate(bookshelfNovelsProvider)，
+    // 走 Notifier 收口：写库 + 刷新书架查询 family，
     // 避免直接调 Repository 写完忘刷新书架 UI。
     final id =
         await ref.read(bookshelfMutationProvider.notifier).addNovel(novel);

@@ -89,8 +89,7 @@ class _MarkEntry {
   bool get isBookmark => bookmark != null;
   int get chapterIndex =>
       isBookmark ? bookmark!.chapterIndex : mark!.chapterIndex;
-  String get chapterUrl =>
-      isBookmark ? bookmark!.chapterUrl : mark!.chapterUrl;
+  String get chapterUrl => isBookmark ? bookmark!.chapterUrl : mark!.chapterUrl;
 
   /// 按当前章节列表（chapterUrl）解析最新索引；找不到回退持久化旧值。
   int resolvedIndex(List<Chapter> chapters) {
@@ -171,28 +170,27 @@ class _ReaderTocDrawerState extends State<ReaderTocDrawer> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: palette.bgColor,
-        title: Text('删除这条${entry.isBookmark ? '书签' : (entry.kind == ReaderMarkKind.ai ? 'AI 批注' : entry.kind?.displayName ?? '笔记')}？',
-            style: AppTypography.head.copyWith(
-                fontSize: 16, color: palette.inkColor)),
+        title: Text(
+            '删除这条${entry.isBookmark ? '书签' : (entry.kind == ReaderMarkKind.ai ? 'AI 批注' : entry.kind?.displayName ?? '笔记')}？',
+            style: AppTypography.head
+                .copyWith(fontSize: 16, color: palette.inkColor)),
         content: Text(
           entry.isBookmark
               ? entry.bookmark!.chapterTitle
               : entry.mark!.selectedText,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
-          style: AppTypography.body.copyWith(
-              fontSize: 13, color: palette.inkDimColor),
+          style: AppTypography.body
+              .copyWith(fontSize: 13, color: palette.inkDimColor),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('取消',
-                style: TextStyle(color: palette.inkDimColor)),
+            child: Text('取消', style: TextStyle(color: palette.inkDimColor)),
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('删除',
-                style: TextStyle(color: palette.highlightColor)),
+            child: Text('删除', style: TextStyle(color: palette.highlightColor)),
           ),
         ],
       ),
@@ -252,14 +250,12 @@ class _ReaderTocDrawerState extends State<ReaderTocDrawer> {
           onTap: () => setState(() => _tab = index),
           child: Container(
             height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
                   width: 3,
-                  color: selected
-                      ? palette.highlightColor
-                      : Colors.transparent,
+                  color: selected ? palette.highlightColor : Colors.transparent,
                 ),
               ),
             ),
@@ -271,14 +267,11 @@ class _ReaderTocDrawerState extends State<ReaderTocDrawer> {
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      color: selected
-                          ? palette.inkColor
-                          : palette.inkDimColor,
+                      color: selected ? palette.inkColor : palette.inkDimColor,
                     )),
                 const SizedBox(width: 4),
                 Text('$count',
-                    style: TextStyle(
-                        fontSize: 11, color: palette.inkDimColor)),
+                    style: TextStyle(fontSize: 11, color: palette.inkDimColor)),
               ],
             ),
           ),
@@ -326,17 +319,15 @@ class _ReaderTocDrawerState extends State<ReaderTocDrawer> {
                 size: 36, color: palette.inkDimColor),
             const SizedBox(height: AppSpacing.sm),
             Text('还没有书签和笔记',
-                style: AppTypography.label.copyWith(
-                    color: palette.inkColor)),
+                style: AppTypography.label.copyWith(color: palette.inkColor)),
             const SizedBox(height: 4),
             Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               child: Text(
                 '长按正文可以划线、写想法；底栏可以加书签。',
                 textAlign: TextAlign.center,
-                style: AppTypography.caption
-                    .copyWith(color: palette.inkDimColor),
+                style:
+                    AppTypography.caption.copyWith(color: palette.inkDimColor),
               ),
             ),
           ],
@@ -392,7 +383,9 @@ class _TocRow extends StatelessWidget {
             ? palette.inkDimColor
             : palette.inkColor;
     return Material(
-      color: isCurrent ? palette.inkColor.withValues(alpha: 0.92) : Colors.transparent,
+      color: isCurrent
+          ? palette.inkColor.withValues(alpha: 0.92)
+          : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -434,8 +427,7 @@ class _TocRow extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Text('在读',
-                      style: TextStyle(
-                          fontSize: 9.5, color: palette.inkColor)),
+                      style: TextStyle(fontSize: 9.5, color: palette.inkColor)),
                 ),
             ],
           ),
@@ -474,8 +466,8 @@ class _MarkRow extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 12),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg, vertical: 12),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: palette.lineColor)),
           ),
@@ -487,7 +479,8 @@ class _MarkRow extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 10),
                 decoration: BoxDecoration(
                   border: Border(
-                      left: BorderSide(width: 2, color: palette.highlightColor)),
+                      left:
+                          BorderSide(width: 2, color: palette.highlightColor)),
                 ),
                 child: Text(
                   entry.quoteText.isEmpty
@@ -505,7 +498,10 @@ class _MarkRow extends StatelessWidget {
                 Text(note,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, height: 1.6, color: ink.withValues(alpha: 0.72))),
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 1.6,
+                        color: ink.withValues(alpha: 0.72))),
               ],
               const SizedBox(height: 4),
               Row(

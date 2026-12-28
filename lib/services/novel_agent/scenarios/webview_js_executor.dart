@@ -32,8 +32,56 @@ import 'dart:convert';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../../../utils/webview_page_url.dart';
+
 class WebViewJsExecutor {
   const WebViewJsExecutor._();
+
+  /// 探测页面自身地址的函数体：返回 `location.href`。
+  ///
+  /// 公开为常量供测试的假控制器识别「这是地址探测而非提取脚本」。
+  static const String pageUrlProbeJs = 'return window.location.href;';
+
+  /// 地址探测的单次超时：页面正在跳转时 JS 求值可能长时间不返回。
+  static const Duration _probeTimeout = Duration(seconds: 5);
+
+  /// 解析 [controller] 当前文档的真实页面地址。
+  ///
+  /// 提取脚本的 `{{URL}}`、书架查重、章节落库都必须用这个地址，而不是
+  /// `webviewCurrentUrlProvider` 之类的事件跟踪状态：SPA 站点用前端路由
+  /// （`history.pushState` / hash）从小说 A 跳到小说 B 时不触发
+  /// `onLoadStart/onLoadStop`，跟踪状态停在 A，而页面已经是 B——按 A 落库
+  /// 就是「B 的目录混进 A」。
+  ///
+  /// 候选顺序见 [firstRealPageUrl]：页面自身 `location.href`（与脚本将要
+  /// 运行的 DOM 严格一致）→ 原生 `getUrl()` → 调用方兜底 [fallback]
+  /// （通常是跟踪状态）。单个来源失败/返回 about:blank 只是继续问下一个，
+  /// 全部给不出真实地址才返回 null。
+  static Future<String?> resolvePageUrl(
+    InAppWebViewController controller, {
+    String fallback = '',
+  }) async {
+    final candidates = <Object?>[];
+
+    try {
+      final probed = await controller
+          .callAsyncJavaScript(functionBody: pageUrlProbeJs)
+          .timeout(_probeTimeout);
+      candidates.add(probed?.value);
+    } catch (_) {
+      // 页面不可求值（正在跳转 / 已销毁）：交给下一来源
+    }
+
+    try {
+      candidates
+          .add((await controller.getUrl().timeout(_probeTimeout))?.toString());
+    } catch (_) {
+      // 原生通道不可用：交给兜底
+    }
+
+    candidates.add(fallback);
+    return firstRealPageUrl(candidates);
+  }
 
   /// 安全地把 `{{URL}}` 占位符替换为 URL 字符串。
   ///
@@ -46,7 +94,15 @@ class WebViewJsExecutor {
   /// 与 JS 字符串字面量完全等价），再用 [replaceAll] 替换 — 拼接出来的脚本
   /// 仍是合法 JS，URL 内容只会被当作字面量解释，不会逃逸。
   static String replaceUrlPlaceholder(String script, String url) {
-    return script.replaceAll('{{URL}}', jsonEncode(url));
+    final literal = jsonEncode(url);
+    // 占位符按“完整字符串字面量”替换：先吃掉脚本原有的单/双引号或反引号，
+    // 再插入 JSON 编码的完整字面量，避免 `'"https://..."'` / `""https://...""`。
+    return script
+        .replaceAllMapped(
+          RegExp(r'''(['"`]){{URL}}\1'''),
+          (_) => literal,
+        )
+        .replaceAll('{{URL}}', literal);
   }
 
   /// 校验脚本是否符合 `{{URL}}` 占位符规范

@@ -14,6 +14,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/services/novel_agent/scenarios/webview_js_executor.dart';
 
 void main() {
+  group('WebViewJsExecutor.replaceUrlPlaceholder', () {
+    test('替换完整带引号字面量并保留单双引号和反引号写法', () {
+      const url = '''https://example.com/a'b"c`d?x=1&y=2#frag''';
+      for (final quote in ["'", '"', '`']) {
+        final resolved = WebViewJsExecutor.replaceUrlPlaceholder(
+          'const PAGE_URL = $quote{{URL}}$quote;',
+          url,
+        );
+        expect(resolved, 'const PAGE_URL = ${jsonEncode(url)};');
+        expect(resolved, isNot(contains('$quote${jsonEncode(url)}$quote')));
+      }
+    });
+
+    test('无引号占位符也替换为完整字符串字面量', () {
+      expect(
+        WebViewJsExecutor.replaceUrlPlaceholder(
+            'const PAGE_URL = {{URL}};', 'https://example.com/'),
+        'const PAGE_URL = ${jsonEncode('https://example.com/')};',
+      );
+    });
+
+    test('URL 中的引号、反斜杠和语句不会逃逸字符串', () {
+      const url = r'''https://example.com/');alert(1);//\u2028''';
+      final resolved = WebViewJsExecutor.replaceUrlPlaceholder(
+        "const PAGE_URL = '{{URL}}';",
+        url,
+      );
+      expect(resolved, 'const PAGE_URL = ${jsonEncode(url)};');
+      expect(resolved.contains("''"), isFalse);
+    });
+  });
+
   // ===================================================================
   // validateScript
   // ===================================================================
@@ -152,7 +184,8 @@ void main() {
       final body = WebViewJsExecutor.extractAsyncFunctionBody(script);
       // 兼容路径也必须注入守卫，否则裸函数体即沙箱旁路
       expect(body, contains('WHIMREAD_SANDBOX'));
-      expect(body.indexOf('WHIMREAD_SANDBOX'), lessThan(body.indexOf('const x')),
+      expect(
+          body.indexOf('WHIMREAD_SANDBOX'), lessThan(body.indexOf('const x')),
           reason: '守卫前导必须在函数体之前');
       expect(body, endsWith('const x = 42; return x;'));
     });
@@ -170,9 +203,8 @@ void main() {
 """;
       final body = WebViewJsExecutor.extractAsyncFunctionBody(script).trim();
       // 前导守卫之后才是脚本体;守卫自身的 IIFE 结尾含 })()，先剥离再断言
-      final codeOnly = body
-          .substring(body.indexOf('/* ==== 沙箱守卫结束 ==== */'))
-          .trim();
+      final codeOnly =
+          body.substring(body.indexOf('/* ==== 沙箱守卫结束 ==== */')).trim();
       expect(codeOnly, contains('if (true)'));
       expect(codeOnly, contains('for (let i'));
       expect(codeOnly, contains("return 'done';"));
@@ -200,9 +232,8 @@ void main() {
       expect(body, contains("const PAGE_URL = '{{URL}}';"));
       expect(body, contains('querySelectorAll'));
       expect(body, contains('return JSON.stringify'));
-      final codeOnly = body
-          .substring(body.indexOf('/* ==== 沙箱守卫结束 ==== */'))
-          .trim();
+      final codeOnly =
+          body.substring(body.indexOf('/* ==== 沙箱守卫结束 ==== */')).trim();
       expect(codeOnly, isNot(contains('(async function')));
       expect(codeOnly, isNot(contains('})()')));
     });
@@ -251,7 +282,11 @@ void main() {
     });
 
     test('validateScript: sendBeacon / WebSocket / EventSource → 拒绝', () {
-      for (final token in ['navigator.sendBeacon', 'new WebSocket(', 'new EventSource(']) {
+      for (final token in [
+        'navigator.sendBeacon',
+        'new WebSocket(',
+        'new EventSource('
+      ]) {
         final script = """
         (async function() {
           const PAGE_URL = '{{URL}}';
@@ -265,7 +300,8 @@ void main() {
     });
 
     test('extractAsyncFunctionBody: 注入同源守卫前导', () {
-      const script = "(async function() {\n  const PAGE_URL = '{{URL}}';\n  return 1;\n})()";
+      const script =
+          "(async function() {\n  const PAGE_URL = '{{URL}}';\n  return 1;\n})()";
       final body = WebViewJsExecutor.extractAsyncFunctionBody(script);
       expect(body, contains('WHIMREAD_SANDBOX'));
       expect(body.indexOf('WHIMREAD_SANDBOX'),

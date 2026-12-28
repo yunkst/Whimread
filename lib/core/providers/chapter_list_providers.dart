@@ -83,13 +83,21 @@ class ChapterListState {
   }
 }
 
-/// ChapterListStateNotifier
-///
-/// 管理 ChapterListScreen 的状态
-@riverpod
-class ChapterList extends _$ChapterList {
-  @override
-  ChapterListState build(Novel novel) {
+/// 章节列表状态与异步请求逻辑，供旧 Novel family 和稳定 URL family 复用。
+// ignore: invalid_use_of_internal_member
+mixin ChapterListLogic on BuildlessAutoDisposeNotifier<ChapterListState> {
+  Novel get novel;
+
+  int _epoch = 0;
+  int _chapterRequestSequence = 0;
+  bool _disposed = false;
+
+  ChapterListState initialize(Novel novel) {
+    final epoch = ++_epoch;
+    _disposed = false;
+    ref.onDispose(() {
+      if (epoch == _epoch) _disposed = true;
+    });
     // 监听章节变更信号（ChapterMutationNotifier 写库后 bump）：触发软刷新，
     // 只重读 chapters 替换 state，保留分页/loading/重排状态。
     //
@@ -101,12 +109,19 @@ class ChapterList extends _$ChapterList {
 
     // 使用 Future.microtask 确保 build() 返回后再执行异步操作
     // 避免 "Tried to read the state of an uninitialized provider" 错误
-    Future.microtask(() => _initializeData());
+    Future.microtask(() {
+      if (_isCurrent(epoch)) _initializeData(epoch);
+    });
     return const ChapterListState();
   }
 
+  bool _isCurrent(int epoch) => !_disposed && epoch == _epoch;
+
+  bool _isCurrentChapterRequest(int epoch, int request) =>
+      _isCurrent(epoch) && request == _chapterRequestSequence;
+
   /// 初始化数据
-  Future<void> _initializeData() async {
+  Future<void> _initializeData(int epoch) async {
     LoggerService.instance.d(
       '开始初始化章节数据: novel=${novel.title}',
       category: LogCategory.ui,
@@ -115,16 +130,18 @@ class ChapterList extends _$ChapterList {
     try {
       // 并行执行所有独立的初始化操作
       await Future.wait([
-        _loadChapters(),
-        _checkBookshelfStatus(),
-        _loadLastReadChapter(),
+        _loadChapters(epochOverride: epoch),
+        _checkBookshelfStatus(epoch),
+        _loadLastReadChapter(epoch),
       ]);
 
-      LoggerService.instance.i(
-        '所有异步数据初始化完成',
-        category: LogCategory.ui,
-        tags: ['chapter-list'],
-      );
+      if (_isCurrent(epoch)) {
+        LoggerService.instance.i(
+          '所有异步数据初始化完成',
+          category: LogCategory.ui,
+          tags: ['chapter-list'],
+        );
+      }
     } catch (e, stackTrace) {
       LoggerService.instance.e(
         '初始化数据失败: $e',
@@ -132,6 +149,7 @@ class ChapterList extends _$ChapterList {
         category: LogCategory.ui,
         tags: ['provider', 'chapter-list', 'init'],
       );
+      if (!_isCurrent(epoch)) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: _exceptionUserMessage(e),
@@ -140,14 +158,21 @@ class ChapterList extends _$ChapterList {
   }
 
   /// 加载章节列表：优先本地缓存；forceRefresh 或缓存为空时从书源刷新。
-  Future<void> _loadChapters({bool forceRefresh = false}) async {
+  Future<void> _loadChapters({
+    bool forceRefresh = false,
+    int? epochOverride,
+  }) async {
+    final epoch = epochOverride ?? _epoch;
+    final request = ++_chapterRequestSequence;
     final chapterLoader = ref.read(chapterLoaderProvider);
 
+    if (!_isCurrentChapterRequest(epoch, request)) return;
     state = state.copyWith(isLoading: true, errorMessage: '');
 
     try {
       // 先尝试从缓存加载
       final cachedChapters = await chapterLoader.loadChapters(novel.url);
+      if (!_isCurrentChapterRequest(epoch, request)) return;
 
       if (cachedChapters.isNotEmpty && !forceRefresh) {
         // 有缓存且不强制刷新时，直接显示缓存
@@ -170,7 +195,11 @@ class ChapterList extends _$ChapterList {
       }
 
       // 从书源获取
-      await _refreshChaptersFromBackend(forceRefresh: forceRefresh);
+      await _refreshChaptersFromBackend(
+        forceRefresh: forceRefresh,
+        epoch: epoch,
+        request: request,
+      );
     } catch (e, stackTrace) {
       LoggerService.instance.e(
         '加载章节列表失败: $e',
@@ -178,6 +207,7 @@ class ChapterList extends _$ChapterList {
         category: LogCategory.ui,
         tags: ['chapter-list'],
       );
+      if (!_isCurrentChapterRequest(epoch, request)) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: _exceptionUserMessage(e),
@@ -191,6 +221,8 @@ class ChapterList extends _$ChapterList {
   /// 无论成功失败都会结束 isLoading，不存在提前 return 留下 loading 的路径。
   Future<void> _refreshChaptersFromBackend({
     bool forceRefresh = false,
+    required int epoch,
+    required int request,
   }) async {
     final chapterLoader = ref.read(chapterLoaderProvider);
 
@@ -199,6 +231,7 @@ class ChapterList extends _$ChapterList {
       try {
         // 从数据库加载用户创建的章节
         final chapters = await chapterLoader.loadChapters(novel.url);
+        if (!_isCurrentChapterRequest(epoch, request)) return;
         state = state.copyWith(
           chapters: chapters,
           isLoading: false,
@@ -211,6 +244,7 @@ class ChapterList extends _$ChapterList {
           category: LogCategory.ui,
           tags: ['chapter-list'],
         );
+        if (!_isCurrentChapterRequest(epoch, request)) return;
         state = state.copyWith(
           isLoading: false,
           errorMessage: _exceptionUserMessage(e),
@@ -230,6 +264,7 @@ class ChapterList extends _$ChapterList {
         novel.url,
         forceRefresh: forceRefresh,
       );
+      if (!_isCurrentChapterRequest(epoch, request)) return;
 
       if (updatedChapters.isNotEmpty) {
         LoggerService.instance.i(
@@ -242,7 +277,6 @@ class ChapterList extends _$ChapterList {
           isLoading: false,
         );
         _updateTotalPages();
-
       } else {
         state = state.copyWith(
           isLoading: false,
@@ -258,6 +292,7 @@ class ChapterList extends _$ChapterList {
       );
       // 如果已经有缓存数据，不切换到错误态（保留已加载列表），
       // 但必须结束 loading，只 Toast 提示用户刷新失败
+      if (!_isCurrentChapterRequest(epoch, request)) return;
       if (state.chapters.isNotEmpty) {
         state = state.copyWith(isLoading: false);
         ToastUtils.showWarning(_exceptionUserMessage(e));
@@ -271,13 +306,14 @@ class ChapterList extends _$ChapterList {
   }
 
   /// 刷新书架状态（供外部级联移除后同步 state.isInBookshelf）
-  Future<void> refreshBookshelfStatus() => _checkBookshelfStatus();
+  Future<void> refreshBookshelfStatus() => _checkBookshelfStatus(_epoch);
 
   /// 检查书架状态
-  Future<void> _checkBookshelfStatus() async {
+  Future<void> _checkBookshelfStatus(int epoch) async {
     final novelRepository = ref.read(novelRepositoryProvider);
     try {
       final isInBookshelf = await novelRepository.isInBookshelf(novel.url);
+      if (!_isCurrent(epoch)) return;
       state = state.copyWith(isInBookshelf: isInBookshelf);
       LoggerService.instance.d(
         '书架状态检查完成: isInBookshelf=$isInBookshelf',
@@ -295,10 +331,11 @@ class ChapterList extends _$ChapterList {
   }
 
   /// 加载最后阅读章节
-  Future<void> _loadLastReadChapter() async {
+  Future<void> _loadLastReadChapter(int epoch) async {
     final chapterLoader = ref.read(chapterLoaderProvider);
     try {
       final lastReadIndex = await chapterLoader.loadLastReadChapter(novel.url);
+      if (!_isCurrent(epoch)) return;
       state = state.copyWith(lastReadChapterIndex: lastReadIndex);
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -315,7 +352,8 @@ class ChapterList extends _$ChapterList {
     if (state.chapters.isEmpty) {
       state = state.copyWith(totalPages: 1);
     } else {
-      final totalPages = (state.chapters.length / ChapterConstants.chaptersPerPage).ceil();
+      final totalPages =
+          (state.chapters.length / ChapterConstants.chaptersPerPage).ceil();
       state = state.copyWith(totalPages: totalPages);
     }
   }
@@ -331,19 +369,26 @@ class ChapterList extends _$ChapterList {
   /// 切换书架状态
   ///
   /// 写路径走 [BookshelfMutationNotifier.toggleBookshelf]（统一 invalidate
-  /// bookshelfNovelsProvider）。本 Notifier 仍需随后调用 [_checkBookshelfStatus]
+  /// 书架查询 family）。本 Notifier 仍需随后调用 [_checkBookshelfStatus]
   /// 刷新 `state.isInBookshelf`——ChapterList 的 UI 按钮依赖此字段，
   /// 而 BookshelfMutationNotifier 只负责书架列表的失效，不会回写本 state。
   Future<void> toggleBookshelf() async {
-    await ref.read(bookshelfMutationProvider.notifier).toggleBookshelf(novel);
+    final epoch = _epoch;
+    final novelUrl = novel.url;
+    final repository = ref.read(novelRepositoryProvider);
+    final mutation = ref.read(bookshelfMutationProvider.notifier);
+    final resolved = await repository.getNovelByUrl(novelUrl);
+    if (!_isCurrent(epoch)) return;
+    await mutation.toggleBookshelf(resolved ?? novel);
+    if (!_isCurrent(epoch)) return;
 
     LoggerService.instance.i(
-      '切换书架状态: novel=${novel.title} → isInBookshelf=${!state.isInBookshelf}',
+      '切换书架状态: novel=${resolved?.title ?? novel.title} → isInBookshelf=${!state.isInBookshelf}',
       category: LogCategory.ui,
       tags: ['provider', 'chapter-list', 'toggle_bookshelf'],
     );
 
-    await _checkBookshelfStatus();
+    await _checkBookshelfStatus(epoch);
   }
 
   /// 清除缓存
@@ -370,11 +415,6 @@ class ChapterList extends _$ChapterList {
     state = state.copyWith(
       isReorderingMode: !state.isReorderingMode,
     );
-  }
-
-  /// 退出重排模式
-  void exitReorderingMode() {
-    state = state.copyWith(isReorderingMode: false);
   }
 
   /// 跳转到指定页码
@@ -444,9 +484,12 @@ class ChapterList extends _$ChapterList {
   /// 只读取本地数据库的 getCachedNovelChapters（LEFT JOIN），
   /// 不触发网络请求，不重置 loading/分页等其他状态。
   Future<void> refreshCacheStatus() async {
+    final epoch = _epoch;
+    final request = ++_chapterRequestSequence;
     final chapterLoader = ref.read(chapterLoaderProvider);
     try {
       final freshChapters = await chapterLoader.loadChapters(novel.url);
+      if (!_isCurrentChapterRequest(epoch, request)) return;
       state = state.copyWith(chapters: freshChapters);
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -473,9 +516,12 @@ class ChapterList extends _$ChapterList {
   ///
   /// 静默失败：异常仅记日志，不打断用户当前操作，下次 bump 再试。
   Future<void> softReload() async {
+    final epoch = _epoch;
+    final request = ++_chapterRequestSequence;
     final chapterLoader = ref.read(chapterLoaderProvider);
     try {
       final fresh = await chapterLoader.loadChapters(novel.url);
+      if (!_isCurrentChapterRequest(epoch, request)) return;
       state = state.copyWith(chapters: fresh);
       _updateTotalPages();
       // 章节删光或总数减少导致当前页越界时，回退到末页
@@ -493,10 +539,46 @@ class ChapterList extends _$ChapterList {
   }
 
   /// 重新加载最后阅读位置
-  Future<void> reloadLastReadChapter() async {
-    await _loadLastReadChapter();
+  Future<void> reloadLastReadChapter() => _loadLastReadChapter(_epoch);
+}
+
+/// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
+@riverpod
+class ChapterList extends _$ChapterList with ChapterListLogic {
+  @override
+  ChapterListState build(Novel novel) => initialize(novel);
+}
+
+/// 稳定 URL family 的 Notifier。
+class ChapterListByUrl
+    extends AutoDisposeFamilyNotifier<ChapterListState, String>
+    with ChapterListLogic {
+  late final Novel _novel = Novel(
+    title: '',
+    author: '',
+    url: arg,
+  );
+
+  @override
+  Novel get novel => _novel;
+
+  @override
+  ChapterListState build(String novelUrl) {
+    assert(arg == novelUrl);
+    return initialize(_novel);
   }
 }
+
+/// 以稳定 novelUrl 为 key 的章节列表 provider。
+///
+/// 作品页只依赖 URL，Novel 对象因书架刷新被替换时不会重建章节状态。
+/// 保留下方旧 `chapterListProvider` 兼容尚未迁移的调用方；待主会话运行
+/// build_runner 后可把生成签名正式切换为 String 并移除旧入口。
+final chapterListByUrlProvider = AutoDisposeNotifierProviderFamily<
+    ChapterListByUrl, ChapterListState, String>(
+  ChapterListByUrl.new,
+  name: r'chapterListByUrlProvider',
+);
 
 /// 预加载进度监听 Provider
 ///
@@ -508,3 +590,11 @@ Stream<PreloadProgressUpdate> preloadProgress(Ref ref, Novel novel) {
   return preloadService.progressStream
       .where((update) => update.novelUrl == novel.url);
 }
+
+/// 稳定 URL 版预加载进度监听，供作品页使用。
+final preloadProgressByUrlProvider = StreamProvider.autoDispose
+    .family<PreloadProgressUpdate, String>((ref, novelUrl) {
+  final preloadService = ref.watch(preloadServiceProvider);
+  return preloadService.progressStream
+      .where((update) => update.novelUrl == novelUrl);
+});

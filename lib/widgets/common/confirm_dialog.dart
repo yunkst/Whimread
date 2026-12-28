@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:novel_app/utils/cancellation_token.dart';
 import 'base_dialog.dart';
 
 /// 通用确认对话框
@@ -40,6 +43,59 @@ import 'base_dialog.dart';
 ///   isDangerous: true,
 /// );
 /// ```
+class _CancellableConfirmDialog extends StatefulWidget {
+  final CancellationToken? cancellationToken;
+  final VoidCallback? onCancelled;
+  final ConfirmDialog child;
+
+  const _CancellableConfirmDialog({
+    required this.cancellationToken,
+    required this.onCancelled,
+    required this.child,
+  });
+
+  @override
+  State<_CancellableConfirmDialog> createState() =>
+      _CancellableConfirmDialogState();
+}
+
+class _CancellableConfirmDialogState extends State<_CancellableConfirmDialog> {
+  VoidCallback? _unregister;
+
+  @override
+  void initState() {
+    super.initState();
+    final token = widget.cancellationToken;
+    if (token?.isCancelled == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _closeOwnRoute());
+    } else {
+      _unregister = token?.register(_closeOwnRoute);
+    }
+  }
+
+  void _closeOwnRoute() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    // 取消只允许关闭本对话框 route；其上已有其它对话框时不能误 pop 顶层。
+    if (route?.isCurrent == true) {
+      Navigator.of(context).pop(false);
+    } else if (route != null) {
+      // removeRoute 不完成 showDialog 的 popped Future，需显式返回取消结果。
+      route.navigator?.removeRoute(route);
+      widget.onCancelled?.call();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unregister?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class ConfirmDialog extends BaseDialog {
   /// 对话框消息内容
   final String message;
@@ -124,26 +180,43 @@ class ConfirmDialog extends BaseDialog {
     double? width,
     double maxWidth = 560,
     bool barrierDismissible = true,
+    CancellationToken? cancellationToken,
   }) {
-    return showDialog<bool>(
+    final result = Completer<bool?>();
+    final routeFuture = showDialog<bool>(
       context: context,
       barrierDismissible: barrierDismissible,
-      builder: (context) => ConfirmDialog(
-        title: title,
-        message: message,
-        confirmText: confirmText,
-        cancelText: cancelText,
-        icon: icon,
-        confirmColor: confirmColor,
-        isDangerous: isDangerous,
-        showIconInTitle: showIconInTitle,
-        messageStyle: messageStyle,
-        textAlign: textAlign,
-        width: width,
-        maxWidth: maxWidth,
-        barrierDismissible: barrierDismissible,
+      builder: (context) => _CancellableConfirmDialog(
+        cancellationToken: cancellationToken,
+        onCancelled: () {
+          if (!result.isCompleted) result.complete(false);
+        },
+        child: ConfirmDialog(
+          title: title,
+          message: message,
+          confirmText: confirmText,
+          cancelText: cancelText,
+          icon: icon,
+          confirmColor: confirmColor,
+          isDangerous: isDangerous,
+          showIconInTitle: showIconInTitle,
+          messageStyle: messageStyle,
+          textAlign: textAlign,
+          width: width,
+          maxWidth: maxWidth,
+          barrierDismissible: barrierDismissible,
+        ),
       ),
     );
+    routeFuture.then(
+      (value) {
+        if (!result.isCompleted) result.complete(value);
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!result.isCompleted) result.completeError(error, stack);
+      },
+    );
+    return result.future;
   }
 
   @override

@@ -86,7 +86,7 @@ void main() {
     {
       final json = await callTool('execute_js', {});
       expect(json['error'], 'missing_param');
-      expect((json['missing'] as List), contains('script'));
+      expect((json['missing'] as List), contains('script 或 run_id'));
     }
 
     {

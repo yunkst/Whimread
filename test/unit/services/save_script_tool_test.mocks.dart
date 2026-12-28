@@ -120,6 +120,38 @@ class MockSiteScriptRepository extends _i1.Mock
       ) as _i3.Future<_i6.SiteScript?>);
 
   @override
+  _i3.Future<bool> hasAnyScript(String? domain) => (super.noSuchMethod(
+        Invocation.method(
+          #hasAnyScript,
+          [domain],
+        ),
+        returnValue: _i3.Future<bool>.value(false),
+      ) as _i3.Future<bool>);
+
+  @override
+  _i3.Future<List<Map<String, dynamic>>> queryByDomain(String? domain) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #queryByDomain,
+          [domain],
+        ),
+        returnValue: _i3.Future<List<Map<String, dynamic>>>.value(
+            <Map<String, dynamic>>[]),
+      ) as _i3.Future<List<Map<String, dynamic>>>);
+
+  @override
+  _i3.Future<List<Map<String, dynamic>>> listRecent({int? limit = 20}) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #listRecent,
+          [],
+          {#limit: limit},
+        ),
+        returnValue: _i3.Future<List<Map<String, dynamic>>>.value(
+            <Map<String, dynamic>>[]),
+      ) as _i3.Future<List<Map<String, dynamic>>>);
+
+  @override
   _i3.Future<_i6.SiteScript?> getById(String? id) => (super.noSuchMethod(
         Invocation.method(
           #getById,

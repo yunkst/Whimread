@@ -7,7 +7,7 @@ import '../../core/theme/app_typography.dart';
 /// 作品页目录分页控件。
 class BookPagePagination extends StatelessWidget {
   final ChapterListState state;
-  final ChapterList notifier;
+  final ChapterListLogic notifier;
 
   const BookPagePagination({
     super.key,

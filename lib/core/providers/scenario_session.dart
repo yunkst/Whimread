@@ -15,6 +15,14 @@
 /// - 每个 scenarioId → 独立的 ScenarioSession
 /// - 每个 ScenarioSession 有自己的 _pendingSegments、_agentSub、CancellationToken
 /// - 切场景不杀 Agent，只是 UI 切到另一个 session 的视图
+///
+/// 拆分单元（同库 part，本文件保留会话状态与公开编排）：
+/// - scenario_session_events.dart       事件订阅 / runId 隔离 / 事件分发 / finalize
+/// - scenario_session_projection.dart   agent messages → UI 投影（纯函数）
+/// - scenario_session_history.dart      hydrate / adoptSession / clear / rollback
+/// - scenario_session_compaction.dart   上下文压缩处理
+/// - scenario_session_rewrite.dart      标注重写启动与结果计算
+/// - scenario_session_retry.dart        回合级 / 工具级重试
 library;
 
 import 'dart:async';
@@ -23,6 +31,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../utils/cancellation_token.dart';
 import '../../models/agent_chat_message.dart';
 import '../../models/chat_session.dart';
 import '../../models/paragraph_annotation.dart';
@@ -31,6 +40,7 @@ import '../../services/logger_service.dart';
 import '../../services/novel_agent/agent_event.dart';
 import '../../services/novel_agent/compaction_note_parser.dart';
 import '../../services/novel_agent/scenarios/writing_scenario.dart';
+import '../../services/novel_agent/tool_retry_policy.dart';
 import '../../services/novel_agent/tool_result_formatter.dart';
 import '../../services/novel_agent/agent_scenario.dart';
 import '../../services/novel_agent/agent_scenario_factory.dart';
@@ -46,7 +56,11 @@ import 'reading_context_providers.dart';
 import 'subagent_providers.dart';
 import 'webview_providers.dart';
 
-part 'scenario_session_chain.dart';
+part 'scenario_session_events.dart';
+part 'scenario_session_projection.dart';
+part 'scenario_session_history.dart';
+part 'scenario_session_compaction.dart';
+part 'scenario_session_rewrite.dart';
 part 'scenario_session_retry.dart';
 
 /// 按标注重写章节的运行结果
@@ -91,7 +105,13 @@ enum SessionLifecycle {
 }
 
 /// 场景会话 — 每个场景的独立运行时
-class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
+class ScenarioSession
+    with
+        ScenarioSessionCompaction,
+        ScenarioSessionHistory,
+        ScenarioSessionMessageChain,
+        ScenarioSessionAnnotationRewrite,
+        ScenarioSessionRetry {
   @override
   final String scenarioId;
   @override
@@ -113,9 +133,12 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   List<ChatMessage> get agentMessages => List.unmodifiable(_agentMessages);
 
   // ===== 运行时状态 =====
+  @override
   bool _isRunning = false;
   @override
   bool _isTokenCancelled = false;
+  @override
+  CancellationToken? _runCancellationToken;
   @override
   final List<AgentChatSegment> _pendingSegments = [];
   @override
@@ -125,6 +148,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   /// 事件因 id 不匹配不会进入新回合。文字游戏游玩页也读取此值过滤 GM 事件。
   @override
   String? _activeRunId;
+  @override
   int _runSequence = 0;
   String? get activeRunId => _activeRunId;
 
@@ -141,10 +165,12 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
 
   /// 标注重写结果的等待器（startAnnotationRewrite 在 run 启动时设置，
   /// 由 finalize / cancel 路径完成后填充 AnnotationRewriteOutcome 后置 null）。
+  @override
   Completer<AnnotationRewriteOutcome>? _rewriteCompleter;
 
   /// 标注重写本轮的起始 agent 消息索引（含本轮 user）。finalize 后从该索引起扫描
   /// _agentMessages 计算成功 update 次数；用来排除历史轮次对本轮结果的干扰。
+  @override
   int? _rewriteStartAgentIndex;
 
   // ===== 番外创作（主聊 writing 场景直接创作） =====
@@ -155,7 +181,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   /// 后由 Agent 重调 create_side_story（锚点+需求幂等查库）找回，不丢不重。
   ActiveSideStoryWritingTarget? _activeSideStory;
 
-  /// 记录番外写入目标（scenario_session_chain 的工具事件接线入口。
+  /// 记录番外写入目标（scenario_session_events 的工具事件接线入口。
   /// 同库 mixin 只能调 mixin 声明面内的成员——selectNovel 同款模式）
   @override
   void applySideStoryTarget(ActiveSideStoryWritingTarget target) {
@@ -180,6 +206,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   );
 
   // ===== 当前小说（按 Session 隔离）=====
+  @override
   CurrentNovel? _currentNovel;
 
   // ===== 状态变更通知回调 =====
@@ -204,328 +231,12 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   @override
   List<AgentChatMessage> get _uiMessages => _projectUiMessages(_agentMessages);
 
-  /// 把 user 消息的 content（可能含图片占位文本）解析成 segments。
-  /// 占位文本 [用户上传了图片 mediaId=xxx] → ImageSegment；其余文本 → TextSegment。
-  static List<AgentChatSegment> _parseUserSegments(String content) {
-    final segments = <AgentChatSegment>[];
-    int lastEnd = 0;
-    for (final match in _imagePlaceholderRe.allMatches(content)) {
-      // 占位之前的文本（非空才加）
-      if (match.start > lastEnd) {
-        final text = content.substring(lastEnd, match.start).trim();
-        if (text.isNotEmpty) segments.add(TextSegment(text));
-      }
-      segments.add(ImageSegment(mediaId: match.group(1)!));
-      lastEnd = match.end;
-    }
-    // 尾部剩余文本
-    if (lastEnd < content.length) {
-      final text = content.substring(lastEnd).trim();
-      if (text.isNotEmpty) segments.add(TextSegment(text));
-    }
-    if (segments.isEmpty) return [TextSegment(content)];
-    return segments;
-  }
-
   /// 投影：agent ChatMessage 列表 → UI AgentChatMessage 列表
-  ///
-  /// 规则：
-  /// - system：压缩提示（[上下文压缩|...]）→ AgentChatRole.marker；
-  ///   其余 system（sys_prompt 等）跳过。
-  /// - user：直接转 AgentChatMessage.user，同时充当回合边界。
-  /// - assistant：同一回合（相邻两条 user 之间）的连续 assistant 消息合并为
-  ///   一条 AgentChatMessage，segments 按时序拼接（text → tool → text → …），
-  ///   与流式态 _pendingSegments 的结构一致，避免回合结束时一个气泡被
-  ///   LLM 协议的轮次边界拆成多个气泡。
-  /// - tool：已被前一个 assistant 吸收，跳过。
+  /// （测试可达入口；纯函数实现见 scenario_session_projection.dart）
   @visibleForTesting
   static List<AgentChatMessage> projectUiMessagesForTest(
           List<ChatMessage> msgs) =>
       _projectUiMessages(msgs);
-
-  static List<AgentChatMessage> _projectUiMessages(
-      List<ChatMessage> agentMsgs) {
-    final ui = <AgentChatMessage>[];
-
-    /// 当前回合的 segments 累积（两条 user / marker 之间）；null = 无进行中回合
-    List<AgentChatSegment>? turnSegments;
-
-    void flushTurn() {
-      final segs = turnSegments;
-      turnSegments = null;
-      if (segs == null || segs.isEmpty) return;
-      ui.add(AgentChatMessage.assistantFromSegments(segs));
-    }
-
-    for (var i = 0; i < agentMsgs.length; i++) {
-      final m = agentMsgs[i];
-      switch (m.role) {
-        case 'system':
-          // 压缩提示 system → marker（同时切断当前回合合并组）；
-          // 其余 system（sys_prompt 等）仍 continue
-          final note = CompactionNoteParser.parse(m.content ?? '');
-          if (note != null) {
-            flushTurn();
-            ui.add(AgentChatMessage.compactionMarker(note));
-          }
-          continue;
-        case 'user':
-          flushTurn();
-          ui.add(AgentChatMessage.userFromSegments(
-              _parseUserSegments(m.content ?? '')));
-          break;
-        case 'assistant':
-          final segs = turnSegments ??= <AgentChatSegment>[];
-          if (m.content != null && m.content!.isNotEmpty) {
-            segs.add(TextSegment(m.content!));
-          }
-          for (final tc in m.toolCalls ?? const <ToolCall>[]) {
-            final toolMsg = _findToolResult(agentMsgs, i, tc.id);
-            segs.add(ToolCallSegment(AgentToolCall(
-              id: tc.id,
-              name: tc.name,
-              arguments: tc.arguments,
-              status: toolMsg == null
-                  ? AgentToolStatus.running
-                  : _toolResultSucceeded(toolMsg.content)
-                      ? AgentToolStatus.completed
-                      : AgentToolStatus.error,
-              result: toolMsg?.content,
-            )));
-          }
-          break;
-        case 'tool':
-          // 已被 assistant 吸收
-          break;
-        default:
-          break;
-      }
-    }
-    flushTurn();
-    return ui;
-  }
-
-  /// 工具结果只要包含 error 字段就是失败；纯文本工具没有该字段。
-  /// 投影历史时不能把“有结果”误当成“执行成功”。
-  static bool _toolResultSucceeded(String? content) {
-    if (content == null || content.isEmpty) return true;
-    try {
-      final decoded = jsonDecode(content);
-      return decoded is! Map<String, dynamic> || !decoded.containsKey('error');
-    } catch (_) {
-      return true;
-    }
-  }
-
-  /// 从 fromIndex+1 开始找 role='tool' 且 toolCallId 匹配的消息
-  static ChatMessage? _findToolResult(
-      List<ChatMessage> msgs, int fromIndex, String toolCallId) {
-    for (var i = fromIndex + 1; i < msgs.length; i++) {
-      final m = msgs[i];
-      if (m.role == 'tool' && m.toolCallId == toolCallId) return m;
-      if (m.role == 'assistant' || m.role == 'user') break;
-    }
-    return null;
-  }
-
-  /// 由 ScenarioSessionsNotifier 在 UI 切换 sessionId 时调用。仅在确实改变时清空并重新 hydrate。
-  ///
-  /// 同 scenario 切不同 sessionId 时必须中断老 agent——避免流式 segment
-  /// 落进新 sessionId 的内存/DB 造成数据污染。cancel 时 _sessionId 仍是老的，
-  /// partial 正确落库到老会话历史。
-  /// 跨 scenario 切场景不杀 Agent（by design，UI 切的是另一个 ScenarioSession 实例）。
-  Future<void> adoptSession(int? newSessionId) async {
-    if (_sessionId == newSessionId) return;
-
-    // 运行中切会话：先 cancel 老 agent，避免数据污染
-    if (_isRunning) {
-      LoggerService.instance.w(
-        'ScenarioSession [$scenarioId] adoptSession 时中断老 agent, '
-        'oldSessionId=$_sessionId → newSessionId=$newSessionId',
-        category: LogCategory.ai,
-        tags: ['session', 'adopt', 'interrupt', scenarioId],
-      );
-      await cancel();
-    }
-
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 切换 sessionId $_sessionId → $newSessionId',
-      category: LogCategory.ai,
-      tags: ['session', 'switch', scenarioId],
-    );
-    _sessionId = newSessionId;
-    _pendingSegments.clear();
-    _agentMessages.clear();
-    _activeSideStory = null;
-    _lifecycle = SessionLifecycle.fresh;
-
-    // 小说上下文跟随会话走：从 DB 恢复目标会话持久化的 currentNovelId，
-    // 而不是一律清空（切历史会话后 LLM 才知道原本书在写哪本）。
-    // newSessionId == null 表示开启全新会话，无上下文可恢复，保持清空。
-    CurrentNovel? restoredNovel;
-    if (newSessionId != null) {
-      try {
-        final row = await _ref
-            .read(chatSessionRepositoryProvider)
-            .getSession(newSessionId);
-        final novelId = row?.currentNovelId;
-        if (novelId != null) {
-          restoredNovel = await loadNovel(_ref, novelId);
-        }
-      } catch (e, st) {
-        LoggerService.instance.e(
-          'ScenarioSession [$scenarioId] adoptSession 恢复 currentNovel 失败: $e',
-          stackTrace: st.toString(),
-          category: LogCategory.ai,
-          tags: ['session', 'adopt', 'novel', 'failed', scenarioId],
-        );
-      }
-    }
-    // 打开历史会话 = 切换工作上下文：恢复的小说同时写入全局选择，
-    // 让「当前选择的小说」始终等于用户正在操作的会话的小说
-    //（原 issue #24 的「恢复不写全局」决策已按新需求反转；
-    // 工具读取仍走会话私有的 _currentNovel，全局仅作为 UI/选择状态）。
-    _ref.read(currentNovelProvider.notifier).state = restoredNovel;
-    _currentNovel = restoredNovel;
-    _state = _state.copyWith(
-      messages: const [],
-      isLoading: false,
-      streamingSegments: const [],
-      error: null,
-      currentNovel: restoredNovel,
-      clearCurrentNovel: restoredNovel == null,
-    );
-    _notifyStateChanged();
-  }
-
-  /// 如果 _sessionId 不为空且 _agentMessages 为空，主动从 DB 加载。
-  Future<void> hydrateIfNeeded() async {
-    final sid = _sessionId;
-    if (sid == null) return;
-    if (_agentMessages.isNotEmpty) return;
-    try {
-      final repo = _ref.read(chatSessionRepositoryProvider);
-      final session = await repo.getSession(sid);
-      if (session == null) {
-        LoggerService.instance.w(
-          'ScenarioSession [$scenarioId] hydrate 失败：sessionId=$sid 不存在',
-          category: LogCategory.ai,
-          tags: ['session', 'hydrate', 'missing', scenarioId],
-        );
-        return;
-      }
-      final records = await repo.listMessages(sid);
-      _agentMessages.clear();
-      for (final r in records) {
-        _agentMessages.add(r.toAgentMessage());
-      }
-      // 恢复小说上下文：内存已有值优先（用户可能在 fire-and-forget hydrate
-      // 完成前刚选了书，不能被竞态抹掉）；否则从 DB 持久值恢复；
-      // 两处都没有（从未选过 / 小说已删除）才清空。
-      // loadNovel 的 await 期间用户/工具可能已调用 selectNovel 抢先改写
-      // 内存，返回后必须再读一次内存、非空则保留（issue #22 双向守卫）。
-      var novel = _currentNovel;
-      if (novel == null && session.currentNovelId != null) {
-        final restored = await loadNovel(_ref, session.currentNovelId!);
-        novel = _currentNovel ?? restored;
-        // 从 DB 恢复成功且未被并发选书抢占 → 全局选择跟随会话
-        //（与 adoptSession 一致；identical 排除了"内存已有值"分支）
-        if (identical(novel, restored)) {
-          _ref.read(currentNovelProvider.notifier).state = novel;
-        }
-      }
-      _currentNovel = novel;
-      _state = _state.copyWith(
-        messages: _uiMessages,
-        currentNovel: novel,
-        clearCurrentNovel: novel == null,
-        scenarioDisplayName: _state.scenarioDisplayName,
-      );
-      LoggerService.instance.i(
-        'ScenarioSession [$scenarioId] hydrate sessionId=$sid '
-        '→ ${_agentMessages.length} 条 agent 消息, novel=${novel?.title ?? "无"}',
-        category: LogCategory.ai,
-        tags: ['session', 'hydrate', 'success', scenarioId],
-      );
-      _notifyStateChanged();
-    } catch (e, st) {
-      LoggerService.instance.e(
-        'ScenarioSession [$scenarioId] hydrate 失败: $e',
-        stackTrace: st.toString(),
-        category: LogCategory.ai,
-        tags: ['session', 'hydrate', 'failed', scenarioId],
-      );
-    }
-  }
-
-  /// 冷启动用：sessionId 未知时选最近 session 再 hydrate，找不到则保持空白等用户发消息。
-  ///
-  /// 注意：此路径只服务"刚进入 scenario 时展示上次聊到哪"的冷启动场景。
-  /// 发消息路径走 [_ensureSessionId]，不复用最近 session，避免把新对话悄悄并入旧会话。
-  Future<void> hydrateFromRecentIfNeeded() async {
-    if (_sessionId != null) {
-      await hydrateIfNeeded();
-      return;
-    }
-    if (_agentMessages.isNotEmpty) return;
-    try {
-      final repo = _ref.read(chatSessionRepositoryProvider);
-      final list = await repo.listSessionsByScenario(scenarioId, limit: 1);
-      if (list.isEmpty) return;
-      _sessionId = list.first.id;
-      _ref.read(currentChatSessionIdProvider(scenarioId).notifier).state =
-          _sessionId;
-      LoggerService.instance.i(
-        'ScenarioSession [$scenarioId] 复用最近 session id=$_sessionId',
-        category: LogCategory.ai,
-        tags: ['session', 'reuse', scenarioId],
-      );
-      await hydrateIfNeeded();
-    } catch (e, st) {
-      LoggerService.instance.e(
-        'ScenarioSession [$scenarioId] hydrateFromRecentIfNeeded 失败: $e',
-        stackTrace: st.toString(),
-        category: LogCategory.ai,
-        tags: ['session', 'hydrate_recent', 'failed', scenarioId],
-      );
-    }
-  }
-
-  /// 发消息用：已有 sessionId 则沿用，否则强制新建——绝不隐式复用"最近一个 session"。
-  ///
-  /// 设计原因：若发消息时复用 updatedAt 最近的 session，会把用户预期中的"新对话"
-  /// 悄悄追加进上一段可能完全无关的旧会话（甚至跨小说上下文错位），违背用户直觉。
-  /// 想继续旧对话请走历史列表显式切换。
-  Future<void> _ensureSessionId() async {
-    if (_sessionId != null) {
-      await hydrateIfNeeded();
-      return;
-    }
-    try {
-      final repo = _ref.read(chatSessionRepositoryProvider);
-      // 会话名 = 当前选中的小说（用户可随时手动重命名覆盖）
-      final id = await repo.createSession(ChatSession(
-        scenarioId: scenarioId,
-        title: _currentNovel?.title ?? '',
-        currentNovelId: _currentNovel?.id,
-        currentNovelTitle: _currentNovel?.title,
-      ));
-      _sessionId = id;
-      _ref.read(currentChatSessionIdProvider(scenarioId).notifier).state = id;
-      LoggerService.instance.i(
-        'ScenarioSession [$scenarioId] 发消息新建 session id=$id',
-        category: LogCategory.ai,
-        tags: ['session', 'create', 'send', scenarioId],
-      );
-    } catch (e, st) {
-      LoggerService.instance.e(
-        'ScenarioSession [$scenarioId] _ensureSessionId 失败: $e',
-        stackTrace: st.toString(),
-        category: LogCategory.ai,
-        tags: ['session', 'ensure_id', 'failed', scenarioId],
-      );
-    }
-  }
 
   AgentChatState get state => _state;
   bool get isRunning => _isRunning;
@@ -535,11 +246,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   void setOnStateChanged(VoidCallback? callback) {
     _onStateChanged = callback;
   }
-
-  /// 占位文本契约：用户上传图片时拼进 content，供 agent 识别 + 投影层还原。
-  /// 格式：[用户上传了图片 mediaId=<mediaId>]
-  static final RegExp _imagePlaceholderRe =
-      RegExp(r'\[用户上传了图片 mediaId=([^\]]+)\]');
 
   /// 发送消息 — Agent 在本 session 内独立运行
   ///
@@ -632,6 +338,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
 
   /// 启动一轮 Agent 回合
   Future<void> _beginAgentRun(String userInput) async {
+    _runCancellationToken = CancellationToken();
     _isTokenCancelled = false;
     _lifecycle = SessionLifecycle.active;
     _isRunning = true;
@@ -663,6 +370,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   /// （之前 ReAct 失败在某 tool 调用之后）。无论哪种情况，service 都会原样传给 loop.run。
   @override
   Future<void> _resumeAgentRun() async {
+    _runCancellationToken = CancellationToken();
     _lifecycle = SessionLifecycle.active;
     _isRunning = true;
     _isTokenCancelled = false;
@@ -706,6 +414,10 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
       tags: ['session', 'cancel', scenarioId],
     );
 
+    // 先取消启动/运行期共享令牌，后续每个 await 边界都能立即观察到。
+    _runCancellationToken?.cancel(reason: 'ScenarioSession.cancel');
+    _isTokenCancelled = true;
+
     // 级联取消本 session 派出的所有活跃子 Agent run
     final sessionIdStr = _sessionId?.toString();
     if (sessionIdStr != null) {
@@ -714,7 +426,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
 
     // 通过 service 层取消 agent_loop 正在检查的 token
     _ref.read(novelAgentServiceProvider).cancelFor(scenarioId);
-    _isTokenCancelled = true;
     _activeRunId = null;
     _agentSub?.cancel();
     _agentSub = null;
@@ -736,21 +447,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     _pendingRewriteTarget = null;
   }
 
-  /// 统一中断守卫 — 所有写操作的第一道（也是唯一一道）运行中处理。
-  ///
-  /// 设计契约（interrupt-then-act）：运行中触发任何写操作 = 先 cancel 落库当前
-  /// partial，再执行新操作。UI 层不再做业务拦截，只保留纯视觉反馈。
-  /// 切场景（跨 scenarioId）不走此路径，保持 by design 的"不杀 Agent"。
-  Future<void> _interruptIfRunning() async {
-    if (!_isRunning) return;
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 写操作触发中断运行中的 agent',
-      category: LogCategory.ai,
-      tags: ['session', 'interrupt', scenarioId],
-    );
-    await cancel();
-  }
-
   /// 切换当前小说（本 session 独享）
   @override
   Future<CurrentNovel?> selectNovel(int novelId) async {
@@ -766,310 +462,12 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
     return novel;
   }
 
-  /// 清空对话（保留场景和小说上下文）
-  ///
-  /// 运行中清空：先清空内存（包括 _pendingSegments）→ 再 cancel。
-  /// 此时 cancel 走 else 分支不落库残缺 partial，与"清空"语义一致。
-  /// 不走 _interruptIfRunning()，因为该方法的语义是"先 cancel 落 partial"，
-  /// 与本方法的"先清空，不留残缺"相反。
-  Future<void> clearConversation() async {
-    final wasRunning = _isRunning;
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 清空对话 sessionId=$_sessionId (wasRunning=$wasRunning)',
-      category: LogCategory.ai,
-      tags: ['session', 'clear', scenarioId],
-    );
-    _pendingSegments.clear();
-    _agentMessages.clear();
-    _activeSideStory = null;
-
-    _state = AgentChatState(
-      scenarioId: scenarioId,
-      scenarioDisplayName: _state.scenarioDisplayName,
-      currentNovel: _currentNovel,
-    );
-    _notifyStateChanged();
-
-    // 后台 cancel：因 _pendingSegments 已空，cancel 走 else 分支仅做状态重置，
-    // 不会落库残缺 partial。放在 clearMessagesFromDb 之前保证最终 DB 状态 = 清空。
-    if (wasRunning) {
-      await cancel();
-    }
-
-    unawaited(_persistence.clearMessagesFromDb());
-  }
-
-  /// 启动按标注重写章节（仅 annotation_rewrite 场景使用）。
-  ///
-  /// 与 [sendMessage] 的差异：
-  /// - 用户消息由调用方决定（带标注列表），不调 buildUserContextPrefix 注入阅读上下文，
-  ///   避免 system prompt 与 user 输入语义错位。
-  /// - AgentScenarioContext 携带 [_pendingRewriteTarget]，factory 据此构造
-  ///   [AnnotationRewriteScenario] 把工具锁死在目标章节上。
-  /// - 每轮 runId 由会话逐轮生成，所有事件打标；取消后旧 run 的迟到事件
-  ///   不会进入新回合。
-  /// - 返回 [AnnotationRewriteOutcome]：调用方据此决定是否清理章节标注
-  ///   （成功 → 清；失败 → 保留以便重试）。
-  ///
-  /// 完成时机：返回前确保 _handleAgentEvent 已把 AgentDoneEvent / AgentErrorEvent
-  /// 消费完毕（finalize 已把 tool 结果并入 _agentMessages），[_rewriteCompleter]
-  /// 在 finalize/cancel/error 路径完成后填充 outcome，await 拿到时 _agentMessages
-  /// 已是最终状态，可直接扫描本轮成功 update 次数。
-  Future<AnnotationRewriteOutcome> startAnnotationRewrite({
-    required String novelUrl,
-    required String novelTitle,
-    required String chapterUrl,
-    required String chapterTitle,
-    required int lockedPosition,
-    required List<ParagraphAnnotation> annotations,
-  }) async {
-    if (scenarioId != ScenarioIds.annotationRewrite) {
-      throw StateError(
-          'startAnnotationRewrite 只能在 annotation_rewrite 场景的 session 上调用，当前 scenarioId=$scenarioId');
-    }
-    if (_isRunning) {
-      throw StateError('session已已有 agent 在运行，请等待完成或取消后再试');
-    }
-
-    // 每次改写都是干净开始：清空上一轮历史（内存 + DB），改写会话不积压上下文，
-    // 上一轮的章节内容/标注不进入本轮 LLM。顺序有讲究：
-    // 1) 先清 DB（此后任何 hydrate 都只能读到空）
-    // 2) 再 _ensureSessionId（冷启动 hydrate 读到的必然是空）
-    // 3) 最后清内存（兜底掉与 get() 冷启动 hydrateFromRecentIfNeeded
-    //    并发竞态时 hydrate 带回的旧消息——其赋值必然发生在本次清空之前）
-    // 不走 clearConversation()：它对 DB 清理是 fire-and-forget，无法保证先于 hydrate。
-    await _persistence.clearMessagesFromDb();
-    await _ensureSessionId();
-    _pendingSegments.clear();
-    _agentMessages.clear();
-    _activeSideStory = null;
-    _state = _state.copyWith(
-      messages: const [],
-      isLoading: false,
-      streamingSegments: const [],
-      error: null,
-    );
-    _notifyStateChanged();
-
-    final target = AnnotationRewriteTarget(
-      novelUrl: novelUrl,
-      novelTitle: novelTitle,
-      chapterUrl: chapterUrl,
-      chapterTitle: chapterTitle,
-      lockedPosition: lockedPosition,
-      annotations: annotations,
-    );
-    _pendingRewriteTarget = target;
-
-    final annText = annotations
-        .map((a) =>
-            '- 第 ${a.paragraphIndex + 1} 段（"${a.paragraphPreview}"）：${a.content}')
-        .join('\n');
-    final userContent = '按标注改写《$chapterTitle》（共 ${annotations.length} 条标注）：\n'
-        '$annText\n'
-        '\n'
-        '先 read_chapter_content 读取全文；规划需要联动的修改范围（标注可能牵动上下文与章节走向）；'
-        '逐段 update_chapter_content 替换；完成后简短总结结束。';
-
-    final userMsg = ChatMessage(role: 'user', content: userContent);
-    _agentMessages.add(userMsg);
-    _rewriteStartAgentIndex = _agentMessages.length - 1;
-    _state = _state.copyWith(
-      messages: _uiMessages,
-      isLoading: true,
-      streamingSegments: const [],
-      error: null,
-    );
-    _notifyStateChanged();
-    await _persistence.persistAgentMessage(userMsg);
-
-    final completer = Completer<AnnotationRewriteOutcome>();
-    _rewriteCompleter = completer;
-
-    _isTokenCancelled = false;
-    _lifecycle = SessionLifecycle.active;
-    _isRunning = true;
-    _pendingSegments.clear();
-
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 启动标注重写: chapter=$chapterTitle '
-      'annotations=${annotations.length} position=$lockedPosition sessionId=$_sessionId',
-      category: LogCategory.ai,
-      tags: ['session', 'rewrite', 'start', scenarioId],
-    );
-
-    try {
-      await _launchAgentRun(
-        resume: false,
-        userInput: userContent,
-      );
-    } catch (e, st) {
-      LoggerService.instance.e(
-        'ScenarioSession [$scenarioId] 标注重写异常: $e',
-        stackTrace: st.toString(),
-        category: LogCategory.ai,
-        tags: ['session', 'rewrite', 'exception', scenarioId],
-      );
-      _finalizeAgentResponse(error: '改写异常: $e');
-      _maybeCompleteRewriteCompleter(error: '改写异常: $e');
-    }
-
-    // 等待 finalize 把工具结果并入 _agentMessages（completer 在 AgentDoneEvent /
-    // AgentErrorEvent / cancel 路径完成后填充）。
-    return await completer.future;
-  }
-
-  /// finalize / cancel / 异常路径完成后填充 [_rewriteCompleter]（一次性）。
-  ///
-  /// [error] 非空时整轮视为失败；为空时按本轮 _agentMessages 内的成功
-  /// update_chapter_content 工具调用次数判定 success。
-  @override
-  void _maybeCompleteRewriteCompleter({String? error}) {
-    final completer = _rewriteCompleter;
-    if (completer == null || completer.isCompleted) return;
-    _rewriteCompleter = null;
-    _pendingRewriteTarget = null;
-
-    final outcome = _computeAnnotationRewriteOutcome(error: error);
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 标注重写完成: success=${outcome.success} '
-      'updateCount=${outcome.updateCount}${outcome.error != null ? ' error=${outcome.error}' : ''}',
-      category: LogCategory.ai,
-      tags: ['session', 'rewrite', 'done', scenarioId],
-    );
-    completer.complete(outcome);
-  }
-
-  /// 从本轮 agent 消息扫描成功 update_chapter_content 次数。
-  ///
-  /// - [error] 非空 → 失败（返回 failure）
-  /// - 遍历 [_rewriteStartAgentIndex, _agentMessages.length)：
-  ///   - assistant 含 toolCalls name=='update_chapter_content'
-  ///   - 紧跟其后的 tool 消息 content 解析为 JSON，success==true 视为成功
-  /// - 最终 success = error==null && updateCount>0
-  AnnotationRewriteOutcome _computeAnnotationRewriteOutcome({String? error}) {
-    final startIdx = _rewriteStartAgentIndex;
-    _rewriteStartAgentIndex = null;
-    if (error != null) {
-      return AnnotationRewriteOutcome.failure(error);
-    }
-    if (startIdx == null) {
-      return AnnotationRewriteOutcome.failure('未记录本轮起始索引');
-    }
-
-    var updateCount = 0;
-    for (var i = startIdx; i < _agentMessages.length; i++) {
-      final m = _agentMessages[i];
-      if (m.role != 'assistant') continue;
-      final calls = m.toolCalls;
-      if (calls == null || calls.isEmpty) continue;
-      for (final c in calls) {
-        if (c.name != 'update_chapter_content') continue;
-        // 找紧随的 tool result
-        final toolMsg = _findToolResult(_agentMessages, i, c.id);
-        if (toolMsg == null) continue;
-        try {
-          final parsed =
-              jsonDecode(toolMsg.content ?? '') as Map<String, dynamic>;
-          if (parsed['success'] == true) updateCount++;
-        } catch (_) {
-          // 非 JSON 或解析失败 → 不计入成功
-        }
-      }
-    }
-    return AnnotationRewriteOutcome(
-      success: updateCount > 0,
-      updateCount: updateCount,
-      error: updateCount == 0 ? '改写未产生任何写库动作' : null,
-    );
-  }
-
-  /// 回滚到指定 user 消息 — 删除该消息及之后的所有记录,
-  /// 并通过 [contentCallback] 把该消息文本回传给 UI。
-  ///
-  /// [index] 指向 UI messages（AgentChatMessage）中的 user 消息。
-  ///
-  /// 运行中回滚 = cancel 当前回合（落库 partial 到 _agentMessages 末尾）→ 然后
-  /// 按 index 切。partial 会和被回滚的消息一起被 `removeRange` 砍掉，行为干净。
-  /// 返回 Future[bool] 是为了与新签名 await 链一致；运行中不再返回 false，
-  /// 业务校验失败（越界/非 user）仍返回 false。
-  Future<bool> rollbackToMessage(
-    int index, {
-    required void Function(String content) contentCallback,
-  }) async {
-    // 运行中：先 cancel 落 partial（partial 在末尾会被下方 removeRange 一并砍掉）
-    await _interruptIfRunning();
-
-    final uiMsgs = _uiMessages;
-    if (index < 0 || index >= uiMsgs.length) {
-      LoggerService.instance.w(
-        'ScenarioSession [$scenarioId] 回滚索引越界: index=$index, len=${uiMsgs.length}',
-        category: LogCategory.ai,
-        tags: ['session', 'rollback', 'out_of_bounds', scenarioId],
-      );
-      return false;
-    }
-    final target = uiMsgs[index];
-    if (target.role != AgentChatRole.user) {
-      LoggerService.instance.w(
-        'ScenarioSession [$scenarioId] 回滚目标非 user 消息',
-        category: LogCategory.ai,
-        tags: ['session', 'rollback', 'not_user', scenarioId],
-      );
-      return false;
-    }
-
-    // UI index → agent index：在 _agentMessages 中找到对应 uiMsgs[index] 的位置。
-    // _uiMessages 包含 user 和 assistant 回合（system/tool 被跳过/吸收，
-    // 且同一回合的连续 assistant 消息合并为一条 UI 消息），因此按投影分组计数：
-    // assistant 只有在不处于「上一条可见消息也是 assistant」的合并运行中时
-    // 才算新的 UI 条目。
-    int agentIdx = -1;
-    int uiCount = 0;
-    bool inAssistantRun = false;
-    for (int i = 0; i < _agentMessages.length; i++) {
-      final role = _agentMessages[i].role;
-      if (role == 'system' || role == 'tool') continue;
-      if (role == 'assistant' && inAssistantRun) continue;
-      if (uiCount == index) {
-        agentIdx = i;
-        break;
-      }
-      uiCount++;
-      inAssistantRun = role == 'assistant';
-    }
-    if (agentIdx < 0) return false;
-
-    final userContent = _agentMessages[agentIdx].content ?? '';
-    LoggerService.instance.i(
-      'ScenarioSession [$scenarioId] 回滚至 agentIdx=$agentIdx, '
-      '删除之后 ${_agentMessages.length - agentIdx} 条 agent 消息',
-      category: LogCategory.ai,
-      tags: ['session', 'rollback', scenarioId],
-    );
-
-    _agentMessages.removeRange(agentIdx, _agentMessages.length);
-    _state = _state.copyWith(
-      messages: _uiMessages,
-      isLoading: false,
-      streamingSegments: const [],
-      error: null,
-    );
-    _notifyStateChanged();
-
-    unawaited(
-        _persistence.rewriteAgentMessagesInDb(agentIdx, logTag: 'db_rewrite'));
-    // rollback 砍掉了 user 消息及其后所有内容，失败轮标记必然失效 → 清空避免 retry 误用
-    _failedRoundStartIndex = null;
-    contentCallback(userContent);
-    return true;
-  }
-
   void dispose() {
     // 同步通知 agent loop 停止，避免 LLM/工具资源继续消耗；
     // cancelFor 内部用 _isTokenCancelled 做软中断，不会抛错。
     if (_isRunning) {
       try {
+        _runCancellationToken?.cancel(reason: 'session disposed');
         _ref.read(novelAgentServiceProvider).cancelFor(scenarioId);
       } catch (e, st) {
         LoggerService.instance.e(
@@ -1092,62 +490,6 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
 
   // ===== 内部实现 =====
 
-  /// 启动一轮 agent run — 三处样板（[_beginAgentRun] / [_resumeAgentRun] /
-  /// [startAnnotationRewrite]）的收敛点。
-  ///
-  /// 统一处理：cancel 老 [_agentSub] → 重新订阅全局事件流 → 组装 history →
-  /// [_buildScenarioContext] → 调 service 启动 run。
-  ///
-  /// - [resume]=true：走 resumeFromMessages 续跑，_agentMessages 原样全量传给
-  ///   loop（不 append user、不注入阅读上下文前缀，user 已是 history 的一部分）。
-  /// - runId 可选；默认由本会话生成逐轮递增的隔离 id，所有主路径事件都打标。
-  Future<void> _launchAgentRun({
-    required bool resume,
-    String? userInput,
-    String? runId,
-  }) async {
-    final agentService = _ref.read(novelAgentServiceProvider);
-    // 每轮主 Agent run 都使用独立 id；text_game 游玩页通过 activeRunId
-    // 动态读取，不再依赖 sessionId，取消后重发也不会接收旧 run 的事件。
-    final effectiveRunId =
-        runId ?? '$scenarioId:${_sessionId ?? 'pending'}:${++_runSequence}';
-    _activeRunId = effectiveRunId;
-    await _agentSub?.cancel();
-    _agentSub = agentService.events.listen(_handleAgentEvent);
-
-    // history 组装：resume 原样传全量；新建 run 去掉末尾的 user（由 service append）
-    final history = List<ChatMessage>.from(_agentMessages);
-    if (!resume && history.isNotEmpty && history.last.role == 'user') {
-      history.removeLast();
-    }
-
-    final scenarioContext = await _buildScenarioContext();
-
-    if (resume) {
-      await agentService.resumeFromMessages(
-        scenarioId: scenarioId,
-        initialMessages: history,
-        scenarioContext: scenarioContext,
-        runId: effectiveRunId,
-      );
-    } else {
-      await agentService.sendMessage(
-        userInput: userInput!,
-        history: history,
-        scenarioId: scenarioId,
-        scenarioContext: scenarioContext,
-        runId: effectiveRunId,
-      );
-    }
-  }
-
-  /// 运行 Agent — 订阅全局 AgentService 的事件流
-  Future<void> _runAgent(String userInput) async {
-    await _launchAgentRun(resume: false, userInput: userInput);
-  }
-
-  /// 处理 Agent 事件 — 只更新本 session 的 _pendingSegments
-  ///
   @override
   void _notifyStateChanged() {
     _onStateChanged?.call();
@@ -1177,7 +519,8 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
   /// - 不注入阅读上下文 / 当前小说（游戏的 user 消息是玩家输入，
   ///   阅读上下文前缀会污染玩家语义）
   @override
-  Future<AgentScenarioContext> _buildScenarioContext() async {
+  Future<AgentScenarioContext> _buildScenarioContext(
+      {CancellationToken? cancellationToken}) async {
     final isTextGame = scenarioId == ScenarioIds.textGame;
     final readingContext =
         isTextGame ? null : _ref.read(readingContextProvider);
@@ -1208,6 +551,7 @@ class ScenarioSession with ScenarioSessionMessageChain, ScenarioSessionRetry {
       readingContext: readingContext,
       webviewController: useHeadless ? null : webviewController,
       currentUrl: currentUrl,
+      cancellationToken: cancellationToken ?? _runCancellationToken,
       useHeadlessWebView: useHeadless,
       currentNovelId: isTextGame ? null : _currentNovel?.id,
       currentNovelTitle: isTextGame ? null : _currentNovel?.title,

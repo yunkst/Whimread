@@ -4,10 +4,7 @@ import '../models/chapter.dart';
 import '../services/headless_webview_content_service.dart';
 import '../services/headless_webview_errors.dart';
 import '../core/interfaces/repositories/i_chapter_repository.dart';
-import '../core/providers/bookshelf_mutation_provider.dart';
-import '../core/providers/chapter_mutation_provider.dart';
 import '../core/providers/reader_state_providers.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// ReaderContentController (新版本)
 ///
@@ -20,8 +17,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// 使用方式：
 /// ```dart
 /// final controller = ReaderContentController(
-///   ref: ref,
-///   chapterRepository: _chapterRepository,
+///   contentNotifier: contentNotifier,
+///   readContentState: () => contentState,
+///   chapterRepository: chapterRepository,
+///   cacheChapter: cacheChapter,
+///   updateReadProgress: updateReadProgress,
 /// );
 ///
 /// await controller.loadChapter(chapter, novel);
@@ -29,28 +29,41 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///
 /// 状态变化通过Provider自动通知UI更新
 ///
-/// 注意：阅读进度更新已迁移至 [BookshelfMutationNotifier.updateReadProgress]，
-/// 故构造函数不再需要 `novelRepository` 参数——所有"写库 + invalidate"统一经
-/// Notifier 收口，避免 [reading progress bug] 重演。
+/// 注意：阅读进度更新由阅读页注入的 `updateReadProgress` 回调负责，统一经
+/// BookshelfMutationNotifier 收口，避免直接写库绕过书架刷新。
 ///
 /// [reading progress bug]: 阅读完返回书架看不到进度更新，原因为直接调用
 /// `INovelRepository.updateLastReadChapter` 绕过了 Notifier 的 invalidate。
 class ReaderContentController {
   // ========== 依赖服务 ==========
   final IChapterRepository _chapterRepository;
-  final WidgetRef _ref;
+  final ChapterContentStateNotifier _contentNotifier;
+  final ChapterContentState Function() _readContentState;
+  final Future<void> Function(String novelUrl, Chapter chapter, String content)
+      _cacheChapter;
+  final Future<void> Function(String novelUrl, int chapterIndex)
+      _updateReadProgress;
   final HeadlessWebViewContentService? _headlessService;
   final bool Function() _isMounted;
 
   // ========== 构造函数 ==========
 
   ReaderContentController({
-    required WidgetRef ref,
+    required ChapterContentStateNotifier contentNotifier,
+    required ChapterContentState Function() readContentState,
     required IChapterRepository chapterRepository,
+    required Future<void> Function(
+            String novelUrl, Chapter chapter, String content)
+        cacheChapter,
+    required Future<void> Function(String novelUrl, int chapterIndex)
+        updateReadProgress,
     HeadlessWebViewContentService? headlessService,
     bool Function()? isMounted,
-  })  : _ref = ref,
+  })  : _contentNotifier = contentNotifier,
+        _readContentState = readContentState,
         _chapterRepository = chapterRepository,
+        _cacheChapter = cacheChapter,
+        _updateReadProgress = updateReadProgress,
         _headlessService = headlessService,
         _isMounted = isMounted ?? (() => true);
 
@@ -68,7 +81,7 @@ class ReaderContentController {
     bool forceRefresh = false,
     bool resetScrollPosition = true,
   }) async {
-    final notifier = _ref.read(chapterContentStateNotifierProvider.notifier);
+    final notifier = _contentNotifier;
 
     // 设置当前上下文（同时开启新加载世代：await 后所有回写按世代校验，
     // 期间切章会让本世代的 setContent/setLoading 全部作废）
@@ -139,11 +152,7 @@ class ReaderContentController {
       // 验证通过，缓存章节（forceRefresh时覆盖旧缓存）
       // 走 ChapterMutationNotifier 收口：写库 + bump signal 触发章节列表软刷新
       // （isCached 标记实时变 true）
-      await _ref.read(chapterMutationProvider.notifier).cacheChapter(
-            novel.url,
-            chapter,
-            content,
-          );
+      await _cacheChapter(novel.url, chapter, content);
       LoggerService.instance.i(
         'ReaderContentController: 已缓存章节 - ${content.length}字符',
         category: LogCategory.ui,
@@ -209,12 +218,8 @@ class ReaderContentController {
       throw Exception('获取到的章节内容过短（${trimmedContent.length}字符）');
     }
 
-    // 走 ChapterMutationNotifier 收口：写库 + bump signal（isCached 实时变 true）
-    await _ref.read(chapterMutationProvider.notifier).cacheChapter(
-          novel.url,
-          chapter,
-          content,
-        );
+    // 缓存写路径由阅读页注入，统一经 ChapterMutationNotifier 收口。
+    await _cacheChapter(novel.url, chapter, content);
     LoggerService.instance.i(
       'ReaderContentController: 拼接章节已抓取并缓存 - ${chapter.title} (${content.length}字符)',
       category: LogCategory.ui,
@@ -228,16 +233,13 @@ class ReaderContentController {
   /// [novelUrl] 小说URL
   /// [chapter] 当前章节
   ///
-  /// 走 [BookshelfMutationNotifier.updateReadProgress] 统一收口：
-  /// 写库成功后自动 invalidate `bookshelfNovelsProvider`，书架页"最近阅读"
+  /// 写库成功后自动 invalidate 书架查询 family，书架页"最近阅读"
   /// 立即刷新；以前直接调 `INovelRepository.updateLastReadChapter` 会绕过
   /// Notifier，导致阅读完返回书架看不到进度更新。
   Future<void> updateReadingProgress(String novelUrl, Chapter chapter) async {
     try {
       final chapterIndex = chapter.chapterIndex ?? 0;
-      await _ref
-          .read(bookshelfMutationProvider.notifier)
-          .updateReadProgress(novelUrl, chapterIndex);
+      await _updateReadProgress(novelUrl, chapterIndex);
       LoggerService.instance.d(
         'ReaderContentController: 已更新阅读进度 - 章节$chapterIndex',
         category: LogCategory.ui,
@@ -254,9 +256,7 @@ class ReaderContentController {
 
   /// 更新内容（用于改写等需要直接更新内容的场景）
   void setContent(String newContent) {
-    _ref
-        .read(chapterContentStateNotifierProvider.notifier)
-        .updateContent(newContent);
+    _contentNotifier.updateContent(newContent);
     LoggerService.instance.d(
       'ReaderContentController: 内容已更新 - ${newContent.length}字符',
       category: LogCategory.ui,
@@ -267,23 +267,19 @@ class ReaderContentController {
   // ========== Getters ==========
 
   /// 章节内容（从Provider获取）
-  String get content => _ref.read(chapterContentStateNotifierProvider).content;
+  String get content => _readContentState().content;
 
-  /// 是否正在加载（从Provider获取）
-  bool get isLoading =>
-      _ref.read(chapterContentStateNotifierProvider).isLoading;
+  /// 是否正在加载（从 Provider 获取）
+  bool get isLoading => _readContentState().isLoading;
 
-  /// 错误信息（从Provider获取）
-  String get errorMessage =>
-      _ref.read(chapterContentStateNotifierProvider).errorMessage;
+  /// 错误信息（从 Provider 获取）
+  String get errorMessage => _readContentState().errorMessage;
 
-  /// 当前章节（从Provider获取）
-  Chapter? get currentChapter =>
-      _ref.read(chapterContentStateNotifierProvider).currentChapter;
+  /// 当前章节（从 Provider 获取）
+  Chapter? get currentChapter => _readContentState().currentChapter;
 
-  /// 当前小说（从Provider获取）
-  Novel? get currentNovel =>
-      _ref.read(chapterContentStateNotifierProvider).currentNovel;
+  /// 当前小说（从 Provider 获取）
+  Novel? get currentNovel => _readContentState().currentNovel;
 
   // ========== 私有方法 ==========
 

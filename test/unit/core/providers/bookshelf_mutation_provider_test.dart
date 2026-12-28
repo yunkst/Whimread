@@ -4,7 +4,7 @@
 /// - 9 个公共方法（addNovel / removeNovel / toggleBookshelf /
 ///   updateTitle / updateCoverMediaId / removeCoverMediaId /
 ///   backfillCoverUrl / updateReadProgress / createNovel）
-/// - 每次成功 → 对应 writer 方法被调一次 + `bookshelfNovelsProvider` 被 invalidate
+/// - 每次成功 → 对应 writer 方法被调一次 + `shelfNovelsProvider(_allShelf)` 被 invalidate
 /// - writer 抛异常 → 异常向上抛 + **不** invalidate（避免半真半假 UI）
 /// - toggleBookshelf 双分支：已存在（findExistingBookshelfUrl 命中）→ 按已存
 ///   URL remove / 未命中 → add
@@ -26,12 +26,15 @@ import 'package:novel_app/core/providers/bookshelf_mutation_provider.dart';
 import 'package:novel_app/core/providers/bookshelf_providers.dart';
 import 'package:novel_app/core/providers/database_providers.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
+import 'package:novel_app/models/bookshelf.dart';
 import 'package:novel_app/models/novel.dart';
 import 'package:novel_app/repositories/novel_repository.dart';
 import 'package:novel_app/repositories/text_game_repository.dart';
 import 'package:novel_app/models/text_game.dart';
 
 import 'bookshelf_mutation_provider_test.mocks.dart';
+
+const _allShelf = Bookshelf(kind: BookshelfKind.all, name: '全部');
 
 /// `IBookshelfWriter` 是 Repository 文件内部定义的 abstract interface，
 /// Mockito `mockBuilder` 无法索引到。手写最小 fake 用 verify 计数最直接。
@@ -56,6 +59,12 @@ class _FakeBookshelfWriter implements IBookshelfWriter {
   // 可选:让测试塞入一次性的抛异常
   Object? throwOnce;
   Object? progressThrowOnce;
+
+  @override
+  Future<void> removeNovelCascade(
+    String storedUrl,
+    List<({int id, int sessionId})> expectedGames,
+  ) async {}
 
   @override
   Future<int> addToBookshelf(Novel novel) async {
@@ -163,7 +172,7 @@ void main() {
   late MockTextGameRepository mockGameRepo;
   late ProviderContainer container;
 
-  // 跟踪 bookshelfNovelsProvider 被重新求值的次数（invalidate 验证）。
+  // 跟踪 shelfNovelsProvider(_allShelf) 被重新求值的次数（invalidate 验证）。
   int novelsReloadCount = 0;
 
   setUp(() {
@@ -180,21 +189,19 @@ void main() {
         bookshelfWriterProvider.overrideWithValue(fakeWriter),
         novelRepositoryProvider.overrideWithValue(mockNovelRepo),
         textGameRepositoryProvider.overrideWithValue(mockGameRepo),
-        // 旁路掉真正的 DB 加载：用计数器 Provider 替换。
-        // 注意：必须用 `container.listen` 保持订阅活着，否则 AutoDispose
-        // FutureProvider 在 await read(future) 完成后立即释放，invalidate
-        // 触发的 lazy rebuild 不会执行。
-        bookshelfNovelsProvider.overrideWith((ref) async {
+        // 旁路掉真正的 DB 加载：用计数器 Provider 替换，并保持订阅以观察
+        // invalidate 是否触发重新求值。
+        shelfNovelsProvider(_allShelf).overrideWith((ref) async {
           novelsReloadCount++;
           return <Novel>[];
         }),
       ],
     );
 
-    // 保持 bookshelfNovelsProvider 长期订阅，确保 invalidate 触发 rebuild。
+    // 保持 shelfNovelsProvider(_allShelf) 长期订阅，确保 invalidate 触发 rebuild。
     // fireImmediately: true 触发首次求值（novelsReloadCount → 1）。
     container.listen(
-      bookshelfNovelsProvider,
+      shelfNovelsProvider(_allShelf),
       (_, __) {},
       fireImmediately: true,
     );
@@ -215,7 +222,7 @@ void main() {
   // ============================================================
   group('addNovel', () {
     test(
-        '调 writer.addToBookshelf + 返回插入 id + invalidate bookshelfNovelsProvider',
+        '调 writer.addToBookshelf + 返回插入 id + invalidate shelfNovelsProvider(_allShelf)',
         () async {
       final before = novelsReloadCount;
       fakeWriter.nextInsertId = 42;
@@ -226,14 +233,14 @@ void main() {
           .addNovel(novel);
 
       // 强制等待 invalidate 触发的 rebuild 落地
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.addToBookshelfCalls, 1);
       expect(fakeWriter.lastAddedNovel, equals(novel));
       expect(id, 42,
           reason: 'addNovel 应把 writer.addToBookshelf 返回的插入 id 透传给调用方');
       expect(novelsReloadCount, greaterThan(before),
-          reason: 'addNovel 成功后 bookshelfNovelsProvider 应被 invalidate');
+          reason: 'addNovel 成功后 shelfNovelsProvider(_allShelf) 应被 invalidate');
     });
 
     test('writer 抛异常 → 上抛 + 不 invalidate', () async {
@@ -265,7 +272,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .removeNovel('https://example.com/n1');
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.removeFromBookshelfCalls, 1);
       expect(fakeWriter.lastRemovedUrl, 'https://example.com/n1');
@@ -392,7 +399,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .toggleBookshelf(novel);
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       verify(mockNovelRepo.findExistingBookshelfUrl('https://a.com/1/'))
           .called(1);
@@ -413,7 +420,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .toggleBookshelf(novel);
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.addToBookshelfCalls, 1);
       expect(fakeWriter.lastAddedNovel, equals(novel));
@@ -450,7 +457,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .updateTitle('u1', '新标题');
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.updateTitleCalls, 1);
       expect(fakeWriter.lastTitleUpdate?.url, 'u1');
@@ -485,7 +492,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .updateCoverMediaId('u1', 'media_42');
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.updateCoverMediaIdByUrlCalls, 1);
       expect(fakeWriter.lastCoverUpdate?.url, 'u1');
@@ -520,7 +527,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .removeCoverMediaId('u1');
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.updateCoverMediaIdByUrlCalls, 1);
       expect(fakeWriter.lastCoverUpdate?.url, 'u1');
@@ -540,7 +547,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .backfillCoverUrl('u1', 'https://a.com/cover.jpg');
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.updateCoverUrlByUrlCalls, 1);
       expect(fakeWriter.lastCoverUrlUpdate?.url, 'u1');
@@ -596,7 +603,7 @@ void main() {
           .read(bookshelfMutationProvider.notifier)
           .updateReadProgress('u1', 5);
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.updateLastReadChapterCalls, 1);
       expect(fakeWriter.lastProgressUpdate?.url, 'u1');
@@ -636,7 +643,7 @@ void main() {
                 author: '作者',
               );
 
-      await container.read(bookshelfNovelsProvider.future);
+      await container.read(shelfNovelsProvider(_allShelf).future);
 
       expect(fakeWriter.createNovelCalls, 1);
       expect(result, isA<Novel>(),

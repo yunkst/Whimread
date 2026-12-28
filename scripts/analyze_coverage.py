@@ -1,221 +1,305 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-简单的 Flutter 覆盖率分析工具
-无需 lcov,直接解析 lcov.info 文件
+"""Parse lcov.info and enforce the repository coverage gate.
+
+The threshold and include/exclude globs live in docs/coverage_config.yaml.
+This script intentionally has no third-party dependencies so CI and local
+shell/bat wrappers execute exactly the same gate.
 """
 
+from __future__ import annotations
+
+import argparse
 import re
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
-from collections import defaultdict
+from typing import Iterable
 
-# 设置输出编码为 UTF-8
-if sys.platform == 'win32':
+if sys.platform == "win32":
     import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-def parse_lcov(file_path):
-    """解析 lcov.info 文件"""
-    data = {
-        'files': {},
-        'total_lines': 0,
-        'covered_lines': 0,
-        'total_functions': 0,
-        'covered_functions': 0,
-    }
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
-    current_file = None
-    file_data = {}
 
-    with open(file_path, 'r', encoding='utf-8') as f:
-        for line in f:
-            line = line.strip()
+class CoverageError(Exception):
+    """Invalid configuration or coverage input."""
 
-            # 新文件开始
-            if line.startswith('SF:'):
-                if current_file:
-                    data['files'][current_file] = file_data
-                current_file = line[3:]
-                file_data = {
-                    'lines': {},
-                    'functions': {},
-                    'total_lines': 0,
-                    'covered_lines': 0,
-                }
 
-            # 行数据
-            elif line.startswith('DA:'):
-                match = re.match(r'DA:(\d+),(\d+)', line)
-                if match:
-                    line_num = int(match.group(1))
-                    hit_count = int(match.group(2))
-                    file_data['lines'][line_num] = hit_count
-                    file_data['total_lines'] += 1
-                    if hit_count > 0:
-                        file_data['covered_lines'] += 1
+@dataclass
+class CoverageConfig:
+    minimum_lines: float
+    include: list[str]
+    exclude: list[str]
+    fail_on_under_coverage: bool
 
-            # 函数数据
-            elif line.startswith('FN:'):
-                match = re.match(r'FN:(\d+),(.+)', line)
-                if match:
-                    line_num = int(match.group(1))
-                    func_name = match.group(2)
-                    file_data['functions'][func_name] = {
-                        'line': line_num,
-                        'hit': False
-                    }
-                    data['total_functions'] += 1
 
-            # 函数执行数据
-            elif line.startswith('FNDA:'):
-                match = re.match(r'FNDA:(\d+),(.+)', line)
-                if match:
-                    hit_count = int(match.group(1))
-                    func_name = match.group(2)
-                    if func_name in file_data['functions']:
-                        file_data['functions'][func_name]['hit'] = hit_count > 0
-                        if hit_count > 0:
-                            data['covered_functions'] += 1
+@dataclass
+class FileCoverage:
+    path: str
+    lines: dict[int, int] = field(default_factory=dict)
 
-            # 文件结束
-            elif line.startswith('end_of_record'):
-                if current_file:
-                    data['files'][current_file] = file_data
-                    data['total_lines'] += file_data['total_lines']
-                    data['covered_lines'] += file_data['covered_lines']
-                current_file = None
-                file_data = {}
+    @property
+    def total(self) -> int:
+        return len(self.lines)
 
-    return data
+    @property
+    def covered(self) -> int:
+        return sum(1 for hits in self.lines.values() if hits > 0)
 
-def print_summary(data):
-    """打印覆盖率摘要"""
-    print("\n" + "="*60)
-    print("📊 Flutter 测试覆盖率报告")
-    print("="*60)
 
-    # 行覆盖率
-    if data['total_lines'] > 0:
-        line_coverage = (data['covered_lines'] / data['total_lines']) * 100
-        print(f"\n✅ 行覆盖率 (Line Coverage):")
-        print(f"   {data['covered_lines']:,} / {data['total_lines']:,} 行")
-        print(f"   {line_coverage:.1f}%")
+def _strip_yaml_comment(value: str) -> str:
+    quote: str | None = None
+    escaped = False
+    for index, char in enumerate(value):
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote == '"':
+            escaped = True
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+            continue
+        if char in {"'", '"'}:
+            quote = char
+        elif char == "#":
+            return value[:index].rstrip()
+    return value.rstrip()
 
-        # 评级
-        if line_coverage >= 80:
-            grade = "🟢 优秀"
-        elif line_coverage >= 70:
-            grade = "🟡 良好"
-        elif line_coverage >= 50:
-            grade = "🟠 一般"
+
+def _scalar(value: str) -> str:
+    value = _strip_yaml_comment(value).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        return value[1:-1]
+    return value
+
+
+def load_config(path: Path) -> CoverageConfig:
+    if not path.is_file():
+        raise CoverageError(f"覆盖率配置不存在: {path}")
+
+    minimum_lines: float | None = None
+    fail_on_under_coverage = True
+    include: list[str] = []
+    exclude: list[str] = []
+    section: str | None = None
+
+    for line_number, raw_line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip())
+        text = _strip_yaml_comment(raw_line).strip()
+        if not text:
+            continue
+
+        if indent == 0:
+            if text.endswith(":"):
+                section = text[:-1].strip()
+                continue
+            key, separator, value = text.partition(":")
+            if not separator:
+                raise CoverageError(f"配置第 {line_number} 行格式错误")
+            section = None
+            if key.strip() == "fail_on_under_coverage":
+                bool_text = _scalar(value).lower()
+                if bool_text not in {"true", "false"}:
+                    raise CoverageError(
+                        f"配置第 {line_number} 行 fail_on_under_coverage 必须是布尔值"
+                    )
+                fail_on_under_coverage = bool_text == "true"
+            continue
+
+        if section == "minimum_coverage":
+            key, separator, value = text.partition(":")
+            if separator and key.strip() == "lines":
+                try:
+                    minimum_lines = float(_scalar(value))
+                except ValueError as error:
+                    raise CoverageError(
+                        f"配置第 {line_number} 行 lines 必须是数字"
+                    ) from error
+        elif section in {"include", "exclude"}:
+            if not text.startswith("-"):
+                raise CoverageError(
+                    f"配置第 {line_number} 行 {section} 必须使用列表"
+                )
+            pattern = _scalar(text[1:].strip())
+            if not pattern:
+                raise CoverageError(f"配置第 {line_number} 行存在空 glob")
+            (include if section == "include" else exclude).append(pattern)
+
+    if minimum_lines is None:
+        raise CoverageError("配置缺少 minimum_coverage.lines")
+    if not 0 <= minimum_lines <= 100:
+        raise CoverageError("minimum_coverage.lines 必须在 0 到 100 之间")
+    return CoverageConfig(
+        minimum_lines=minimum_lines,
+        include=include,
+        exclude=exclude,
+        fail_on_under_coverage=fail_on_under_coverage,
+    )
+
+
+def _glob_matches(path: str, pattern: str) -> bool:
+    """Match path globs where **/ also matches zero directories."""
+    pattern = pattern.replace("\\", "/")
+    regex = ""
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*":
+            if index + 1 < len(pattern) and pattern[index + 1] == "*":
+                index += 2
+                if index < len(pattern) and pattern[index] == "/":
+                    regex += "(?:.*/)?"
+                    index += 1
+                else:
+                    regex += ".*"
+                continue
+            regex += "[^/]*"
+        elif char == "?":
+            regex += "[^/]"
         else:
-            grade = "🔴 需改进"
-        print(f"   评级: {grade}")
+            regex += re.escape(char)
+        index += 1
+    return re.fullmatch(regex, path) is not None
 
-    # 函数覆盖率
-    if data['total_functions'] > 0:
-        func_coverage = (data['covered_functions'] / data['total_functions']) * 100
-        print(f"\n🎯 函数覆盖率 (Function Coverage):")
-        print(f"   {data['covered_functions']:,} / {data['total_functions']:,} 函数")
-        print(f"   {func_coverage:.1f}%")
 
-def print_top_files(data, limit=20):
-    """打印覆盖率最高和最低的文件"""
-    print("\n" + "="*60)
-    print("📁 文件覆盖率详情 (Top 20)")
-    print("="*60)
+def _normalize_lcov_path(raw_path: str) -> str:
+    path = raw_path.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    if path.startswith("file://"):
+        path = path[7:]
+    marker = "/lib/"
+    if marker in path:
+        path = "lib/" + path.split(marker, 1)[1]
+    return path
 
-    # 计算每个文件的覆盖率
-    file_coverages = []
-    for file_path, file_data in data['files'].items():
-        if file_data['total_lines'] > 0:
-            coverage = (file_data['covered_lines'] / file_data['total_lines']) * 100
-            file_coverages.append({
-                'path': file_path,
-                'coverage': coverage,
-                'total': file_data['total_lines'],
-                'covered': file_data['covered_lines'],
-            })
 
-    # 排序
-    file_coverages.sort(key=lambda x: x['coverage'], reverse=True)
+def _selected(path: str, config: CoverageConfig) -> bool:
+    if config.include and not any(
+        _glob_matches(path, pattern) for pattern in config.include
+    ):
+        return False
+    return not any(_glob_matches(path, pattern) for pattern in config.exclude)
 
-    # 打印最高覆盖率
-    print("\n🟢 覆盖率最高的文件:")
-    for i, item in enumerate(file_coverages[:limit//2], 1):
-        print(f"   {i:2d}. {item['coverage']:5.1f}% - {item['path']}")
-        print(f"       {item['covered']}/{item['total']} 行")
 
-    # 打印最低覆盖率
-    print("\n🔴 覆盖率最低的文件 (需要改进):")
-    for i, item in enumerate(reversed(file_coverages[-(limit//2):]), 1):
-        print(f"   {i:2d}. {item['coverage']:5.1f}% - {item['path']}")
-        print(f"       {item['covered']}/{item['total']} 行")
+def parse_lcov(path: Path, config: CoverageConfig) -> tuple[list[FileCoverage], int, int]:
+    if not path.is_file():
+        raise CoverageError(
+            f"覆盖率文件不存在: {path}；请先运行 flutter test --coverage"
+        )
 
-def print_module_breakdown(data):
-    """按模块统计覆盖率"""
-    print("\n" + "="*60)
-    print("📦 模块覆盖率统计")
-    print("="*60)
+    records: list[FileCoverage] = []
+    current: FileCoverage | None = None
+    sf_count = 0
+    da_count = 0
 
-    modules = defaultdict(lambda: {'total': 0, 'covered': 0})
+    for line_number, raw_line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        line = raw_line.strip()
+        if line.startswith("SF:"):
+            if current is not None:
+                raise CoverageError(
+                    f"lcov 第 {line_number} 行前一个 SF 记录缺少 end_of_record"
+                )
+            raw_path = line[3:].strip()
+            if not raw_path:
+                raise CoverageError(f"lcov 第 {line_number} 行 SF 路径为空")
+            current = FileCoverage(_normalize_lcov_path(raw_path))
+            sf_count += 1
+        elif line.startswith("DA:"):
+            if current is None:
+                raise CoverageError(
+                    f"lcov 第 {line_number} 行 DA 记录没有对应 SF"
+                )
+            match = re.fullmatch(r"DA:(\d+),(\d+)(?:,.*)?", line)
+            if match is None:
+                raise CoverageError(f"lcov 第 {line_number} 行 DA 格式错误")
+            line_number_in_file = int(match.group(1))
+            hits = int(match.group(2))
+            current.lines[line_number_in_file] = max(
+                hits, current.lines.get(line_number_in_file, 0)
+            )
+            da_count += 1
+        elif line == "end_of_record":
+            if current is None:
+                raise CoverageError(
+                    f"lcov 第 {line_number} 行 end_of_record 没有对应 SF"
+                )
+            records.append(current)
+            current = None
 
-    for file_path, file_data in data['files'].items():
-        # 提取模块名 (lib/services/xxx.dart -> services)
-        if 'lib/' in file_path:
-            parts = file_path.split('lib/')[1].split('/')
-            if len(parts) > 1:
-                module = parts[0]  # services, widgets, screens 等
-                modules[module]['total'] += file_data['total_lines']
-                modules[module]['covered'] += file_data['covered_lines']
+    if current is not None:
+        raise CoverageError("lcov 末尾的 SF 记录缺少 end_of_record")
+    if sf_count == 0:
+        raise CoverageError("lcov.info 中没有任何 SF 记录")
+    if da_count == 0:
+        raise CoverageError("lcov.info 中没有任何 DA 记录")
 
-    # 打印模块统计
-    module_list = []
-    for module, stats in modules.items():
-        if stats['total'] > 0:
-            coverage = (stats['covered'] / stats['total']) * 100
-            module_list.append({
-                'module': module,
-                'coverage': coverage,
-                'total': stats['total'],
-                'covered': stats['covered'],
-            })
+    selected = [record for record in records if _selected(record.path, config)]
+    if not selected:
+        raise CoverageError("include/exclude 过滤后没有可检查的源文件")
+    total = sum(record.total for record in selected)
+    if total == 0:
+        raise CoverageError("include/exclude 过滤后总可执行行数为 0")
+    return selected, sf_count - len(selected), total
 
-    module_list.sort(key=lambda x: x['coverage'], reverse=True)
 
-    print(f"\n{'模块':<20} {'覆盖率':>10} {'覆盖/总计':>15}")
-    print("-" * 50)
-    for item in module_list:
-        print(f"{item['module']:<20} {item['coverage']:>9.1f}% {item['covered']:>6}/{item['total']:<6}")
+def _print_file_summary(files: Iterable[FileCoverage]) -> None:
+    ranked = sorted(
+        ((record.covered / record.total, record) for record in files if record.total),
+        key=lambda item: item[0],
+    )
+    if not ranked:
+        return
+    print("\n最低覆盖率文件:")
+    for coverage, record in ranked[:5]:
+        print(
+            f"  {coverage * 100:6.2f}%  {record.covered}/{record.total}  "
+            f"{record.path}"
+        )
 
-def main():
-    """主函数"""
-    lcov_file = Path('coverage/lcov.info')
 
-    if not lcov_file.exists():
-        print("❌ 错误: coverage/lcov.info 文件不存在")
-        print("   请先运行: flutter test --coverage")
-        sys.exit(1)
-
-    print("🔍 正在分析覆盖率数据...")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="检查 Flutter lcov 行覆盖率门禁")
+    parser.add_argument("--config", type=Path, default=Path("docs/coverage_config.yaml"))
+    parser.add_argument("--lcov", type=Path, default=Path("coverage/lcov.info"))
+    args = parser.parse_args(argv)
 
     try:
-        data = parse_lcov(lcov_file)
-        print_summary(data)
-        print_top_files(data)
-        print_module_breakdown(data)
+        config = load_config(args.config)
+        files, excluded_count, _ = parse_lcov(args.lcov, config)
+        total = sum(record.total for record in files)
+        covered = sum(record.covered for record in files)
+        coverage = covered * 100.0 / total
+    except (CoverageError, OSError, UnicodeError) as error:
+        print(f"[coverage] 失败: {error}", file=sys.stderr)
+        return 2
 
-        print("\n" + "="*60)
-        print("💡 提示:")
-        print("   - 安装 lcov 可查看更详细的报告: brew install lcov")
-        print("   - 生成 HTML 报告: genhtml coverage/lcov.info -o coverage/html")
-        print("   - 在线查看: https://codecov.io")
-        print("="*60)
+    print(f"[coverage] 配置: {args.config}")
+    print(f"[coverage] 数据: {args.lcov}")
+    print(f"[coverage] 检查文件: {len(files)}，过滤文件: {excluded_count}")
+    print(f"[coverage] 行覆盖率: {covered}/{total} = {coverage:.2f}%")
+    print(f"[coverage] 阈值: {config.minimum_lines:.2f}%")
+    _print_file_summary(files)
 
-    except Exception as e:
-        print(f"❌ 分析失败: {e}")
-        sys.exit(1)
+    if coverage + 1e-9 < config.minimum_lines:
+        print(
+            f"[coverage] 失败: {coverage:.2f}% 低于阈值 "
+            f"{config.minimum_lines:.2f}%",
+            file=sys.stderr,
+        )
+        return 1 if config.fail_on_under_coverage else 0
+    print("[coverage] 通过")
+    return 0
 
-if __name__ == '__main__':
-    main()
+
+if __name__ == "__main__":
+    raise SystemExit(main())

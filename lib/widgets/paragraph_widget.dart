@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../core/theme/app_colors.dart';
-import '../core/theme/app_typography.dart';
 import '../models/reader_mark.dart';
-import 'reader/paragraph_metrics.dart';
+import '../models/paragraph_metrics.dart';
 
 class ParagraphWidget extends StatefulWidget {
   final String paragraph;
@@ -122,9 +121,9 @@ class ParagraphWidget extends StatefulWidget {
   int get _leadingOffset =>
       trimText ? 0 : paragraph.length - paragraph.trimLeft().length;
 
-  /// 实际生效的正文样式（分页样式优先，滚动回落 bodyStyle）
+  /// 实际生效的正文样式（完整阅读设置优先；旧调用回落兼容字号样式）
   TextStyle get _effectiveStyle =>
-      styleOverride ?? ParagraphMetrics.bodyStyle(fontSize);
+      styleOverride ?? ParagraphMetrics.bodyStyle(fontSize: fontSize);
 
   @override
   State<ParagraphWidget> createState() => _ParagraphWidgetState();
@@ -328,8 +327,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           border: InputBorder.none,
           contentPadding: EdgeInsets.zero,
         ),
-        style: AppTypography.bodyProse.copyWith(
-          fontSize: widget.fontSize,
+        style: widget._effectiveStyle.copyWith(
           color: Theme.of(context).textTheme.bodyLarge?.color,
         ),
         maxLines: null,
@@ -393,8 +391,7 @@ class _ParagraphWidgetState extends State<ParagraphWidget>
           if (fadeOut < 1.0) {
             return Text(
               _fadingOutOldText ?? widget._renderText,
-              style: ParagraphMetrics.bodyStyle(widget.fontSize)
-                  .copyWith(color: effectiveColor),
+              style: widget._effectiveStyle.copyWith(color: effectiveColor),
             );
           }
           return Text(

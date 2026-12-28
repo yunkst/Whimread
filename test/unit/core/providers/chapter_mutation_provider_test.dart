@@ -9,7 +9,7 @@
 ///
 /// 与 `bookshelf_mutation_provider_test.dart` 同构，差异：
 /// - invalidate 目标是 family by String 的 signal tick（直接读 int 验证），
-///   而非全局 `bookshelfNovelsProvider` 的 reload count
+///   而非书架查询 family 的 reload count
 /// - `IChapterWriter` 是 `chapter_repository.dart` 内部 abstract interface，
 ///   Mockito `mockBuilder` 无法索引 → 手写 `_FakeChapterWriter`
 ///
@@ -138,7 +138,6 @@ class _FakeChapterWriter implements IChapterWriter {
   }
 
   // ===== Notifier 不调用的方法（空实现，满足接口）=====
-
 }
 
 void main() {
@@ -193,6 +192,26 @@ void main() {
       expect(tick(), before + 1, reason: '写库成功 → signal tick +1');
     });
 
+    test('整章内容写成功后发布 chapterUrl revision 与最新正文', () async {
+      await container
+          .read(chapterMutationProvider.notifier)
+          .updateChapterContent(
+            'chapter_1',
+            'new content',
+            novelUrl: novelUrl,
+            source: 'ai_rewrite',
+          );
+
+      final revision =
+          container.read(chapterContentRevisionProvider('chapter_1'));
+      expect(revision, isNotNull);
+      expect(revision!.revision, 1);
+      expect(revision.content, 'new content');
+      expect(
+          container.read(chapterContentRevisionProvider('chapter_2')), isNull,
+          reason: 'revision 必须按 chapterUrl 隔离');
+    });
+
     test('writer 抛异常 → 不 bump', () async {
       final before = tick();
       fakeWriter.throwOnce = StateError('db down');
@@ -207,6 +226,9 @@ void main() {
       );
 
       expect(tick(), before, reason: '写库失败 → signal tick 不变');
+      expect(
+          container.read(chapterContentRevisionProvider('chapter_1')), isNull,
+          reason: '写库失败不得发布正文 revision');
     });
   });
 
@@ -241,12 +263,13 @@ void main() {
   group('createChapter', () {
     test('调 writer (事务 createCustomChapterWithShift) + bump signal', () async {
       final before = tick();
-      final id = await container.read(chapterMutationProvider.notifier).createChapter(
-            novelUrl: novelUrl,
-            title: '第 3 章',
-            content: 'body',
-            insertIndex: 2,
-          );
+      final id =
+          await container.read(chapterMutationProvider.notifier).createChapter(
+                novelUrl: novelUrl,
+                title: '第 3 章',
+                content: 'body',
+                insertIndex: 2,
+              );
 
       expect(id, 1);
       expect(fakeWriter.createCustomChapterWithShiftCalls, 1);
@@ -443,8 +466,8 @@ void main() {
         .read(chapterMutationProvider.notifier)
         .markChapterAsRead(novelUrl, 'c1');
 
-    expect(container.read(chapterMutationSignalProvider(novelUrl)),
-        u1Before + 1,
+    expect(
+        container.read(chapterMutationSignalProvider(novelUrl)), u1Before + 1,
         reason: 'u1 的 signal 应 +1');
     expect(container.read(chapterMutationSignalProvider(otherUrl)), u2Before,
         reason: 'u2 的 signal 不应受影响');

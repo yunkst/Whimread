@@ -225,12 +225,6 @@ class SiteScript {
   /// 是否已验证
   bool get isVerified => verified == 1;
 
-  /// 是否来自云端下载（v47）
-  bool get isRemote => source == ScriptSource.remote;
-
-  /// 是否已共享到云端（v47）
-  bool get isShared => shared;
-
   /// 是否启用（v47）
   bool get isEnabled => enabled;
 

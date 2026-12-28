@@ -71,13 +71,6 @@ class _FakeAnnotationRewriteOutcome_2 extends _i1.SmartFake
 class MockScenarioSessionsNotifier extends _i1.Mock
     implements _i4.ScenarioSessionsNotifier {
   @override
-  List<String> get activeSessionIds => (super.noSuchMethod(
-        Invocation.getter(#activeSessionIds),
-        returnValue: <String>[],
-        returnValueForMissingStub: <String>[],
-      ) as List<String>);
-
-  @override
   bool get mounted => (super.noSuchMethod(
         Invocation.getter(#mounted),
         returnValue: false,
@@ -190,16 +183,6 @@ class MockScenarioSessionsNotifier extends _i1.Mock
       ) as _i2.ScenarioSession?);
 
   @override
-  bool hasSession(String? scenarioId) => (super.noSuchMethod(
-        Invocation.method(
-          #hasSession,
-          [scenarioId],
-        ),
-        returnValue: false,
-        returnValueForMissingStub: false,
-      ) as bool);
-
-  @override
   bool isRunning(String? scenarioId) => (super.noSuchMethod(
         Invocation.method(
           #isRunning,
@@ -208,15 +191,6 @@ class MockScenarioSessionsNotifier extends _i1.Mock
         returnValue: false,
         returnValueForMissingStub: false,
       ) as bool);
-
-  @override
-  void disposeSession(String? scenarioId) => super.noSuchMethod(
-        Invocation.method(
-          #disposeSession,
-          [scenarioId],
-        ),
-        returnValueForMissingStub: null,
-      );
 
   @override
   void dispose() => super.noSuchMethod(
@@ -322,36 +296,6 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
       );
 
   @override
-  _i5.Future<void> adoptSession(int? newSessionId) => (super.noSuchMethod(
-        Invocation.method(
-          #adoptSession,
-          [newSessionId],
-        ),
-        returnValue: _i5.Future<void>.value(),
-        returnValueForMissingStub: _i5.Future<void>.value(),
-      ) as _i5.Future<void>);
-
-  @override
-  _i5.Future<void> hydrateIfNeeded() => (super.noSuchMethod(
-        Invocation.method(
-          #hydrateIfNeeded,
-          [],
-        ),
-        returnValue: _i5.Future<void>.value(),
-        returnValueForMissingStub: _i5.Future<void>.value(),
-      ) as _i5.Future<void>);
-
-  @override
-  _i5.Future<void> hydrateFromRecentIfNeeded() => (super.noSuchMethod(
-        Invocation.method(
-          #hydrateFromRecentIfNeeded,
-          [],
-        ),
-        returnValue: _i5.Future<void>.value(),
-        returnValueForMissingStub: _i5.Future<void>.value(),
-      ) as _i5.Future<void>);
-
-  @override
   void setOnStateChanged(_i10.VoidCallback? callback) => super.noSuchMethod(
         Invocation.method(
           #setOnStateChanged,
@@ -419,6 +363,45 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
       ) as _i5.Future<_i11.CurrentNovel?>);
 
   @override
+  void dispose() => super.noSuchMethod(
+        Invocation.method(
+          #dispose,
+          [],
+        ),
+        returnValueForMissingStub: null,
+      );
+
+  @override
+  _i5.Future<void> adoptSession(int? newSessionId) => (super.noSuchMethod(
+        Invocation.method(
+          #adoptSession,
+          [newSessionId],
+        ),
+        returnValue: _i5.Future<void>.value(),
+        returnValueForMissingStub: _i5.Future<void>.value(),
+      ) as _i5.Future<void>);
+
+  @override
+  _i5.Future<void> hydrateIfNeeded() => (super.noSuchMethod(
+        Invocation.method(
+          #hydrateIfNeeded,
+          [],
+        ),
+        returnValue: _i5.Future<void>.value(),
+        returnValueForMissingStub: _i5.Future<void>.value(),
+      ) as _i5.Future<void>);
+
+  @override
+  _i5.Future<void> hydrateFromRecentIfNeeded() => (super.noSuchMethod(
+        Invocation.method(
+          #hydrateFromRecentIfNeeded,
+          [],
+        ),
+        returnValue: _i5.Future<void>.value(),
+        returnValueForMissingStub: _i5.Future<void>.value(),
+      ) as _i5.Future<void>);
+
+  @override
   _i5.Future<void> clearConversation() => (super.noSuchMethod(
         Invocation.method(
           #clearConversation,
@@ -427,6 +410,21 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
         returnValue: _i5.Future<void>.value(),
         returnValueForMissingStub: _i5.Future<void>.value(),
       ) as _i5.Future<void>);
+
+  @override
+  _i5.Future<bool> rollbackToMessage(
+    int? index, {
+    required void Function(String)? contentCallback,
+  }) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #rollbackToMessage,
+          [index],
+          {#contentCallback: contentCallback},
+        ),
+        returnValue: _i5.Future<bool>.value(false),
+        returnValueForMissingStub: _i5.Future<bool>.value(false),
+      ) as _i5.Future<bool>);
 
   @override
   _i5.Future<_i2.AnnotationRewriteOutcome> startAnnotationRewrite({
@@ -484,30 +482,6 @@ class MockScenarioSession extends _i1.Mock implements _i2.ScenarioSession {
           ),
         )),
       ) as _i5.Future<_i2.AnnotationRewriteOutcome>);
-
-  @override
-  _i5.Future<bool> rollbackToMessage(
-    int? index, {
-    required void Function(String)? contentCallback,
-  }) =>
-      (super.noSuchMethod(
-        Invocation.method(
-          #rollbackToMessage,
-          [index],
-          {#contentCallback: contentCallback},
-        ),
-        returnValue: _i5.Future<bool>.value(false),
-        returnValueForMissingStub: _i5.Future<bool>.value(false),
-      ) as _i5.Future<bool>);
-
-  @override
-  void dispose() => super.noSuchMethod(
-        Invocation.method(
-          #dispose,
-          [],
-        ),
-        returnValueForMissingStub: null,
-      );
 
   @override
   _i5.Future<void> retryLastRound() => (super.noSuchMethod(

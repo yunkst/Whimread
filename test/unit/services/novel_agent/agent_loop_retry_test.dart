@@ -188,10 +188,73 @@ class _FailOnceNotifier extends ValueNotifier<RetryState?> {
   }
 }
 
+class _SummaryLlm extends LlmProvider {
+  _SummaryLlm()
+      : super(
+          const LlmConfig(
+              baseUrl: 'http://localhost',
+              apiKey: 'test',
+              defaultModel: 'test-model'),
+          httpClient: NoopLlmHttpClient(),
+        );
+
+  int callCount = 0;
+  final List<List<Map<String, dynamic>>?> toolArguments = [];
+
+  @override
+  Stream<LlmStreamChunk> chatStreamWithTools({
+    required List<ChatMessage> messages,
+    String? model,
+    int? maxTokens,
+    double? temperature,
+    List<Map<String, dynamic>>? tools,
+    String? toolChoice,
+  }) async* {
+    callCount++;
+    toolArguments.add(tools);
+    if (callCount == 1) {
+      yield const LlmStreamChunk(
+        toolCallDeltas: [
+          {
+            'index': 0,
+            'id': 'summary-route',
+            'function': {'name': 'foo', 'arguments': '{}'}
+          },
+        ],
+        finishReason: 'tool_calls',
+      );
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    yield const LlmStreamChunk(contentChunk: 'too late');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AgentLoop round-level 重试', () {
+    test('maxRounds 总结复用流消费者：无工具定义且受流超时约束', () async {
+      final llm = _SummaryLlm();
+      final scenario = _FakeScenario();
+      final loop = AgentLoop(
+        llm: llm,
+        scenario: scenario,
+        config: const AgentLoopConfig(
+          maxRounds: 1,
+          llmStreamTimeout: Duration(milliseconds: 20),
+        ),
+      );
+
+      final events = await runLoop(loop);
+      expect(scenario.executed, hasLength(1), reason: '唯一正常轮仍执行工具');
+      expect(llm.callCount, 2);
+      expect(llm.toolArguments.first, isNotNull);
+      expect(llm.toolArguments.last, isNull, reason: '总结请求不得提供可执行工具');
+      expect(events.whereType<TextDeltaEvent>().map((e) => e.text), isEmpty);
+      expect(events.last, isA<AgentDoneEvent>());
+    });
+
     test('SocketException → round 重试 → 第 2 次成功 → AgentDoneEvent', () async {
       final llm = _ScriptedErrorLlm()
         ..enqueue(throwMode: const SocketException('连接被重置'))
@@ -426,9 +489,7 @@ void main() {
     setUp(() => RetrySignals.instance.resetForTest());
     tearDown(() => RetrySignals.instance.resetForTest());
 
-    test(
-        'RetryableHttpException(503) → reportRound → 成功后 clear',
-        () async {
+    test('RetryableHttpException(503) → reportRound → 成功后 clear', () async {
       // 记录 notifier 的完整值变化历史：若 agent_loop 的 reportRound 调用
       // 被整体删掉（重试横幅静默失效），历史为空，本测试必须翻红
       final seen = <RetryState?>[];
@@ -659,7 +720,8 @@ void main() {
       expect(nudges, hasLength(1));
     });
 
-    test('finish_reason=length + tool_calls → 下一轮强制压缩检查；'
+    test(
+        'finish_reason=length + tool_calls → 下一轮强制压缩检查；'
         '无可丢内容时跳过（不 emit CompactionEvent，messages 原样）', () async {
       final llm = _ScriptedErrorLlm()
         ..enqueue(

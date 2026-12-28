@@ -19,17 +19,44 @@ import 'package:novel_app/services/llm_config/provider_key_store.dart';
 import '../../helpers/test_database_setup.dart' as test_db;
 
 /// 内存 KeyStore
-class _MemoryKeyStore implements ProviderKeyStore {
+class _MemoryKeyStore implements ProviderKeyStore, ProviderKeyBindingStore {
   final Map<int, String> store = {};
+  final Map<int, String> bindings = {};
+  bool failNextWrite = false;
 
   @override
   Future<String?> read(int id) async => store[id];
 
   @override
-  Future<void> write(int id, String key) async => store[id] = key;
+  Future<String?> readStrict(int id) async => store[id];
 
   @override
-  Future<void> delete(int id) async => store.remove(id);
+  Future<String?> readEndpointBinding(int id) async => bindings[id];
+
+  @override
+  Future<void> writeEndpointBinding(int id, String endpoint) async {
+    bindings[id] = endpoint;
+  }
+
+  @override
+  Future<void> deleteEndpointBinding(int id) async {
+    bindings.remove(id);
+  }
+
+  @override
+  Future<void> write(int id, String key) async {
+    if (failNextWrite) {
+      failNextWrite = false;
+      throw StateError('secure storage failed');
+    }
+    store[id] = key;
+  }
+
+  @override
+  Future<void> delete(int id) async {
+    store.remove(id);
+    bindings.remove(id);
+  }
 }
 
 LlmProviderConfig _config({
@@ -76,8 +103,8 @@ void main() {
 
     // 查表确认 api_key 列没有明文
     final db = container.read(databaseConnectionProvider);
-    final rows = await (await db.database).query('llm_configs',
-        where: 'id = ?', whereArgs: [id]);
+    final rows = await (await db.database)
+        .query('llm_configs', where: 'id = ?', whereArgs: [id]);
     expect(rows.single['api_key'], '');
 
     final loaded = await repo.getById(id);
@@ -170,8 +197,61 @@ void main() {
 
     expect(loaded?.apiKey, 'sk-legacy');
     expect(keyStore.store[id], 'sk-legacy');
-    final rows = await (await db.database).query('llm_configs',
-        where: 'id = ?', whereArgs: [id]);
+    final rows = await (await db.database)
+        .query('llm_configs', where: 'id = ?', whereArgs: [id]);
     expect(rows.single['api_key'], '', reason: '迁移后历史明文列应被清空');
+  });
+
+  test('save 默认供应商保持唯一，getDefault 结果确定', () async {
+    final repo = container.read(llmConfigRepositoryProvider);
+    final first = await repo.save(_config(name: 'A', isDefault: true));
+    final second = await repo.save(_config(name: 'B', isDefault: true));
+
+    final list = await repo.getAll();
+    expect(
+        list.where((item) => item.isDefault).map((item) => item.id), [second]);
+    expect((await repo.getDefault())?.id, second);
+    expect(list.firstWhere((item) => item.id == first).isDefault, isFalse);
+  });
+
+  test('setDefault 目标不存在时保留原默认供应商', () async {
+    final repo = container.read(llmConfigRepositoryProvider);
+    final id = await repo.save(_config(name: 'A', isDefault: true));
+
+    await expectLater(repo.setDefault(999), throwsStateError);
+    expect((await repo.getDefault())?.id, id);
+  });
+
+  test('endpoint 变化且未提供新 Key 时删除旧 Key，恢复后不会串用', () async {
+    final repo = container.read(llmConfigRepositoryProvider);
+    final id = await repo.save(_config(apiKey: 'sk-old'));
+    final existing = await repo.getById(id);
+
+    await repo.save(existing!.copyWith(
+      apiUrl: 'https://other.example.com/v1',
+      apiKey: '',
+    ));
+
+    expect(keyStore.store.containsKey(id), isFalse);
+    expect((await repo.getById(id))?.apiKey, isEmpty);
+  });
+
+  test('Key 绑定与当前 endpoint 冲突时读取返回空 Key', () async {
+    final repo = container.read(llmConfigRepositoryProvider);
+    final id = await repo.save(_config(apiKey: 'sk-secret'));
+    keyStore.bindings[id] = 'https://other.example.com/v1';
+
+    expect((await repo.getById(id))?.apiKey, isEmpty);
+  });
+
+  test('安全存储写入失败时回滚数据库配置', () async {
+    final repo = container.read(llmConfigRepositoryProvider);
+    keyStore.failNextWrite = true;
+
+    await expectLater(
+      repo.save(_config(name: 'WillFail', apiKey: 'sk-new')),
+      throwsStateError,
+    );
+    expect(await repo.getAll(), isEmpty);
   });
 }

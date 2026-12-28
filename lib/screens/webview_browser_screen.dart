@@ -383,6 +383,11 @@ class _WebViewBrowserScreenState extends ConsumerState<WebViewBrowserScreen> {
             title ?? url.toString(),
             url.toString());
       },
+      // 前端路由（pushState / hash）在页面内跳转不触发 onLoadStart/onLoadStop，
+      // 地址栏与「按当前地址落库」的链路靠本回调追平。
+      onUpdateVisitedHistory: (controller, url, isReload) {
+        notifier.handleUpdateVisitedHistory(url);
+      },
       onProgressChanged: (controller, progress) {
         notifier.handleProgress(progress);
       },

@@ -83,29 +83,6 @@ class LlmCallRecord {
     };
   }
 
-  /// 列表页预览文本：取 requestBody 中 messages 最后一项 content 前 80 字符
-  String get previewText {
-    try {
-      final body = requestBody;
-      // 简单正则提取最后 content
-      final contentRegex = RegExp(r'"content"\s*:\s*"([^"]{0,80})');
-      final matches = contentRegex.allMatches(body);
-      if (matches.isNotEmpty) {
-        return matches.last.group(1) ?? '';
-      }
-      return body.length > 80 ? body.substring(0, 80) : body;
-    } catch (_) {
-      return requestBody.length > 80 ? requestBody.substring(0, 80) : requestBody;
-    }
-  }
-
-  /// 格式化耗时
-  String get durationText {
-    if (durationMs == null) return '-';
-    if (durationMs! < 1000) return '${durationMs}ms';
-    return '${(durationMs! / 1000).toStringAsFixed(1)}s';
-  }
-
   LlmCallRecord copyWith({
     String? responseBody,
     int? durationMs,

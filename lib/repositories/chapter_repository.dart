@@ -30,6 +30,7 @@ abstract interface class IChapterWriter {
   Future<int> deleteCachedChapters(String novelUrl);
 
   // ===== novel_chapters 表（部分跨两表）=====
+  /// 以一次抓取的目录为准写入章节列表（未返回的站点章节目录项移除）。
   Future<void> cacheNovelChapters(String novelUrl, List<Chapter> chapters);
   Future<void> updateChaptersOrder(String novelUrl, List<Chapter> chapters);
   Future<void> markChapterAsRead(String novelUrl, String chapterUrl);
@@ -365,53 +366,89 @@ class ChapterRepository extends BaseRepository
     );
   }
 
-  /// 缓存小说章节列表
+  /// 缓存小说章节列表——以本次抓取的目录为准
   ///
   /// 批量导入章节列表元数据到 novel_chapters 表。
   /// - 如果章节有 chapterIndex，使用章节自身的索引
   /// - 如果没有，使用列表顺序作为备用索引
+  /// - 库中属于本小说、本次未返回、且非用户插入的**目录项**视为站点已下架，
+  ///   从 novel_chapters 移除。只增不删的话，一旦别的小说的目录被错误写进来
+  ///   （页面地址取错、headless 串页），之后刷新多少次都清不掉，还会按序号
+  ///   与本书章节交错。
+  /// - 只移除目录项，不动 chapter_cache 正文与划词标注/书签等个人数据
+  ///   （比手动删章 [deleteChapterAndReindex] 保守）：抓取偶发截断时目录
+  ///   暂时变短，下一次完整抓取即恢复，离线正文不会跟着丢。
+  /// - 用户插入的章节（[Chapter.isUserInserted]）始终保留。
+  /// - 空列表不下结论（调用方拿到空结果不应清空目录），直接返回。
   @override
   Future<void> cacheNovelChapters(
       String novelUrl, List<Chapter> chapters) async {
+    if (chapters.isEmpty) return;
     final db = await database;
 
-    // Android 7–9 自带 SQLite 低于 3.24，不支持 UPSERT。改用事务内
-    // SELECT + UPDATE/INSERT，兼容 minSdk 24 并保持批量导入原子性。
+    // Android 7–9 自带 SQLite 低于 3.24，不支持 UPSERT。先在事务内一次读出
+    // 已有章节映射，再逐条 insert/update，避免 N+1 查询。
+    var prunedCount = 0;
     await db.transaction((txn) async {
+      final existingRows = await txn.query(
+        'novel_chapters',
+        columns: ['id', 'chapterUrl', 'isUserInserted'],
+        where: 'novelUrl = ?',
+        whereArgs: [novelUrl],
+      );
+      final existingByUrl = <String, Map<String, Object?>>{
+        for (final row in existingRows) row['chapterUrl'] as String: row,
+      };
+
+      final fetchedUrls = <String>{};
       for (var i = 0; i < chapters.length; i++) {
-        final chapterIndex = chapters[i].chapterIndex ?? i;
-        final existing = await txn.query(
-          'novel_chapters',
-          columns: ['id'],
-          where: 'novelUrl = ? AND chapterUrl = ?',
-          whereArgs: [novelUrl, chapters[i].url],
-          limit: 1,
-        );
-        if (existing.isEmpty) {
-          await txn.insert('novel_chapters', {
+        final chapter = chapters[i];
+        final chapterIndex = chapter.chapterIndex ?? i;
+        final existing = existingByUrl[chapter.url];
+        fetchedUrls.add(chapter.url);
+        if (existing == null) {
+          final id = await txn.insert('novel_chapters', {
             'novelUrl': novelUrl,
-            'chapterUrl': chapters[i].url,
-            'title': chapters[i].title,
+            'chapterUrl': chapter.url,
+            'title': chapter.title,
             'chapterIndex': chapterIndex,
-            'isUserInserted': chapters[i].isUserInserted ? 1 : 0,
+            'isUserInserted': chapter.isUserInserted ? 1 : 0,
           });
+          existingByUrl[chapter.url] = {'id': id, 'chapterUrl': chapter.url};
         } else {
           await txn.update(
             'novel_chapters',
             {
-              'title': chapters[i].title,
+              'title': chapter.title,
               'chapterIndex': chapterIndex,
             },
             where: 'id = ?',
-            whereArgs: [existing.first['id']],
+            whereArgs: [existing['id']],
           );
         }
       }
+
+      // 本次未返回的站点章节：目录项移除（用户插入的保留）
+      for (final row in existingRows) {
+        final chapterUrl = row['chapterUrl'] as String;
+        if (fetchedUrls.contains(chapterUrl) || row['isUserInserted'] == 1) {
+          continue;
+        }
+        await txn.delete(
+          'novel_chapters',
+          where: 'novelUrl = ? AND chapterUrl = ?',
+          whereArgs: [novelUrl, chapterUrl],
+        );
+        prunedCount++;
+      }
+
+      // 重排与写入同一事务，失败时全部回滚，避免“列表已提交但索引未整理”。
+      await _reindexChapters(txn, novelUrl);
     });
 
-    await _reorderChapters(novelUrl);
     LoggerService.instance.i(
-      '缓存章节列表: novelUrl=$novelUrl count=${chapters.length}',
+      '缓存章节列表: novelUrl=$novelUrl count=${chapters.length}'
+      '${prunedCount > 0 ? ' pruned=$prunedCount' : ''}',
       category: LogCategory.database,
       tags: ['chapter', 'cache_list'],
     );
@@ -451,12 +488,6 @@ class ChapterRepository extends BaseRepository
         readAt: maps[i]['readAt'] as int?,
       );
     });
-  }
-
-  /// 重新排序章节索引（独立事务把 novel_chapters 的 chapterIndex 连续化）
-  Future<void> _reorderChapters(String novelUrl) async {
-    final db = await database;
-    await db.transaction((txn) => _reindexChapters(txn, novelUrl));
   }
 
   /// 在 [executor] 上把 [novelUrl] 的章节索引连续化为 0..N-1
@@ -826,37 +857,38 @@ class ChapterRepository extends BaseRepository
   ]) async {
     final db = await database;
 
-    late final int chapterIndex;
-    if (insertIndex != null) {
-      chapterIndex = insertIndex;
-    } else {
-      final result = await db.rawQuery(
-        'SELECT MAX(chapterIndex) as maxIndex FROM novel_chapters WHERE novelUrl = ?',
-        [novelUrl],
-      );
-      chapterIndex =
-          result.isNotEmpty ? (result.first['maxIndex'] as int? ?? 0) : 0;
-    }
-
     final chapterUrl = CustomIdGenerator.next('custom://chapter/');
 
     late final int ncId;
+    late final int chapterIndex;
     await guard(
       'chapter.createCustomChapterWithShift',
       () async {
         await db.transaction((txn) async {
           if (insertIndex != null) {
-            // 仅显式插入位置时需要腾位（追加到末尾 MAX+1 不与任何现有 index 冲突）
-            await txn.rawUpdate(
-              'UPDATE novel_chapters SET chapterIndex = chapterIndex + 1 '
-              'WHERE novelUrl = ? AND chapterIndex >= ?',
-              [novelUrl, insertIndex],
+            chapterIndex = insertIndex;
+            // 显式插入：四张表的章节索引快照必须同步腾位，避免书签/标注错章。
+            for (final table in const [
+              'novel_chapters',
+              'chapter_cache',
+              'reader_marks',
+              'reader_bookmarks',
+            ]) {
+              await txn.rawUpdate(
+                'UPDATE $table SET chapterIndex = chapterIndex + 1 '
+                'WHERE novelUrl = ? AND chapterIndex >= ?',
+                [novelUrl, insertIndex],
+              );
+            }
+          } else {
+            // MAX 必须在事务内读取，避免并发追加得到相同索引。
+            final result = await txn.rawQuery(
+              'SELECT MAX(chapterIndex) as maxIndex FROM novel_chapters WHERE novelUrl = ?',
+              [novelUrl],
             );
-            await txn.rawUpdate(
-              'UPDATE chapter_cache SET chapterIndex = chapterIndex + 1 '
-              'WHERE novelUrl = ? AND chapterIndex >= ?',
-              [novelUrl, insertIndex],
-            );
+            final maxIndex =
+                result.isEmpty ? null : result.first['maxIndex'] as int?;
+            chapterIndex = maxIndex == null ? 0 : maxIndex + 1;
           }
 
           ncId = await txn.insert(
@@ -869,7 +901,6 @@ class ChapterRepository extends BaseRepository
               'isUserInserted': 1,
               'insertedAt': DateTime.now().millisecondsSinceEpoch,
             },
-            conflictAlgorithm: ConflictAlgorithm.replace,
           );
 
           await txn.insert(
@@ -882,7 +913,6 @@ class ChapterRepository extends BaseRepository
               'chapterIndex': chapterIndex,
               'cachedAt': DateTime.now().millisecondsSinceEpoch,
             },
-            conflictAlgorithm: ConflictAlgorithm.replace,
           );
         });
       },

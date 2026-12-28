@@ -6,7 +6,7 @@ part of 'bookshelf_mutation_provider.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$bookshelfMutationHash() => r'f64b040da8f335faa9114b16786b6c6abb969374';
+String _$bookshelfMutationHash() => r'dff62dd1b1866a63ecf235e7ac688bd01f1c3037';
 
 /// 书架写操作聚合 Notifier（无状态）。
 ///

@@ -1,18 +1,49 @@
-/// 阅读排版与翻页设置（UI 2.0，design/ui-redesign-v4.html · 05 Aa 面板）
+/// 阅读器显示设置。
 ///
-/// 用户可见的阅读器显示设置：字体三页签的 12 项里可持久化的部分。
-/// 「即改即见」直接改字段；「按书记忆」= per-novel 覆盖 ⊕ 全局默认
-/// （合并逻辑见 [ReaderSettingsState.effective]）。
-/// 与滚动模式旧设置（fontSize/scrollSpeed/textBrightness）的兼容：
-/// fontSize 与旧 `reader_font_size` 键同源，滚动速度/文字亮度不在本模型
-/// 内（仅滚动模式使用，继续走旧键）。
+/// 包含全局排版、内容 mode 与翻页动画。阅读速度、文字亮度等阅读器偏好
+/// 由 `ReaderPreferences` 统一承载。
 library;
+
+// ReaderPageMode 仅作为本文件旧数据迁移 adapter 使用。
+// ignore_for_file: deprecated_member_use_from_same_package
 
 import 'package:flutter/painting.dart' show TextAlign;
 
 import '../core/theme/reader_palette.dart';
 
-/// 翻页方式（仿真翻页需要原生着色器，后置二期）
+/// 正文内容呈现方式。
+enum ReaderContentMode {
+  paged('分页'),
+  scroll('滚动');
+
+  const ReaderContentMode(this.displayName);
+
+  final String displayName;
+
+  static ReaderContentMode fromName(String? name) =>
+      values.asNameMap()[name] ?? paged;
+}
+
+/// 分页模式下的翻页动画。
+enum ReaderPageTurnAnimation {
+  cover('覆盖'),
+  slide('平移'),
+  none('无');
+
+  const ReaderPageTurnAnimation(this.displayName);
+
+  final String displayName;
+
+  static ReaderPageTurnAnimation fromName(String? name) =>
+      values.asNameMap()[name] ?? cover;
+}
+
+/// 旧版持久化字段适配器。
+///
+/// 旧数据将内容 mode 与翻页动画合并为 `pageMode`；仅用于迁移读取，
+/// 新 UI 与持久化语义应使用 [ReaderContentMode] 和
+/// [ReaderPageTurnAnimation]。
+@Deprecated('仅用于旧持久化数据迁移，请使用 ReaderContentMode 与 ReaderPageTurnAnimation')
 enum ReaderPageMode {
   cover('覆盖'),
   slide('平移'),
@@ -21,7 +52,6 @@ enum ReaderPageMode {
 
   const ReaderPageMode(this.displayName);
 
-  /// 中文名（Aa 面板翻页方式）
   final String displayName;
 
   static ReaderPageMode fromName(String? name) =>
@@ -78,7 +108,7 @@ enum ReaderTextAlign {
 
   const ReaderTextAlign(this.displayName);
 
-  /// 中文名
+  /// 中文名（Aa 面板对齐方式）
   final String displayName;
 
   TextAlign get textAlign =>
@@ -88,9 +118,9 @@ enum ReaderTextAlign {
       values.asNameMap()[name] ?? justify;
 }
 
-/// 阅读器显示设置（完整快照，可整份存为某本书的覆盖）
+/// 全局阅读器显示设置完整快照。
 class ReaderDisplaySettings {
-  /// 正文字号（12–30，与旧设置同源，默认 18）
+  /// 正文字号（12–30，默认 18）
   final double fontSize;
 
   /// 行距倍数（1.6 / 1.85 / 2.2）
@@ -114,8 +144,18 @@ class ReaderDisplaySettings {
   /// 首行缩进两格
   final bool indent;
 
-  /// 翻页方式
-  final ReaderPageMode pageMode;
+  /// 内容呈现方式。
+  final ReaderContentMode contentMode;
+
+  /// 分页翻页动画。
+  final ReaderPageTurnAnimation pageTurnAnimation;
+
+  /// 点击左右三等分区域是否翻页（默认 true）。
+  ///
+  /// 关闭后点击正文任意位置只呼出/隐藏菜单，左右滑动翻页仍然可用。
+  /// 持久化在 canonical `reader_preferences_v2` JSON 的 display 段内；
+  /// 旧数据缺省按 true 处理。不影响排版测量，故不进入 [layoutKey]。
+  final bool tapToTurnPages;
 
   /// 阅读背景（独立于 App 主题）
   final ReaderBackground background;
@@ -129,13 +169,16 @@ class ReaderDisplaySettings {
     this.align = ReaderTextAlign.justify,
     this.bold = false,
     this.indent = true,
-    this.pageMode = ReaderPageMode.cover,
+    this.contentMode = ReaderContentMode.paged,
+    this.pageTurnAnimation = ReaderPageTurnAnimation.cover,
+    this.tapToTurnPages = true,
     this.background = ReaderBackground.paper,
   });
 
-  /// 防御式拷贝（字段超界回落默认；来自持久化/合并时使用）
+  /// 防御式拷贝（字段超界回落默认；来自持久化时使用）。
   ReaderDisplaySettings sanitized() => ReaderDisplaySettings(
-        fontSize: fontSize.clamp(12.0, 30.0),
+        fontSize:
+            fontSize.isFinite ? fontSize.clamp(12.0, 30.0).toDouble() : 18.0,
         lineHeight: _snap(lineHeight, const [1.6, 1.85, 2.2], 1.85),
         letterSpacingEm: _snap(letterSpacingEm, const [0.0, 0.02, 0.06], 0.02),
         pageMargin: _snap(pageMargin, const [16.0, 24.0, 34.0], 24.0),
@@ -143,16 +186,21 @@ class ReaderDisplaySettings {
         align: align,
         bold: bold,
         indent: indent,
-        pageMode: pageMode,
+        contentMode: contentMode,
+        pageTurnAnimation: pageTurnAnimation,
+        tapToTurnPages: tapToTurnPages,
         background: background,
       );
 
-  static double _snap(double v, List<double> steps, double fallback) =>
-      steps.contains(v) ? v : fallback;
+  static double _snap(double v, List<double> steps, double fallback) {
+    if (!v.isFinite) return fallback;
+    return steps.contains(v) ? v : fallback;
+  }
 
-  /// 布局相关字段的缓存键（背景/翻页方式不影响排版，不参与）
-  String get layoutKey =>
-      '$fontSize|$lineHeight|$letterSpacingEm|$pageMargin|'
+  /// 真正影响排版测量的字段缓存键。
+  ///
+  /// 内容模式、翻页动画与背景不影响拼接测高，避免它们变化时触发无谓失效。
+  String get layoutKey => '$fontSize|$lineHeight|$letterSpacingEm|$pageMargin|'
       '${fontFamily.name}|${align.name}|$bold|$indent';
 
   ReaderDisplaySettings copyWith({
@@ -164,7 +212,9 @@ class ReaderDisplaySettings {
     ReaderTextAlign? align,
     bool? bold,
     bool? indent,
-    ReaderPageMode? pageMode,
+    ReaderContentMode? contentMode,
+    ReaderPageTurnAnimation? pageTurnAnimation,
+    bool? tapToTurnPages,
     ReaderBackground? background,
   }) {
     return ReaderDisplaySettings(
@@ -176,12 +226,14 @@ class ReaderDisplaySettings {
       align: align ?? this.align,
       bold: bold ?? this.bold,
       indent: indent ?? this.indent,
-      pageMode: pageMode ?? this.pageMode,
+      contentMode: contentMode ?? this.contentMode,
+      pageTurnAnimation: pageTurnAnimation ?? this.pageTurnAnimation,
+      tapToTurnPages: tapToTurnPages ?? this.tapToTurnPages,
       background: background ?? this.background,
     );
   }
 
-  /// per-novel JSON 快照（完整序列化，不做稀疏合并）
+  /// 新 schema 的完整序列化。
   Map<String, dynamic> toJson() => {
         'fontSize': fontSize,
         'lineHeight': lineHeight,
@@ -191,15 +243,17 @@ class ReaderDisplaySettings {
         'align': align.name,
         'bold': bold,
         'indent': indent,
-        'pageMode': pageMode.name,
+        'contentMode': contentMode.name,
+        'pageTurnAnimation': pageTurnAnimation.name,
+        'tapToTurnPages': tapToTurnPages,
         'background': background.name,
       };
 
-  /// 从 JSON 还原（缺字段回落默认；值超界/未知枚举回落默认）
+  /// 从新 schema JSON 还原（缺字段回落默认；未知枚举回落默认）。
   static ReaderDisplaySettings fromJson(Map<String, dynamic> json) {
     double d(String key, double fallback) {
       final v = json[key];
-      return v is num ? v.toDouble() : fallback;
+      return v is num && v.toDouble().isFinite ? v.toDouble() : fallback;
     }
 
     bool b(String key, bool fallback) {
@@ -207,18 +261,50 @@ class ReaderDisplaySettings {
       return v is bool ? v : fallback;
     }
 
-    return const ReaderDisplaySettings().copyWith(
-      fontSize: d('fontSize', 18.0),
-      lineHeight: d('lineHeight', 1.85),
-      letterSpacingEm: d('letterSpacingEm', 0.02),
-      pageMargin: d('pageMargin', 24.0),
-      fontFamily: ReaderFontFamily.fromName(json['fontFamily'] as String?),
-      align: ReaderTextAlign.fromName(json['align'] as String?),
-      bold: b('bold', false),
-      indent: b('indent', true),
-      pageMode: ReaderPageMode.fromName(json['pageMode'] as String?),
-      background: ReaderBackground.fromName(json['background'] as String?),
-    ).sanitized();
+    return const ReaderDisplaySettings()
+        .copyWith(
+          fontSize: d('fontSize', 18.0),
+          lineHeight: d('lineHeight', 1.85),
+          letterSpacingEm: d('letterSpacingEm', 0.02),
+          pageMargin: d('pageMargin', 24.0),
+          fontFamily: ReaderFontFamily.fromName(json['fontFamily'] as String?),
+          align: ReaderTextAlign.fromName(json['align'] as String?),
+          bold: b('bold', false),
+          indent: b('indent', true),
+          contentMode:
+              ReaderContentMode.fromName(json['contentMode'] as String?),
+          pageTurnAnimation: ReaderPageTurnAnimation.fromName(
+              json['pageTurnAnimation'] as String?),
+          tapToTurnPages: b('tapToTurnPages', true),
+          background: ReaderBackground.fromName(json['background'] as String?),
+        )
+        .sanitized();
+  }
+
+  /// 迁移旧 `pageMode` 字段。
+  ///
+  /// 旧 `scroll` 映射为滚动内容模式；`cover` / `slide` / `none` 映射为
+  /// 分页模式及对应动画。已存在的新字段优先，便于容忍混合版本数据。
+  static ReaderDisplaySettings fromLegacyJson(Map<String, dynamic> json) {
+    final base = fromJson(json);
+    final legacyMode = ReaderPageMode.fromName(json['pageMode'] as String?);
+    final contentMode = json.containsKey('contentMode')
+        ? ReaderContentMode.fromName(json['contentMode'] as String?)
+        : legacyMode == ReaderPageMode.scroll
+            ? ReaderContentMode.scroll
+            : ReaderContentMode.paged;
+    final pageTurnAnimation = json.containsKey('pageTurnAnimation')
+        ? ReaderPageTurnAnimation.fromName(json['pageTurnAnimation'] as String?)
+        : switch (legacyMode) {
+            ReaderPageMode.cover => ReaderPageTurnAnimation.cover,
+            ReaderPageMode.slide => ReaderPageTurnAnimation.slide,
+            ReaderPageMode.none => ReaderPageTurnAnimation.none,
+            ReaderPageMode.scroll => ReaderPageTurnAnimation.cover,
+          };
+    return base.copyWith(
+      contentMode: contentMode,
+      pageTurnAnimation: pageTurnAnimation,
+    );
   }
 
   @override
@@ -232,10 +318,24 @@ class ReaderDisplaySettings {
       other.align == align &&
       other.bold == bold &&
       other.indent == indent &&
-      other.pageMode == pageMode &&
+      other.contentMode == contentMode &&
+      other.pageTurnAnimation == pageTurnAnimation &&
+      other.tapToTurnPages == tapToTurnPages &&
       other.background == background;
 
   @override
-  int get hashCode => Object.hash(fontSize, lineHeight, letterSpacingEm,
-      pageMargin, fontFamily, align, bold, indent, pageMode, background);
+  int get hashCode => Object.hash(
+        fontSize,
+        lineHeight,
+        letterSpacingEm,
+        pageMargin,
+        fontFamily,
+        align,
+        bold,
+        indent,
+        contentMode,
+        pageTurnAnimation,
+        tapToTurnPages,
+        background,
+      );
 }

@@ -240,7 +240,8 @@ AsyncListBuilder<Chapter>(
 class BookshelfScreenExample extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final novelsAsync = ref.watch(bookshelfNovelsProvider);
+    const shelf = Bookshelf(kind: BookshelfKind.all, name: '全部');
+    final novelsAsync = ref.watch(shelfNovelsProvider(shelf));
 
     return Scaffold(
       appBar: AppBar(title: Text('我的书架')),
@@ -257,7 +258,7 @@ class BookshelfScreenExample extends ConsumerWidget {
         emptyIcon: Icons.menu_book,
         errorBuilder: (error) => ErrorDisplayWidget.card(
           error: error,
-          onRetry: () => ref.refresh(bookshelfNovelsProvider),
+          onRetry: () => ref.refresh(shelfNovelsProvider(shelf)),
         ),
         padding: const EdgeInsets.all(16),
       ),

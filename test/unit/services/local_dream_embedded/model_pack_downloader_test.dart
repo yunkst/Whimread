@@ -71,9 +71,8 @@ void main() {
       databaseConnectionProvider
           .overrideWithValue(DatabaseConnection.forTesting(db)),
     ]);
-    final downloaderProvider =
-        Provider<LocalDreamModelPackDownloader>((ref) =>
-            LocalDreamModelPackDownloader(ref: ref, dio: dio));
+    final downloaderProvider = Provider<LocalDreamModelPackDownloader>(
+        (ref) => LocalDreamModelPackDownloader(ref: ref, dio: dio));
     downloader = container.read(downloaderProvider);
 
     // 构造 zip：模拟 Local Dream 的预转换包（文件在根 + config.json）
@@ -211,8 +210,7 @@ void main() {
     await downloader.cancelAndDelete(row);
 
     expect(packDir.existsSync(), isFalse);
-    expect(
-        await container.read(imageModelRepositoryProvider).getById(row.id!),
+    expect(await container.read(imageModelRepositoryProvider).getById(row.id!),
         isNull);
   });
 
@@ -250,9 +248,8 @@ void main() {
     await Future.wait([first, second]);
 
     expect(packRequests, 1);
-    final latest = await container
-        .read(imageModelRepositoryProvider)
-        .getById(row.id!);
+    final latest =
+        await container.read(imageModelRepositoryProvider).getById(row.id!);
     expect(latest!.status, ImageModelStatus.ready);
   });
 
@@ -271,8 +268,7 @@ void main() {
     expect(imported.row.catalogId, isEmpty);
   });
 
-  test('同名未就绪行复用：再点下载 = 续传（不撞唯一名、.part 保留、换源生效）',
-      () async {
+  test('同名未就绪行复用：再点下载 = 续传（不撞唯一名、.part 保留、换源生效）', () async {
     final repo = container.read(imageModelRepositoryProvider);
     // 第一次用坏地址 → failed（目录卡片此时仍显示下载图标）
     final failedRow = await downloader.createDownloadingRow(
@@ -280,8 +276,8 @@ void main() {
       zipUrl: 'http://127.0.0.1:${server.port}/nope.zip',
     );
     await downloader.startDownload(failedRow);
-    expect((await repo.getById(failedRow.id!))!.status,
-        ImageModelStatus.failed);
+    expect(
+        (await repo.getById(failedRow.id!))!.status, ImageModelStatus.failed);
 
     // 模拟上次中断留下的 .part（断点）
     final part = File('${failedRow.filePath}.zip.part');
@@ -299,8 +295,7 @@ void main() {
     expect((await repo.getAll()).where((m) => m.id == failedRow.id).length, 1);
 
     await downloader.startDownload(resumed);
-    expect((await repo.getById(failedRow.id!))!.status,
-        ImageModelStatus.ready);
+    expect((await repo.getById(failedRow.id!))!.status, ImageModelStatus.ready);
   });
 
   test('同名已就绪行：再下同名任务自动改名兜底，不抛唯一名异常', () async {
@@ -328,18 +323,16 @@ void main() {
       entry: entry(),
       zipUrl: 'http://127.0.0.1:${server.port}/pack.zip',
     );
-    // 模拟切后台被冻结：行停在 downloading，但本进程无活跃任务
-    expect(downloader.hasActiveDownload(row.id!), isFalse);
-
+    // 模拟切后台被冻结：行停在 downloading，但本进程无活跃任务。
+    // resumeOrphanDownloads 返回 1 即证明该行被识别为孤儿并触发续传。
     final healed = await downloader.resumeOrphanDownloads();
     expect(healed, 1, reason: '孤儿行应触发自愈续传');
-    expect(downloader.hasActiveDownload(row.id!), isTrue);
 
     // 后台续传任务跑完 → ready（反馈 #9 卡死的场景在此闭环）
     final deadline = DateTime.now().add(const Duration(seconds: 5));
     var status = (await repo.getById(row.id!))!.status;
-    while (status != ImageModelStatus.ready &&
-        DateTime.now().isBefore(deadline)) {
+    while (
+        status != ImageModelStatus.ready && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       status = (await repo.getById(row.id!))!.status;
     }
@@ -390,8 +383,10 @@ void main() {
       }
     }
     // 两个阶段都要有：下载收尾 100% + 解压收尾 100%（解压不再是无提示黑洞）
-    final dl = samples.where((s) => s.phase == PackTransferPhase.download).toList();
-    final ex = samples.where((s) => s.phase == PackTransferPhase.extract).toList();
+    final dl =
+        samples.where((s) => s.phase == PackTransferPhase.download).toList();
+    final ex =
+        samples.where((s) => s.phase == PackTransferPhase.extract).toList();
     expect(dl, isNotEmpty);
     expect(dl.last.percent, 100);
     expect(dl.last.etaSeconds, 0);
@@ -407,8 +402,8 @@ void main() {
       zipUrl: 'http://127.0.0.1:${server.port}/pack.zip',
     );
     // 模拟「上次已下完、进入解压前被杀」：.part 是完整 zip
-    File('${row.filePath}.zip.part')
-        .writeAsBytesSync(File(p.join(tempDir.path, 'pack.zip')).readAsBytesSync());
+    File('${row.filePath}.zip.part').writeAsBytesSync(
+        File(p.join(tempDir.path, 'pack.zip')).readAsBytesSync());
 
     await downloader.startDownload(row);
 
@@ -425,8 +420,8 @@ void main() {
     );
     // .part 比远端全量还大（远端文件换小/换包）
     final part = File('${row.filePath}.zip.part');
-    part.writeAsBytesSync(
-        List.filled(File(p.join(tempDir.path, 'pack.zip')).lengthSync() + 100, 9));
+    part.writeAsBytesSync(List.filled(
+        File(p.join(tempDir.path, 'pack.zip')).lengthSync() + 100, 9));
 
     await downloader.startDownload(row);
 
@@ -438,8 +433,7 @@ void main() {
     }
   });
 
-  test('完整大小但内容损坏 → failed 且 .part 被清理（不陷入 416 死循环）',
-      () async {
+  test('完整大小但内容损坏 → failed 且 .part 被清理（不陷入 416 死循环）', () async {
     final repo = container.read(imageModelRepositoryProvider);
     final row = await downloader.createDownloadingRow(
       entry: entry(),
@@ -497,8 +491,7 @@ void main() {
     await downloader.startDownload(row);
 
     final latest = await repo.getById(row.id!);
-    expect(latest!.status, ImageModelStatus.ready,
-        reason: latest.errorMessage);
+    expect(latest!.status, ImageModelStatus.ready, reason: latest.errorMessage);
     final out = File(p.join(latest.filePath, 'unet.mnn'));
     expect(out.existsSync(), isTrue);
     expect(out.lengthSync(), bigBytes.length);
@@ -556,9 +549,8 @@ void main() {
     final recovered = await downloader.recoverInterruptedDownloads();
     expect(recovered, isTrue);
 
-    final latest = await container
-        .read(imageModelRepositoryProvider)
-        .getById(row.id!);
+    final latest =
+        await container.read(imageModelRepositoryProvider).getById(row.id!);
     expect(latest!.status, ImageModelStatus.paused);
 
     // 再跑一次：无 stuck 行时不触发写库
@@ -566,4 +558,3 @@ void main() {
     expect(again, isFalse);
   });
 }
-

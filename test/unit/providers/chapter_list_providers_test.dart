@@ -10,6 +10,15 @@ import 'package:novel_app/models/chapter.dart';
 /// - cachedCount 计算
 /// - totalPages 计算
 void main() {
+  test('稳定 URL family 不依赖 Novel 对象身份', () {
+    const url = 'https://example.com/novel/stable';
+    expect(chapterListByUrlProvider(url), chapterListByUrlProvider(url));
+    expect(chapterListByUrlProvider(url),
+        isNot(chapterListByUrlProvider('$url/2')));
+    expect(
+        preloadProgressByUrlProvider(url), preloadProgressByUrlProvider(url));
+  });
+
   group('[ChapterListState] - 状态管理测试', () {
     final cachedChapters = [
       Chapter(

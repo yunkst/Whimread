@@ -34,13 +34,11 @@ String _$continueReadingInfoHash() =>
 ///
 /// 注意：所有 `ref.watch` 必须在首个 `await` 之前完成。Riverpod 在 provider
 /// 重算时会清空旧依赖订阅；若在 `await` 之后才 watch 一个 autoDispose
-/// provider（此前是 `bookshelfNovelsProvider`），它在等待期间会因失去监听被
-/// 销毁，随后重建成 loading → 返回 null → 完成通知又触发本 provider 重算，
-/// 形成无限重启循环，导致书架续读卡占位（120dp）与空态（8dp）每帧交替、
-/// 整页上下抖动（2026-12-23 预览版实证）。
+/// provider，它在等待期间会因失去监听被销毁，随后重建成 loading → 返回 null
+/// → 完成通知又触发本 provider 重算，形成无限重启循环，导致书架续读卡占位
+/// （120dp）与空态（8dp）每帧交替、整页上下抖动（2026-12-23 预览版实证）。
 ///
-/// 同时不走 `bookshelfNovelsProvider` / `currentBookshelfProvider`：续读卡是
-/// 全书维度，不应受当前选中分架影响；并只从主线小说（`getNovels` 排除番外行）
+/// 续读卡是全书维度，不依赖任何分架；只从主线小说（`getNovels` 排除番外行）
 /// 中挑选最近阅读的一本。
 ///
 /// Copied from [continueReadingInfo].

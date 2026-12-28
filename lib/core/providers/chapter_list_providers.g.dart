@@ -184,7 +184,7 @@ class _PreloadProgressProviderElement
   Novel get novel => (origin as PreloadProgressProvider).novel;
 }
 
-String _$chapterListHash() => r'b34f73ef25904cc2cbbd2ffb9e440dbe189efcd0';
+String _$chapterListHash() => r'fb1016d4329414ffc65084d2cdffa09e26e416a7';
 
 abstract class _$ChapterList
     extends BuildlessAutoDisposeNotifier<ChapterListState> {
@@ -195,30 +195,22 @@ abstract class _$ChapterList
   );
 }
 
-/// ChapterListStateNotifier
-///
-/// 管理 ChapterListScreen 的状态
+/// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
 ///
 /// Copied from [ChapterList].
 @ProviderFor(ChapterList)
 const chapterListProvider = ChapterListFamily();
 
-/// ChapterListStateNotifier
-///
-/// 管理 ChapterListScreen 的状态
+/// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
 ///
 /// Copied from [ChapterList].
 class ChapterListFamily extends Family<ChapterListState> {
-  /// ChapterListStateNotifier
-  ///
-  /// 管理 ChapterListScreen 的状态
+  /// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
   ///
   /// Copied from [ChapterList].
   const ChapterListFamily();
 
-  /// ChapterListStateNotifier
-  ///
-  /// 管理 ChapterListScreen 的状态
+  /// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
   ///
   /// Copied from [ChapterList].
   ChapterListProvider call(
@@ -253,16 +245,12 @@ class ChapterListFamily extends Family<ChapterListState> {
   String? get name => r'chapterListProvider';
 }
 
-/// ChapterListStateNotifier
-///
-/// 管理 ChapterListScreen 的状态
+/// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
 ///
 /// Copied from [ChapterList].
 class ChapterListProvider
     extends AutoDisposeNotifierProviderImpl<ChapterList, ChapterListState> {
-  /// ChapterListStateNotifier
-  ///
-  /// 管理 ChapterListScreen 的状态
+  /// 旧 Novel family 兼容入口；新代码应使用 [chapterListByUrlProvider]。
   ///
   /// Copied from [ChapterList].
   ChapterListProvider(

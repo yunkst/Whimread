@@ -143,22 +143,24 @@ Summary coverage rate:
 # 生成 HTML 报告并打开
 ./scripts/check_coverage.sh --html
 
-# 检查最低覆盖率是否达到 80%
-./scripts/check_coverage.sh --min=80
+# 只检查现有 coverage/lcov.info
+./scripts/check_coverage.sh --no-test
 ```
 
 #### Windows
 
 ```batch
 REM 基础用法
-check_coverage.bat
+scripts\check_coverage.bat
 
 REM 生成 HTML 报告并打开
-check_coverage.bat --html
+scripts\check_coverage.bat --html
 
-REM 检查最低覆盖率 (Windows 脚本不支持自动检查)
-check_coverage.bat --min=80
+REM 只检查现有 coverage/lcov.info
+scripts\check_coverage.bat --no-test
 ```
+
+阈值与 include/exclude 统一读取 `docs/coverage_config.yaml`，脚本不再支持 `--min` 参数。
 
 ---
 
@@ -240,19 +242,10 @@ jobs:
         run: flutter pub get
 
       - name: Run tests with coverage
-        run: flutter test --coverage
+        run: flutter test --no-pub --coverage test/unit/ test/bug/ test/widgets/ test/widget/ test/screens/
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v3
-        with:
-          files: coverage/lcov.info
-          flags: unittests
-          name: codecov-umbrella
-
-      - name: Check minimum coverage (optional)
-        run: |
-          lcov --summary coverage/lcov.info
-          # 添加自定义检查逻辑
+      - name: Check coverage gate
+        run: ./scripts/check_coverage.sh --no-test
 ```
 
 ### GitLab CI
@@ -296,9 +289,9 @@ test:
 
 ```yaml
 minimum_coverage:
-  lines: 70      # 行覆盖率
-  functions: 70  # 函数覆盖率
-  branches: 60   # 分支覆盖率
+  lines: 35     # CI 当前实际门禁
+  functions: 70 # 目标值（CI 暂未校验）
+  branches: 60  # 目标值（CI 暂未校验）
 ```
 
 ---
@@ -374,23 +367,13 @@ genhtml coverage/single_file.info -o coverage/single_file_html
 
 ### Q5: 如何在 CI 中失败当覆盖率未达标?
 
-**A**: 使用脚本中的 `--min` 参数:
+**A**: 阈值只在 `docs/coverage_config.yaml` 中维护，CI 和本地脚本共用同一判定器：
 
 ```bash
-./scripts/check_coverage.sh --min=80
+./scripts/check_coverage.sh --no-test
 ```
 
-或者在 GitHub Actions 中:
-
-```yaml
-- name: Check coverage
-  run: |
-    COVERAGE=$(lcov --summary coverage/lcov.info | grep "lines" | grep -oP '\d+\.\d+(?=%)')
-    if (( $(echo "$COVERAGE < 80" | bc -l) )); then
-      echo "Coverage $COVERAGE% is below 80%"
-      exit 1
-    fi
-```
+判定器在以下情况必须失败：`lcov.info` 缺失、没有 `SF`、没有 `DA`、过滤后无可检查文件、总行数为 0，或覆盖率低于配置阈值。
 
 ---
 

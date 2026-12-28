@@ -8,17 +8,17 @@ import 'package:novel_app/core/theme/reader_palette.dart';
 import 'package:novel_app/models/reader_display_settings.dart';
 import 'package:novel_app/widgets/reader/reader_settings_sheet.dart';
 
-/// Aa 设置面板测试：即改即见（无确定按钮）、字号步进、背景选择、
-/// 滚动模式独有滑杆、恢复默认/设为默认回调。
+/// Aa 设置面板测试：即改即见、全局作用域、排版参数、阅读方式与动画分层。
 Widget _host({
   required ReaderDisplaySettings settings,
   required ValueChanged<ReaderDisplaySettings> onChanged,
   Future<ReaderDisplaySettings> Function()? onReset,
-  Future<ReaderDisplaySettings> Function()? onSaveAsDefault,
   double scrollSpeed = 1.0,
   ValueChanged<double>? onScrollSpeedChanged,
   double textBrightness = 1.0,
   ValueChanged<double>? onTextBrightnessChanged,
+  bool tapToTurnPages = true,
+  ValueChanged<bool>? onTapToTurnPagesChanged,
 }) {
   return MaterialApp(
     theme: ThemeData(extensions: const [AppColors.light]),
@@ -26,36 +26,34 @@ Widget _host({
       body: ReaderSettingsPanel(
         settings: settings,
         onChanged: onChanged,
-        onReset: onReset ??
-            () async => const ReaderDisplaySettings(),
-        onSaveAsDefault: onSaveAsDefault ??
-            () async => const ReaderDisplaySettings(),
+        onReset: onReset ?? () async => const ReaderDisplaySettings(),
         scrollSpeed: scrollSpeed,
         onScrollSpeedChanged: onScrollSpeedChanged,
         textBrightness: textBrightness,
         onTextBrightnessChanged: onTextBrightnessChanged,
+        tapToTurnPages: tapToTurnPages,
+        onTapToTurnPagesChanged: onTapToTurnPagesChanged,
       ),
     ),
   );
 }
 
 void main() {
-  testWidgets('面板没有「确定」按钮（即改即见语义）', (tester) async {
+  testWidgets('面板没有确定或设为默认按钮（全局即改即见）', (tester) async {
     await tester.pumpWidget(_host(
       settings: const ReaderDisplaySettings(),
       onChanged: (_) {},
     ));
     expect(find.text('确定'), findsNothing);
-    expect(find.text('阅读设置'), findsNothing); // 标题在宿主壳，不在面板内
-    expect(find.text('字体'), findsNWidgets(2)); // 页签 + 小节标题
+    expect(find.text('设为默认'), findsNothing);
+    expect(find.text('阅读设置'), findsNothing); // 标题在宿主壳
+    expect(find.text('字体'), findsNWidgets(2));
     expect(find.text('版式'), findsOneWidget);
     expect(find.text('翻页'), findsOneWidget);
     expect(find.text('恢复默认'), findsOneWidget);
-    expect(find.text('设为默认'), findsOneWidget);
   });
 
   testWidgets('A＋ 步进字号并回调生效值', (tester) async {
-    // 受控组件：父层（阅读器）回灌 settings，面板显示跟随
     ReaderDisplaySettings settings = const ReaderDisplaySettings(fontSize: 18);
     await tester.pumpWidget(_host(
       settings: settings,
@@ -67,10 +65,10 @@ void main() {
       onChanged: (s) => settings = s,
     ));
     expect(settings.fontSize, 19);
-    expect(find.text('19'), findsNWidgets(2)); // 字号 detail + 大号读数
+    expect(find.text('19'), findsNWidgets(2));
   });
 
-  testWidgets('A− 有下限（12）：连点 20 次停在 12', (tester) async {
+  testWidgets('A− 有下限（12）', (tester) async {
     ReaderDisplaySettings settings = const ReaderDisplaySettings(fontSize: 18);
     await tester.pumpWidget(_host(
       settings: settings,
@@ -86,7 +84,7 @@ void main() {
     expect(settings.fontSize, 12);
   });
 
-  testWidgets('切到版式页选背景 → 回调携带新背景', (tester) async {
+  testWidgets('版式页选夜间背景 → 回调携带新背景', (tester) async {
     ReaderDisplaySettings? changed;
     await tester.pumpWidget(_host(
       settings: const ReaderDisplaySettings(),
@@ -99,41 +97,64 @@ void main() {
     expect(changed!.background, ReaderBackground.night);
   });
 
-  testWidgets('切到翻页页选滚动模式 → 展示滚动速度/文字亮度滑杆', (tester) async {
+  testWidgets('滚动方式展示滚动速度与文字亮度', (tester) async {
     double? speed;
     await tester.pumpWidget(_host(
-      settings: const ReaderDisplaySettings(pageMode: ReaderPageMode.scroll),
+      settings: const ReaderDisplaySettings(
+        contentMode: ReaderContentMode.scroll,
+      ),
       onChanged: (_) {},
       scrollSpeed: 2.0,
       onScrollSpeedChanged: (v) => speed = v,
     ));
-    // 先点「翻页」页签（默认字体页）
     await tester.tap(find.text('翻页'));
     await tester.pump();
     expect(find.text('滚动速度'), findsOneWidget);
     expect(find.text('文字亮度'), findsOneWidget);
-    // 拖一下滑杆
-    final sliderFinder = find.byType(Slider).first;
-    await tester.drag(sliderFinder, const Offset(40, 0));
+    await tester.drag(find.byType(Slider).first, const Offset(40, 0));
     await tester.pump();
     expect(speed, isNotNull);
   });
 
-  testWidgets('翻页页签非滚动模式不显示旧滑杆，且有仿真提示', (tester) async {
+  testWidgets('分页方式与翻页动画分层展示', (tester) async {
+    ReaderDisplaySettings? changed;
     await tester.pumpWidget(_host(
-      settings: const ReaderDisplaySettings(pageMode: ReaderPageMode.cover),
-      onChanged: (_) {},
+      settings: const ReaderDisplaySettings(),
+      onChanged: (s) => changed = s,
     ));
     await tester.tap(find.text('翻页'));
     await tester.pump();
-    expect(find.text('滚动速度'), findsNothing);
-    expect(find.textContaining('仿真翻页'), findsOneWidget);
+    expect(find.text('阅读方式'), findsOneWidget);
+    expect(find.text('翻页动画'), findsOneWidget);
     expect(find.text('覆盖'), findsOneWidget);
+    expect(find.text('平移'), findsOneWidget);
+    expect(find.text('无'), findsOneWidget);
+    expect(find.text('滚动速度'), findsNothing);
+
+    await tester.tap(find.text('平移'));
+    await tester.pump();
+    expect(changed!.pageTurnAnimation, ReaderPageTurnAnimation.slide);
   });
 
-  testWidgets('A＋ 后面板数值单帧即时刷新（无需父层回灌）', (tester) async {
-    // 回归：面板打开期间显示为打开时快照（stale），点击生效但数字不动，
-    // 用户会连点。修复后面板内部即时反映。
+  testWidgets('从滚动切到分页后滚动专属滑杆立即消失', (tester) async {
+    ReaderDisplaySettings? changed;
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(
+        contentMode: ReaderContentMode.scroll,
+      ),
+      onChanged: (s) => changed = s,
+    ));
+    await tester.tap(find.text('翻页'));
+    await tester.pump();
+    expect(find.text('滚动速度'), findsOneWidget);
+    await tester.tap(find.text('分页'));
+    await tester.pump();
+    expect(changed!.contentMode, ReaderContentMode.paged);
+    expect(find.text('滚动速度'), findsNothing);
+    expect(find.text('翻页动画'), findsOneWidget);
+  });
+
+  testWidgets('A＋ 后面板数值单帧即时刷新', (tester) async {
     ReaderDisplaySettings? changed;
     await tester.pumpWidget(_host(
       settings: const ReaderDisplaySettings(fontSize: 18),
@@ -142,38 +163,89 @@ void main() {
     await tester.tap(find.text('A＋'));
     await tester.pump();
     expect(changed!.fontSize, 19);
-    expect(find.text('19'), findsNWidgets(2)); // 字号 detail + 大号读数
+    expect(find.text('19'), findsNWidgets(2));
   });
 
-  testWidgets('翻页页签：点「覆盖」后滚动专属滑杆即时消失（选中态刷新）',
-      (tester) async {
-    ReaderDisplaySettings? changed;
+  testWidgets('点击翻页区图示为三等分并带点击左右区域翻页开关', (tester) async {
+    bool? toggled;
+    ReaderDisplaySettings settings = const ReaderDisplaySettings();
     await tester.pumpWidget(_host(
-      settings: const ReaderDisplaySettings(pageMode: ReaderPageMode.scroll),
-      onChanged: (s) => changed = s,
+      settings: settings,
+      onChanged: (s) => settings = s,
+      onTapToTurnPagesChanged: (v) => toggled = v,
     ));
     await tester.tap(find.text('翻页'));
     await tester.pump();
-    expect(find.text('滚动速度'), findsOneWidget); // 滚动模式下展示
-    await tester.tap(find.text('覆盖'));
+
+    expect(find.text('上一页（左 1/3）'), findsOneWidget);
+    expect(find.text('呼出菜单（中 1/3）'), findsOneWidget);
+    expect(find.text('下一页（右 1/3）'), findsOneWidget);
+    final prevSize =
+        tester.getSize(find.byKey(const ValueKey('reader_tap_zone_prev')));
+    final menuSize =
+        tester.getSize(find.byKey(const ValueKey('reader_tap_zone_menu')));
+    final nextSize =
+        tester.getSize(find.byKey(const ValueKey('reader_tap_zone_next')));
+    expect(prevSize.width, closeTo(menuSize.width, 0.01));
+    expect(menuSize.width, closeTo(nextSize.width, 0.01));
+
+    expect(find.text('点击左右区域翻页'), findsOneWidget);
+    expect(find.byType(Switch), findsNWidgets(1));
+    await tester.tap(find.byType(Switch));
     await tester.pump();
-    expect(changed!.pageMode, ReaderPageMode.cover);
-    expect(find.text('滚动速度'), findsNothing,
-        reason: '切到覆盖后面板即时反映，滚动专属滑杆应立即隐藏');
-    expect(find.text('仿真翻页需要原生着色器，将在后续版本提供'),
-        findsOneWidget);
+    expect(toggled, isFalse);
+    expect(settings.tapToTurnPages, isFalse);
+    expect(find.text('点击左右区域翻页'), findsOneWidget);
   });
 
-  testWidgets('恢复默认：回调返回默认设置后面板立即回到默认显示', (tester) async {
+  testWidgets('初始 tapToTurnPages=false 时开关展示关闭态', (tester) async {
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(tapToTurnPages: false),
+      onChanged: (_) {},
+    ));
+    await tester.tap(find.text('翻页'));
+    await tester.pump();
+    final sw = tester.widget<Switch>(find.byType(Switch));
+    expect(sw.value, isFalse);
+  });
+
+  testWidgets('恢复默认：回调返回默认设置后面板立即跟随', (tester) async {
     await tester.pumpWidget(_host(
       settings: const ReaderDisplaySettings(fontSize: 22),
       onChanged: (_) {},
       onReset: () async => const ReaderDisplaySettings(fontSize: 18),
     ));
-    expect(find.text('22'), findsNWidgets(2)); // 字号 detail + 大号读数
+    expect(find.text('22'), findsNWidgets(2));
     await tester.tap(find.text('恢复默认'));
     await tester.pumpAndSettle();
     expect(find.text('22'), findsNothing);
     expect(find.text('18'), findsNWidgets(2));
+  });
+
+  testWidgets('恢复默认失败时提示错误且不抛出未捕获异常', (tester) async {
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(fontSize: 22),
+      onChanged: (_) {},
+      onReset: () async => throw StateError('reset failed'),
+    ));
+    await tester.tap(find.text('恢复默认'));
+    await tester.pump();
+
+    expect(find.textContaining('reset failed'), findsOneWidget);
+    expect(find.text('22'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('即时保存失败时提示错误且保留本地选择', (tester) async {
+    await tester.pumpWidget(_host(
+      settings: const ReaderDisplaySettings(fontSize: 18),
+      onChanged: (_) async => throw StateError('save failed'),
+    ));
+    await tester.tap(find.text('A＋'));
+    await tester.pump();
+
+    expect(find.textContaining('save failed'), findsOneWidget);
+    expect(find.text('19'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
   });
 }

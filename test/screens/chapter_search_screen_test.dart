@@ -52,6 +52,7 @@ ChapterSearchResult _result({
 Future<ProviderContainer> _pumpScreen(
   WidgetTester tester, {
   Future<ChapterSearchResultSet> Function()? search,
+  Future<ChapterSearchResultSet> Function(String query)? searchByQuery,
   Future<List<Chapter>> Function()? chapters,
   NavigatorObserver? observer,
 }) async {
@@ -66,8 +67,9 @@ Future<ProviderContainer> _pumpScreen(
         chaptersListProvider.overrideWith(
             (ref) => chapters?.call() ?? Future.value([_chapter])),
         searchResultsProvider.overrideWith((ref) {
-          ref.watch(searchQueryProvider);
-          return search?.call() ??
+          final query = ref.watch(searchQueryProvider);
+          return searchByQuery?.call(query) ??
+              search?.call() ??
               Future.value(
                   (results: const <ChapterSearchResult>[], truncated: false));
         }),
@@ -164,6 +166,29 @@ void main() {
     await _settle(tester);
     expect(find.text('正在搜索...'), findsNothing);
     expect(find.byType(Card), findsOneWidget);
+    expect(container.read(searchStateProvider).isLoading, isFalse);
+  });
+
+  _searchTest('新搜索的 loading 不会被旧结果携带的 previous value 清除', (tester) async {
+    final second = Completer<ChapterSearchResultSet>();
+    final container = await _pumpScreen(
+      tester,
+      searchByQuery: (query) => query.contains('第二个')
+          ? second.future
+          : Future.value((results: [_result()], truncated: false)),
+    );
+
+    await _submit(tester, '第一个关键词');
+    await _settle(tester);
+    expect(find.byType(Card), findsOneWidget);
+
+    await _submit(tester, '第二个关键词');
+    await tester.pump();
+    expect(container.read(searchStateProvider).isLoading, isTrue);
+    expect(find.text('正在搜索...'), findsOneWidget);
+
+    second.complete((results: const <ChapterSearchResult>[], truncated: false));
+    await _settle(tester);
     expect(container.read(searchStateProvider).isLoading, isFalse);
   });
 

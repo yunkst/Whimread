@@ -43,6 +43,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../repositories/site_script_repository.dart';
 import 'browser_settings_service.dart';
 import 'crawler/browser_mode.dart';
+import 'headless_webview_errors.dart';
 import 'logger_service.dart';
 import 'novel_agent/scenarios/webview_js_executor.dart';
 import 'ocr_pua_renderer.dart';
@@ -114,8 +115,8 @@ class HeadlessWebViewRuntime {
     this.logTags = const ['headless-webview'],
     this.scriptTimeoutTags = const ['execute_timeout'],
     String? initTimeoutLabel,
-  }) : _scriptRepo = scriptRepo,
-       initTimeoutLabel = initTimeoutLabel ?? logPrefix;
+  })  : _scriptRepo = scriptRepo,
+        initTimeoutLabel = initTimeoutLabel ?? logPrefix;
 
   /// 当前 WebView 控制器（未初始化或已释放时为 null）。
   InAppWebViewController? get controller => _controller;
@@ -191,9 +192,8 @@ class HeadlessWebViewRuntime {
         desktop: targetDesktop,
         settings: InAppWebViewSettings(
           javaScriptEnabled: true,
-          userAgent: targetDesktop
-              ? BrowserSettingsService.headlessUserAgent
-              : '',
+          userAgent:
+              targetDesktop ? BrowserSettingsService.headlessUserAgent : '',
           // 不加载图片，节省流量和时间
           loadsImagesAutomatically: false,
           // 禁用不需要的功能
@@ -234,6 +234,11 @@ class HeadlessWebViewRuntime {
   }
 
   /// 加载页面并等待 onLoadStop（超时抛 PageLoadFailedException）。
+  ///
+  /// 放行后核对 WebView 的实际文档：WebView 在多个请求间复用，上一页迟到的
+  /// onLoadStop 若被误认成本次的完成信号（事件不带地址时加载器无法按地址
+  /// 排除），脚本就会跑在上一页的 DOM 上、结果记到本次 URL 名下。文档仍
+  /// 停留在之前承载过的其他页面时按加载失败处理。
   Future<void> loadPage(String url) async {
     final outcome = await _pageLoader.loadPage(
       controller: _controller!,
@@ -242,6 +247,26 @@ class HeadlessWebViewRuntime {
     );
     // throwOnTimeout=true 时 outcome 只可能是 loaded（timeout 已抛异常）
     assert(outcome == PageLoadOutcome.loaded);
+
+    final documentUrl = await _currentDocumentUrl();
+    if (_pageLoader.isStaleDocumentAfterLoad(documentUrl)) {
+      LoggerService.instance.w(
+        '$logPrefix: 页面仍停留在之前的文档，按加载失败处理 '
+        'requested=$url document=$documentUrl',
+        category: LogCategory.crawler,
+        tags: [...logTags, 'stale-document'],
+      );
+      throw PageLoadFailedException(url);
+    }
+  }
+
+  /// WebView 当前文档地址；控制器不可用时返回 null。
+  Future<String?> _currentDocumentUrl() async {
+    try {
+      return (await _controller?.getUrl())?.toString();
+    } catch (_) {
+      return null;
+    }
   }
 
   // ===== 提取脚本执行 =====

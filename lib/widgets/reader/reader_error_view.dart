@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/reader_palette.dart';
+
 /// ReaderErrorView - 阅读器错误视图
 ///
 /// 职责：
@@ -8,11 +10,13 @@ import 'package:flutter/material.dart';
 class ReaderErrorView extends StatelessWidget {
   final String errorMessage;
   final VoidCallback onRetry;
+  final ReaderBackground? palette;
 
   const ReaderErrorView({
     super.key,
     required this.errorMessage,
     required this.onRetry,
+    this.palette,
   });
 
   @override
@@ -23,11 +27,20 @@ class ReaderErrorView extends StatelessWidget {
         children: [
           Text(
             errorMessage,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: palette?.inkColor ?? Theme.of(context).colorScheme.error,
+            ),
           ),
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: onRetry,
+            style: palette == null
+                ? null
+                : ElevatedButton.styleFrom(
+                    backgroundColor: palette!.highlightColor,
+                    foregroundColor: palette!.bgColor,
+                  ),
             child: const Text('重试'),
           ),
         ],

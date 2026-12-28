@@ -7,6 +7,7 @@ import '../../models/site_script.dart';
 import '../../services/logger_service.dart';
 import '../../services/bookmark_service.dart';
 import '../../services/browser_settings_service.dart';
+import '../../utils/webview_page_url.dart';
 import 'database_providers.dart';
 
 /// 构造桌面/手机模式的 InAppWebViewSettings
@@ -63,8 +64,10 @@ class BrowserSettingsNotifier extends StateNotifier<AsyncValue<bool>> {
   Future<void> _load() async {
     try {
       final v = await BrowserSettingsService.instance.isDesktopMode();
+      if (!mounted) return;
       state = AsyncData(v);
     } catch (e, st) {
+      if (!mounted) return;
       state = AsyncValue.error(e, st);
     }
   }
@@ -72,6 +75,7 @@ class BrowserSettingsNotifier extends StateNotifier<AsyncValue<bool>> {
   /// 设置桌面模式并持久化
   Future<void> setDesktopMode(bool value) async {
     await BrowserSettingsService.instance.setDesktopMode(value);
+    if (!mounted) return;
     state = AsyncData(value);
   }
 
@@ -136,6 +140,21 @@ class WebViewControllerNotifier extends StateNotifier<InAppWebViewController?> {
     _ref.read(webviewCurrentUrlProvider.notifier).state = url?.toString() ?? '';
     _ref.read(webviewIsLoadingProvider.notifier).state = false;
     _ref.read(webviewLoadingProgressProvider.notifier).state = 1.0;
+  }
+
+  /// 浏览历史更新（含前端路由的同文档跳转）
+  ///
+  /// SPA 站点用 `history.pushState` / hash 路由在页面内切换小说，
+  /// 不触发 onLoadStart/onLoadStop——只靠那两个事件，地址栏状态会停在
+  /// 上一页，而「添加小说」等按当前地址落库的链路就会写错归属。
+  /// 本回调由 `onUpdateVisitedHistory` 触发，把状态追平到已提交的文档地址。
+  ///
+  /// about:blank / 空值不覆盖已有地址：Android 的 initialData 页面与刚创建
+  /// 时的隐式空白文档都会报 about:blank，它不代表用户导航到了空白页。
+  void handleUpdateVisitedHistory(WebUri? url) {
+    final next = url?.toString() ?? '';
+    if (!isRealPageUrl(next)) return;
+    _ref.read(webviewCurrentUrlProvider.notifier).state = next;
   }
 
   /// 加载进度变化
@@ -254,10 +273,12 @@ class BookmarkListNotifier extends StateNotifier<AsyncValue<List<Bookmark>>> {
   Future<void> _loadBookmarks() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
       final service = BookmarkService(prefs);
       final bookmarks = service.loadBookmarks();
       state = AsyncValue.data(bookmarks);
     } catch (e, stackTrace) {
+      if (!mounted) return;
       LoggerService.instance.e(
         '初始化加载收藏夹失败: $e',
         stackTrace: stackTrace.toString(),
@@ -288,6 +309,7 @@ class BookmarkListNotifier extends StateNotifier<AsyncValue<List<Bookmark>>> {
         createdAt: DateTime.now(),
       );
       await service.addBookmark(bookmark);
+      if (!mounted) return;
 
       // 刷新列表
       final updated = service.loadBookmarks();
@@ -314,6 +336,7 @@ class BookmarkListNotifier extends StateNotifier<AsyncValue<List<Bookmark>>> {
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       await service.removeBookmark(id);
+      if (!mounted) return;
 
       // 刷新列表
       final updated = service.loadBookmarks();
@@ -340,6 +363,7 @@ class BookmarkListNotifier extends StateNotifier<AsyncValue<List<Bookmark>>> {
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       await service.renameBookmark(id, title);
+      if (!mounted) return;
       state = AsyncValue.data(service.loadBookmarks());
       LoggerService.instance.i(
         '重命名收藏: id=$id -> $title',
@@ -362,6 +386,7 @@ class BookmarkListNotifier extends StateNotifier<AsyncValue<List<Bookmark>>> {
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       await service.moveBookmark(id, groupId);
+      if (!mounted) return;
       state = AsyncValue.data(service.loadBookmarks());
       LoggerService.instance.i(
         '移动收藏: id=$id -> groupId=$groupId',
@@ -399,9 +424,11 @@ class BookmarkGroupListNotifier
   Future<void> _loadGroups() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
       final service = BookmarkService(prefs);
       state = AsyncValue.data(service.loadGroups());
     } catch (e, stackTrace) {
+      if (!mounted) return;
       LoggerService.instance.e(
         '加载收藏分组失败: $e',
         stackTrace: stackTrace.toString(),
@@ -422,6 +449,7 @@ class BookmarkGroupListNotifier
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       final group = await service.addGroup(name);
+      if (!mounted) return null;
       state = AsyncValue.data(service.loadGroups());
       LoggerService.instance.i(
         '新建收藏分组: ${group.name}',
@@ -446,6 +474,7 @@ class BookmarkGroupListNotifier
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       await service.renameGroup(id, name);
+      if (!mounted) return;
       state = AsyncValue.data(service.loadGroups());
       LoggerService.instance.i(
         '重命名收藏分组: id=$id -> $name',
@@ -469,6 +498,7 @@ class BookmarkGroupListNotifier
       final prefs = await SharedPreferences.getInstance();
       final service = BookmarkService(prefs);
       await service.deleteGroup(id);
+      if (!mounted) return;
       state = AsyncValue.data(service.loadGroups());
       // 关键：删除分组后，组内收藏的 groupId 已置 null，需刷新
       _ref.read(bookmarkListProvider.notifier).refresh();
@@ -512,8 +542,10 @@ class SiteScriptListNotifier
     try {
       final repository = _ref.read(siteScriptRepositoryProvider);
       final scripts = await repository.getAll();
+      if (!mounted) return;
       state = AsyncValue.data(scripts);
     } catch (e, stackTrace) {
+      if (!mounted) return;
       LoggerService.instance.e(
         '加载脚本列表失败: $e',
         stackTrace: stackTrace.toString(),
@@ -529,6 +561,7 @@ class SiteScriptListNotifier
     try {
       final repository = _ref.read(siteScriptRepositoryProvider);
       await repository.delete(id);
+      if (!mounted) return;
       await _loadScripts();
       LoggerService.instance.i(
         '删除脚本: id=$id',
@@ -542,16 +575,18 @@ class SiteScriptListNotifier
         category: LogCategory.database,
         tags: ['site_script', 'delete', 'error'],
       );
+      rethrow;
     }
   }
-
 
   /// 标记脚本已验证
   Future<void> verifyScript(String id) async {
     try {
       final repository = _ref.read(siteScriptRepositoryProvider);
       await repository.setVerified(id, true);
+      if (!mounted) return;
       await repository.markUsed(id);
+      if (!mounted) return;
       await _loadScripts();
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -560,6 +595,7 @@ class SiteScriptListNotifier
         category: LogCategory.database,
         tags: ['site_script', 'verify', 'error'],
       );
+      rethrow;
     }
   }
 
@@ -568,6 +604,7 @@ class SiteScriptListNotifier
     try {
       final repository = _ref.read(siteScriptRepositoryProvider);
       await repository.setDisplayName(id, displayName);
+      if (!mounted) return;
       await _loadScripts();
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -576,6 +613,7 @@ class SiteScriptListNotifier
         category: LogCategory.database,
         tags: ['site_script', 'rename', 'error'],
       );
+      rethrow;
     }
   }
 
@@ -587,6 +625,7 @@ class SiteScriptListNotifier
     try {
       final repository = _ref.read(siteScriptRepositoryProvider);
       await repository.setEnabled(id, enabled);
+      if (!mounted) return;
       await _loadScripts();
     } catch (e, stackTrace) {
       LoggerService.instance.e(
@@ -595,6 +634,7 @@ class SiteScriptListNotifier
         category: LogCategory.database,
         tags: ['site_script', 'set_enabled', 'error'],
       );
+      rethrow;
     }
   }
 }

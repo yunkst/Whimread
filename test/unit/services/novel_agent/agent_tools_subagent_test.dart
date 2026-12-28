@@ -4,10 +4,11 @@ import 'package:novel_app/services/novel_agent/agent_tools.dart';
 void main() {
   group('AgentTools subagent', () {
     test('allTools 含 dispatch_subagent', () {
-      final t = AgentTools.findTool('dispatch_subagent');
+      final t = AgentTools.allTools.firstWhere(
+          (tool) => tool['function']['name'] == 'dispatch_subagent');
       expect(t, isNotNull);
       expect(
-        (t!['function']['parameters']['properties'] as Map).containsKey('task'),
+        (t['function']['parameters']['properties'] as Map).containsKey('task'),
         isTrue,
       );
       expect(

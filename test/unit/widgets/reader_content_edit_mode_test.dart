@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/providers/reader_edit_mode_provider.dart';
+import 'package:novel_app/core/theme/reader_palette.dart';
 import 'package:novel_app/models/chapter.dart';
-import 'package:novel_app/models/novel.dart';
-import 'package:novel_app/widgets/reader/reader_app_bar.dart';
+import 'package:novel_app/models/reader_display_settings.dart';
 import 'package:novel_app/widgets/reader/reader_chapter_segment.dart';
 import 'package:novel_app/widgets/reader/reader_content_view.dart';
 import 'package:novel_app/widgets/reader/reader_scroll_controller.dart';
@@ -25,6 +25,8 @@ void main() {
             body: ReaderContentView(
               segments: [segment],
               blockStartKeys: const {},
+              settings: const ReaderDisplaySettings(),
+              palette: ReaderBackground.paper,
               fontSize: 18,
               isEditMode: edit,
               isAutoScrolling: false,
@@ -45,6 +47,42 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(TextField), findsOneWidget);
     expect(find.textContaining('页面出错了'), findsNothing);
+  });
+
+  testWidgets('分页直接进入编辑时外置控制器首次挂载即装载当前章正文', (tester) async {
+    final scrollController = ScrollController();
+    final editController = TextEditingController();
+    addTearDown(scrollController.dispose);
+    addTearDown(editController.dispose);
+    final segment = ReaderChapterSegment(
+      chapterUrl: 'chapter-1',
+      chapterTitle: '第一章',
+      paragraphs: const ['第一段正文。', '第二段正文。'],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderContentView(
+            segments: [segment],
+            blockStartKeys: const {},
+            settings: const ReaderDisplaySettings(),
+            palette: ReaderBackground.paper,
+            isEditMode: true,
+            isAutoScrolling: false,
+            onContentChanged: (_, __) {},
+            scrollController: scrollController,
+            fullTextController: editController,
+            onPointerDown: () {},
+            onPointerUp: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(editController.text, '第一段正文。\n\n第二段正文。');
+    expect(find.textContaining('第一段正文。'), findsOneWidget);
   });
 
   testWidgets('进入编辑态只装载当前章，不残留多章拼接文本', (tester) async {
@@ -68,6 +106,8 @@ void main() {
             body: ReaderContentView(
               segments: edit ? [second] : [first, second],
               blockStartKeys: const {},
+              settings: const ReaderDisplaySettings(),
+              palette: ReaderBackground.paper,
               fontSize: 18,
               isEditMode: edit,
               isAutoScrolling: false,
@@ -106,6 +146,8 @@ void main() {
           body: ReaderContentView(
             segments: [segment],
             blockStartKeys: const {},
+            settings: const ReaderDisplaySettings(),
+            palette: ReaderBackground.paper,
             fontSize: 18,
             isEditMode: true,
             isAutoScrolling: false,
@@ -128,7 +170,6 @@ void main() {
   testWidgets('真实 provider、滚动控制器和进度线切换编辑模式首帧无异常', (tester) async {
     final controller = ReaderScrollController();
     addTearDown(controller.dispose);
-    final novel = Novel(title: '测试小说', author: '测试作者', url: 'novel-1');
     final chapter = Chapter(title: '第一章', url: 'chapter-1');
     final segment = ReaderChapterSegment(
       chapterUrl: chapter.url,
@@ -153,6 +194,8 @@ void main() {
                         ReaderContentView(
                           segments: [segment],
                           blockStartKeys: const {},
+                          settings: const ReaderDisplaySettings(),
+                          palette: ReaderBackground.paper,
                           fontSize: 18,
                           isEditMode: isEditMode,
                           isAutoScrolling: false,
@@ -175,20 +218,21 @@ void main() {
                         Positioned(
                           top: 0,
                           left: 0,
-                          right: 0,
-                          child: ReaderAppBar(
-                            novel: novel,
-                            currentChapter: chapter,
-                            chapters: [chapter],
-                            isEditMode: isEditMode,
-                            onToggleEditMode: () => ref
-                                .read(readerEditModeProvider.notifier)
-                                .toggle(),
-                            onSaveAndExitEditMode: () => ref
-                                .read(readerEditModeProvider.notifier)
-                                .toggle(),
-                            onMenuAction: (_) {},
-                          ),
+                          child: isEditMode
+                              ? IconButton(
+                                  tooltip: '完成编辑并保存',
+                                  onPressed: () => ref
+                                      .read(readerEditModeProvider.notifier)
+                                      .setEnabled(false),
+                                  icon: const Icon(Icons.check),
+                                )
+                              : IconButton(
+                                  tooltip: '进入编辑模式',
+                                  onPressed: () => ref
+                                      .read(readerEditModeProvider.notifier)
+                                      .setEnabled(true),
+                                  icon: const Icon(Icons.edit),
+                                ),
                         ),
                       ],
                     ),

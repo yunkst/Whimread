@@ -63,65 +63,83 @@ class _TextGameSettingsEditScreenState
   }
 
   Future<void> _load() async {
-    final game =
-        await ref.read(textGameRepositoryProvider).getById(widget.gameId);
-    if (!mounted) return;
-    if (game == null) {
-      setState(() {
-        _loading = false;
-        _error = '游戏不存在或已被删除';
-      });
-      return;
-    }
-    final s = game.settings;
-    _title.text = game.title;
-    _coreExperience.text = s.coreExperience;
-    _worldview.text = s.worldview;
-    _opening.text = s.opening;
-    _narrativeStyle.text = s.rules.narrativeStyle;
-    _contentBoundary.text = s.rules.contentBoundary;
-    _worldNotes.text = s.worldNotes.join('\n');
-    _choicesCount = s.rules.choicesCount.clamp(2, 4);
-    _imagePolicy = s.rules.imagePolicy;
-    _castIds = s.characterIds.toSet();
-    _playerId = s.playerCharacterId;
-
-    if (game.sourceNovelId != null) {
-      _novel = await ref
-          .read(novelRepositoryProvider)
-          .getNovelById(game.sourceNovelId!);
-    }
-    if (!mounted) return;
-    if (_novel != null) {
-      _allCharacters = await ref
-          .read(characterRepositoryProvider)
-          .getCharacters(_novel!.url);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final game =
+          await ref.read(textGameRepositoryProvider).getById(widget.gameId);
       if (!mounted) return;
-      // 名单里有但卡已不存在的 id 清理掉；玩家卡缺失时回退第一个参战角色
-      _castIds.removeWhere((id) => _allCharacters.every((c) => c.id != id));
-      if (_playerId != null && _castIds.contains(_playerId) == false) {
+      if (game == null) {
+        setState(() {
+          _loading = false;
+          _error = '游戏不存在或已被删除';
+        });
+        return;
+      }
+      final s = game.settings;
+      _title.text = game.title;
+      _coreExperience.text = s.coreExperience;
+      _worldview.text = s.worldview;
+      _opening.text = s.opening;
+      _narrativeStyle.text = s.rules.narrativeStyle;
+      _contentBoundary.text = s.rules.contentBoundary;
+      _worldNotes.text = s.worldNotes.join('\n');
+      _choicesCount = s.rules.choicesCount.clamp(2, 4);
+      _imagePolicy = s.rules.imagePolicy;
+      _castIds = s.characterIds.toSet();
+      _playerId = s.playerCharacterId;
+
+      if (game.sourceNovelId != null) {
+        _novel = await ref
+            .read(novelRepositoryProvider)
+            .getNovelById(game.sourceNovelId!);
+        if (!mounted) return;
+      }
+      if (_novel != null) {
+        _allCharacters = await ref
+            .read(characterRepositoryProvider)
+            .getCharacters(_novel!.url);
+        if (!mounted) return;
+        // 名单里有但卡已不存在的 id 清理掉；玩家卡缺失时回退第一个参战角色
+        _castIds.removeWhere((id) => _allCharacters.every((c) => c.id != id));
+        if (_playerId != null && _castIds.contains(_playerId) == false) {
+          _playerId = null;
+        }
+      } else {
+        _castIds.clear();
         _playerId = null;
       }
-    } else {
-      _castIds.clear();
-      _playerId = null;
+      setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '加载游戏设定失败: $e';
+      });
     }
-    setState(() => _loading = false);
   }
 
   Future<void> _reloadCharacters() async {
+    if (!mounted) return;
     final novel = _novel;
     if (novel == null) return;
-    final characters =
-        await ref.read(characterRepositoryProvider).getCharacters(novel.url);
-    if (!mounted) return;
-    setState(() {
-      _allCharacters = characters;
-      _castIds.removeWhere((id) => characters.every((c) => c.id != id));
-      if (_playerId != null && !_castIds.contains(_playerId)) {
-        _playerId = null;
-      }
-    });
+    try {
+      final characters =
+          await ref.read(characterRepositoryProvider).getCharacters(novel.url);
+      if (!mounted) return;
+      setState(() {
+        _allCharacters = characters;
+        _castIds.removeWhere((id) => characters.every((c) => c.id != id));
+        if (_playerId != null && !_castIds.contains(_playerId)) {
+          _playerId = null;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ToastUtils.showError('刷新角色列表失败: $e', context: context);
+    }
   }
 
   @override
@@ -140,25 +158,26 @@ class _TextGameSettingsEditScreenState
     if (_saving) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
-      ToastUtils.showError('游戏标题不能为空');
+      ToastUtils.showError('游戏标题不能为空', context: context);
       return;
     }
     if (_playerId == null) {
-      ToastUtils.showError('请指定玩家角色');
+      ToastUtils.showError('请指定玩家角色', context: context);
       return;
     }
 
-    final game =
-        await ref.read(textGameRepositoryProvider).getById(widget.gameId);
-    if (game == null) {
-      ToastUtils.showError('游戏已不存在');
-      return;
-    }
-
-    // 玩家角色必须总在参战名单中
-    final castIds = {..._castIds, _playerId!};
     setState(() => _saving = true);
     try {
+      final game =
+          await ref.read(textGameRepositoryProvider).getById(widget.gameId);
+      if (!mounted) return;
+      if (game == null) {
+        ToastUtils.showError('游戏已不存在', context: context);
+        return;
+      }
+
+      // 玩家角色必须总在参战名单中
+      final castIds = {..._castIds, _playerId!};
       await ref.read(textGameRepositoryProvider).update(game.copyWith(
             title: title,
             settings: game.settings.copyWith(
@@ -183,8 +202,11 @@ class _TextGameSettingsEditScreenState
       if (!mounted) return;
       ref.invalidate(textGamesProvider);
       ref.invalidate(textGamePlayControllerProvider(widget.gameId));
-      ToastUtils.showSuccess('设定已保存，游戏中下一轮生效');
+      ToastUtils.showSuccess('设定已保存，游戏中下一轮生效', context: context);
       Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      ToastUtils.showError('保存设定失败: $e', context: context);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -213,7 +235,20 @@ class _TextGameSettingsEditScreenState
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Text(_error!))
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                )
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: Column(

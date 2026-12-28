@@ -4,12 +4,13 @@
 ///
 /// ## 交互流程
 ///
-///   1. 点击 → 执行 `chapter_list_js` → 提取 JSON {title, chapters}
+///   1. 点击 → 取页面**真实地址**（WebView 当前文档，而非地址栏跟踪状态）
+///      → 执行 `chapter_list_js` → 提取 JSON {title, chapters}
 ///   2. 弹出 [AddNovelPreviewSheet] 预览
 ///   3. 确认后：
 ///     - 小说不在书架 → 插入 bookshelf 表
 ///     - 小说已在书架 → **静默更新章节**（不额外提示）
-///     - 章节写入 novel_chapters 表
+///     - 章节写入 novel_chapters 表（以本次抓取为准，混入的其他小说章节被清掉）
 ///     - 跳转到 [BookPageScreen]
 ///
 /// ## 复用
@@ -38,6 +39,7 @@ import '../models/site_script.dart';
 import '../services/logger_service.dart';
 import '../services/novel_agent/scenarios/webview_js_executor.dart';
 import '../screens/book_page_screen.dart';
+import '../utils/novel_url_normalizer.dart';
 import '../utils/toast_utils.dart';
 import 'add_novel_preview_sheet.dart';
 import 'agent_chat/fab_launch_request_builder.dart';
@@ -46,8 +48,7 @@ class WebViewAddNovelFab extends ConsumerStatefulWidget {
   const WebViewAddNovelFab({super.key});
 
   @override
-  ConsumerState<WebViewAddNovelFab> createState() =>
-      _WebViewAddNovelFabState();
+  ConsumerState<WebViewAddNovelFab> createState() => _WebViewAddNovelFabState();
 }
 
 class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
@@ -70,9 +71,8 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       heroTag: 'add_novel_fab',
       onPressed: _isExtracting ? null : () => _handleAddNovel(context),
       tooltip: hasCachedScript ? '添加小说（快速提取）' : '添加小说',
-      backgroundColor: hasCachedScript
-          ? _cachedScriptGold
-          : context.appColors.agentAccent,
+      backgroundColor:
+          hasCachedScript ? _cachedScriptGold : context.appColors.agentAccent,
       foregroundColor: context.appColors.agentOnBrand,
       elevation: 4,
       child: _isExtracting
@@ -90,11 +90,28 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
   // ===================================================================
 
   Future<void> _handleAddNovel(BuildContext context) async {
-    // 1. 取当前 URL 与域名
-    final currentUrl = ref.read(webviewCurrentUrlProvider);
-    if (currentUrl.isEmpty) {
+    // 1. 取 WebView 控制器
+    final controller = ref.read(webviewControllerProvider);
+    if (controller == null) {
+      _toast('浏览器未就绪', isError: true);
+      return;
+    }
+
+    // 2. 取当前页面的真实地址——以脚本实际运行的页面为准，而不是地址栏的
+    //    事件跟踪状态。SPA 站点用前端路由（pushState / hash）在页面内切换
+    //    小说时不触发 onLoadStart/onLoadStop，跟踪状态会停在上一本：按它
+    //    落库就是把 B 的目录写进 A 名下（预览正常、入架后串书）。
+    final trackedUrl = ref.read(webviewCurrentUrlProvider);
+    final currentUrl = await WebViewJsExecutor.resolvePageUrl(controller,
+        fallback: trackedUrl);
+    if (!mounted) return;
+    if (currentUrl == null) {
       _toast('无法获取当前页面链接', isError: true);
       return;
+    }
+    // 跟踪状态过期时追平，域名派生的脚本 Provider 才会对齐到当前页面
+    if (currentUrl != trackedUrl) {
+      ref.read(webviewCurrentUrlProvider.notifier).state = currentUrl;
     }
     final domain = ref.read(webviewCurrentDomainProvider);
     if (domain == null) {
@@ -102,7 +119,7 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       return;
     }
 
-    // 2. 取脚本（await future 等 DB 查询完成，避免同步 valueOrNull
+    // 3. 取脚本（await future 等 DB 查询完成，避免同步 valueOrNull
     //    在 Future 未预热时返回 null 导致误判"无脚本"→ 必然降级 agent；
     //    即使脚本已在 site_scripts 表里缓存。修"首次添加必然走 agent"bug）
     SiteScript? script;
@@ -117,17 +134,10 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       script = null;
     }
 
-    // 3. 取 WebView 控制器
-    final controller = ref.read(webviewControllerProvider);
-    if (controller == null) {
-      _toast('浏览器未就绪', isError: true);
-      return;
-    }
-
     // 4. 无脚本分支：直接降级 agent 现场生成并保存脚本
     if (script == null) {
-      await _launchAgent(context, currentUrl, domain, null,
-          FabFailureReason.noScript);
+      await _launchAgent(
+          context, currentUrl, domain, null, FabFailureReason.noScript);
       return;
     }
 
@@ -183,15 +193,16 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       final resultStr = pipeline.resultStr!;
       final data = jsonDecode(resultStr) as Map<String, dynamic>;
 
-      final extractedTitle =
-          (data['title'] as String?)?.trim() ?? '';
+      final extractedTitle = (data['title'] as String?)?.trim() ?? '';
       // 封面图 URL（cover_url / coverUrl 兜底），可空
       final extractedCoverUrl =
           ((data['cover_url'] as String? ?? data['coverUrl'] as String?) ?? '')
               .trim();
       final chaptersRaw = data['chapters'] as List<dynamic>?;
 
-      if (extractedTitle.isEmpty || chaptersRaw == null || chaptersRaw.isEmpty) {
+      if (extractedTitle.isEmpty ||
+          chaptersRaw == null ||
+          chaptersRaw.isEmpty) {
         LoggerService.instance.w(
           'FAB添加小说: 提取结果为空 domain=${script.domain} title=$extractedTitle chaptersCount=${chaptersRaw?.length ?? 0}',
           category: LogCategory.ai,
@@ -209,7 +220,10 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
         if (c is! Map) continue;
         final title = c['title']?.toString().trim();
         final url = c['url']?.toString().trim();
-        if (title != null && title.isNotEmpty && url != null && url.isNotEmpty) {
+        if (title != null &&
+            title.isNotEmpty &&
+            url != null &&
+            url.isNotEmpty) {
           chapters.add({'title': title, 'url': url});
         }
       }
@@ -226,6 +240,23 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
         return;
       }
 
+      // 提取期间页面可能已被导航走（用户点击 / 站点跳转）：这份目录不再
+      // 属于 currentUrl，丢弃而不是落到错的小说名下。
+      final settledUrl = await WebViewJsExecutor.resolvePageUrl(controller,
+          fallback: currentUrl);
+      if (!mounted) return;
+      if (settledUrl == null ||
+          !NovelUrlNormalizer.sameDocument(settledUrl, currentUrl)) {
+        LoggerService.instance.w(
+          'FAB添加小说: 提取期间页面跳转，丢弃结果 domain=${script.domain} '
+          'from=$currentUrl to=$settledUrl',
+          category: LogCategory.ai,
+          tags: ['headless-webview', 'fab-add-novel', 'navigated-away'],
+        );
+        _toast('页面已跳转，未保存目录，请回到小说目录页后重试', isError: true);
+        return;
+      }
+
       // 6. 检查是否已在书架（归一化宽松匹配；命中则沿用已存原始 URL 作为
       //    后续写键——章节缓存/进度都以它为键，避免变体 URL 写散、书架重复）
       final novelRepo = ref.read(novelRepositoryProvider);
@@ -239,11 +270,13 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
         _toast('章节已更新');
         if (mounted) {
           // ignore: use_build_context_synchronously
-          _navigateToChapterList(context, Novel(
-            title: extractedTitle,
-            author: '',
-            url: storedUrl,
-          ));
+          _navigateToChapterList(
+              context,
+              Novel(
+                title: extractedTitle,
+                author: '',
+                url: storedUrl,
+              ));
         }
         return;
       }
@@ -262,8 +295,7 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
           title: extractedTitle,
           chapters: chapters,
           sourceUrl: currentUrl,
-          coverUrl:
-              extractedCoverUrl.isEmpty ? null : extractedCoverUrl,
+          coverUrl: extractedCoverUrl.isEmpty ? null : extractedCoverUrl,
         ),
       );
 
@@ -272,14 +304,14 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       final finalTitle = (previewResult['title'] as String?) ?? extractedTitle;
 
       // 8. 写入数据库（封面 URL 一并落 bookshelf.coverUrl，书架封面直接展示）
-      // 走 Notifier 收口：写库 + invalidate(bookshelfNovelsProvider)，
+      // 走 Notifier 收口：写库 + 刷新书架查询 family，
       // 浏览器添加小说后书架 UI 立即刷新（修这一类"写了但没刷干净"的根因）。
       await ref.read(bookshelfMutationProvider.notifier).addNovel(Novel(
-        title: finalTitle,
-        author: '',
-        url: currentUrl,
-        coverUrl: extractedCoverUrl.isEmpty ? null : extractedCoverUrl,
-      ));
+            title: finalTitle,
+            author: '',
+            url: currentUrl,
+            coverUrl: extractedCoverUrl.isEmpty ? null : extractedCoverUrl,
+          ));
       await _saveChapters(currentUrl, chapters);
       _markScriptUsed(script.id);
 
@@ -293,11 +325,13 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
       // 9. 导航到章节列表
       if (mounted) {
         // ignore: use_build_context_synchronously
-        _navigateToChapterList(context, Novel(
-          title: finalTitle,
-          author: '',
-          url: currentUrl,
-        ));
+        _navigateToChapterList(
+            context,
+            Novel(
+              title: finalTitle,
+              author: '',
+              url: currentUrl,
+            ));
       }
     } on TimeoutException {
       LoggerService.instance.w(
@@ -413,6 +447,4 @@ class _WebViewAddNovelFabState extends ConsumerState<WebViewAddNovelFab> {
     }
     ToastUtils.showSuccess(message);
   }
-
 }
-

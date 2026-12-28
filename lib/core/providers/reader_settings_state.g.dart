@@ -7,13 +7,9 @@ part of 'reader_settings_state.dart';
 // **************************************************************************
 
 String _$readerSettingsStateNotifierHash() =>
-    r'496d8ac7730d66e95a91ef3e84d228de77a10167';
+    r'd8f57bf3abeb6dec158feb80b6e60799ef29bba4';
 
-/// ReaderSettingsStateNotifier Provider
-///
-/// 管理阅读器设置状态，自动持久化到 SharedPreferences。
-/// UI 2.0 改动入口：Aa 面板 → [setForNovel]（即改即见）/
-/// [resetNovel]（恢复默认）/ [saveAsDefault]（设为默认）。
+/// 管理全局阅读器设置，所有 mutation 按调用顺序串行持久化。
 ///
 /// Copied from [ReaderSettingsStateNotifier].
 @ProviderFor(ReaderSettingsStateNotifier)

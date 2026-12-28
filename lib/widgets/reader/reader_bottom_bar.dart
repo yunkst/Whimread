@@ -286,6 +286,10 @@ class ReaderTopBar extends StatelessWidget {
   final int chapterPercent;
   final VoidCallback onBack;
   final VoidCallback onMore;
+  final bool isEditMode;
+  final VoidCallback? onSaveAndExitEditMode;
+  final int sideStoryCount;
+  final VoidCallback? onSideStoryTap;
 
   const ReaderTopBar({
     super.key,
@@ -295,6 +299,10 @@ class ReaderTopBar extends StatelessWidget {
     required this.chapterPercent,
     required this.onBack,
     required this.onMore,
+    this.isEditMode = false,
+    this.onSaveAndExitEditMode,
+    this.sideStoryCount = 0,
+    this.onSideStoryTap,
   });
 
   @override
@@ -331,7 +339,9 @@ class ReaderTopBar extends StatelessWidget {
                           color: ink),
                     ),
                     Text(
-                      '《$bookTitle》 · $chapterPercent%',
+                      isEditMode
+                          ? '编辑模式 · 完成后保存'
+                          : '《$bookTitle》 · $chapterPercent%',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 10.5, color: inkDim),
@@ -339,11 +349,50 @@ class ReaderTopBar extends StatelessWidget {
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.more_horiz_rounded, size: 22, color: ink),
-                tooltip: '更多功能',
-                onPressed: onMore,
-              ),
+              if (!isEditMode && sideStoryCount > 0)
+                IconButton(
+                  tooltip: '查看本章番外（$sideStoryCount）',
+                  onPressed: onSideStoryTap,
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(Icons.auto_stories_rounded, size: 21, color: ink),
+                      Positioned(
+                        right: -6,
+                        top: -5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: palette.highlightColor,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '$sideStoryCount',
+                            style: TextStyle(
+                              fontSize: 9,
+                              height: 1,
+                              color: palette.bgColor,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (isEditMode)
+                IconButton(
+                  icon: Icon(Icons.check_rounded, size: 22, color: ink),
+                  tooltip: '完成编辑并保存',
+                  onPressed: onSaveAndExitEditMode,
+                )
+              else
+                IconButton(
+                  icon: Icon(Icons.more_horiz_rounded, size: 22, color: ink),
+                  tooltip: '更多功能',
+                  onPressed: onMore,
+                ),
             ],
           ),
         ),

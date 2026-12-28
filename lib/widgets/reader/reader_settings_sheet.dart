@@ -1,9 +1,11 @@
 /// 阅读设置面板（UI 2.0「Aa 面板」，design/ui-redesign-v4.html · 05）
 ///
-/// 三页签 字体 / 版式 / 翻页；即改即见（无确定按钮，每步回调生效）；
-/// 按书记忆：副标题展示「仅这本书 / 默认设置」，底部 恢复默认 / 设为默认。
+/// 三页签 字体 / 版式 / 翻页；即改即见（无确定按钮，每步回调生效）。
+/// 所有阅读器与设置页共用同一份全局偏好，副标题固定展示全局作用域。
 /// 配色是 UI 表面，跟随 App 主题（context.appColors），与阅读背景独立。
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -16,19 +18,22 @@ import '../../utils/haptic_feedback.dart';
 import '../../models/reader_display_settings.dart';
 import '../common/wh_button.dart';
 
+part 'reader_settings_controls.dart';
+
 /// 弹出 Aa 面板
 Future<void> showReaderSettingsSheet({
   required BuildContext context,
   required ReaderDisplaySettings settings,
-  required bool hasNovelOverride,
-  required ValueChanged<ReaderDisplaySettings> onChanged,
+  required FutureOr<void> Function(ReaderDisplaySettings) onChanged,
   required Future<ReaderDisplaySettings> Function() onReset,
-  required Future<ReaderDisplaySettings> Function() onSaveAsDefault,
   // 滚动模式独有（旧三项的其余两项；翻页页签在滚动模式下展示）
   double scrollSpeed = 1.0,
-  ValueChanged<double>? onScrollSpeedChanged,
+  FutureOr<void> Function(double)? onScrollSpeedChanged,
   double textBrightness = 1.0,
-  ValueChanged<double>? onTextBrightnessChanged,
+  FutureOr<void> Function(double)? onTextBrightnessChanged,
+  // 点击左右区域翻页（持久化于 ReaderPreferences.display.tapToTurnPages）
+  bool tapToTurnPages = true,
+  FutureOr<void> Function(bool)? onTapToTurnPagesChanged,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -37,109 +42,88 @@ Future<void> showReaderSettingsSheet({
     barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (sheetContext) {
       final AppColors c = sheetContext.appColors;
-      // 副标题自治：sheet 打开期间父层不重建，首次落覆盖（A+/换背景…）
-      // 与 恢复默认/设为默认 后「仅这本书 / 默认设置」要即时切换。
-      bool hasOverride = hasNovelOverride;
-      return StatefulBuilder(builder: (sheetContext, setSheetState) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
-            ),
-            decoration: BoxDecoration(
-              color: c.surface,
-              borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.sheet)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 8, bottom: 4),
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: c.line2,
-                      borderRadius: AppRadius.pillBr,
-                    ),
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
+          ),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadius.sheet)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.only(top: 8, bottom: 4),
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.line2,
+                    borderRadius: AppRadius.pillBr,
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 2, 12, 10),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('阅读设置',
-                                style:
-                                    AppTypography.head.copyWith(color: c.ink)),
-                            const SizedBox(height: 2),
-                            Text(
-                              hasOverride ? '仅这本书 · 即改即生效' : '默认设置 · 新书沿用',
-                              style:
-                                  AppTypography.caption.copyWith(color: c.ink3),
-                            ),
-                          ],
-                        ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 2, 12, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('阅读设置',
+                              style: AppTypography.head.copyWith(color: c.ink)),
+                          const SizedBox(height: 2),
+                          Text(
+                            '全局设置 · 所有书籍统一',
+                            style:
+                                AppTypography.caption.copyWith(color: c.ink3),
+                          ),
+                        ],
                       ),
-                      Tooltip(
-                        message: '关闭阅读设置',
-                        child: Material(
-                          color: c.surface2,
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => Navigator.of(sheetContext).maybePop(),
-                            child: SizedBox(
-                              width: 30,
-                              height: 30,
-                              child: Icon(Icons.close_rounded,
-                                  size: 16, color: c.ink2),
-                            ),
+                    ),
+                    Tooltip(
+                      message: '关闭阅读设置',
+                      child: Material(
+                        color: c.surface2,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(sheetContext).maybePop(),
+                          child: SizedBox(
+                            width: 30,
+                            height: 30,
+                            child: Icon(Icons.close_rounded,
+                                size: 16, color: c.ink2),
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Flexible(
-                  child: ReaderSettingsPanel(
-                    settings: settings,
-                    onChanged: (next) {
-                      // 首次落 per-novel 覆盖 → 副标题即时切换
-                      if (!hasOverride) setSheetState(() => hasOverride = true);
-                      onChanged(next);
-                    },
-                    onReset: () async {
-                      final ReaderDisplaySettings s = await onReset();
-                      if (sheetContext.mounted) {
-                        setSheetState(() => hasOverride = false);
-                      }
-                      return s;
-                    },
-                    onSaveAsDefault: () async {
-                      final ReaderDisplaySettings s = await onSaveAsDefault();
-                      if (sheetContext.mounted) {
-                        setSheetState(() => hasOverride = false);
-                      }
-                      return s;
-                    },
-                    scrollSpeed: scrollSpeed,
-                    onScrollSpeedChanged: onScrollSpeedChanged,
-                    textBrightness: textBrightness,
-                    onTextBrightnessChanged: onTextBrightnessChanged,
-                  ),
+              ),
+              Flexible(
+                child: ReaderSettingsPanel(
+                  settings: settings,
+                  onChanged: onChanged,
+                  onReset: onReset,
+                  scrollSpeed: scrollSpeed,
+                  onScrollSpeedChanged: onScrollSpeedChanged,
+                  textBrightness: textBrightness,
+                  onTextBrightnessChanged: onTextBrightnessChanged,
+                  tapToTurnPages: tapToTurnPages,
+                  onTapToTurnPagesChanged: onTapToTurnPagesChanged,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        );
-      });
+        ),
+      );
     },
   );
 }
@@ -147,28 +131,30 @@ Future<void> showReaderSettingsSheet({
 /// Aa 面板内容（也供「我的 · 阅读设置」默认设置页复用）
 class ReaderSettingsPanel extends StatefulWidget {
   final ReaderDisplaySettings settings;
-  final ValueChanged<ReaderDisplaySettings> onChanged;
+  final FutureOr<void> Function(ReaderDisplaySettings) onChanged;
 
-  /// 恢复默认：执行外部重置后返回生效的（默认）设置，面板即时跟随。
+  /// 恢复默认：执行外部重置后返回生效的默认设置，面板即时跟随。
   final Future<ReaderDisplaySettings> Function() onReset;
-
-  /// 设为默认：执行保存后返回生效设置（全局 = 当前值，覆盖已清）。
-  final Future<ReaderDisplaySettings> Function() onSaveAsDefault;
   final double scrollSpeed;
-  final ValueChanged<double>? onScrollSpeedChanged;
+  final FutureOr<void> Function(double)? onScrollSpeedChanged;
   final double textBrightness;
-  final ValueChanged<double>? onTextBrightnessChanged;
+  final FutureOr<void> Function(double)? onTextBrightnessChanged;
+
+  /// 兼容外部显式传入；默认取 [settings.tapToTurnPages]。
+  final bool tapToTurnPages;
+  final FutureOr<void> Function(bool)? onTapToTurnPagesChanged;
 
   const ReaderSettingsPanel({
     super.key,
     required this.settings,
     required this.onChanged,
     required this.onReset,
-    required this.onSaveAsDefault,
     this.scrollSpeed = 1.0,
     this.onScrollSpeedChanged,
     this.textBrightness = 1.0,
     this.onTextBrightnessChanged,
+    this.tapToTurnPages = true,
+    this.onTapToTurnPagesChanged,
   });
 
   @override
@@ -185,12 +171,16 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
   late double _scrollSpeed;
   late double _textBrightness;
 
+  /// 点击左右区域翻页开关；外部显式传入时优先，否则跟随 settings。
+  late bool _tapToTurnPages;
+
   @override
   void initState() {
     super.initState();
     _settings = widget.settings;
     _scrollSpeed = widget.scrollSpeed;
     _textBrightness = widget.textBrightness;
+    _tapToTurnPages = widget.tapToTurnPages && widget.settings.tapToTurnPages;
   }
 
   @override
@@ -207,34 +197,77 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
     if (widget.textBrightness != old.textBrightness) {
       _textBrightness = widget.textBrightness;
     }
+    if (widget.tapToTurnPages != old.tapToTurnPages ||
+        widget.settings.tapToTurnPages != old.settings.tapToTurnPages) {
+      _tapToTurnPages = widget.tapToTurnPages && widget.settings.tapToTurnPages;
+    }
   }
 
   ReaderDisplaySettings get _s => _settings;
 
-  void _patch(ReaderDisplaySettings Function(ReaderDisplaySettings) f) {
+  Future<void> _runSave(
+    FutureOr<void> Function() action,
+    String failureMessage,
+  ) async {
+    try {
+      await action();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$failureMessage: $e')),
+      );
+    }
+  }
+
+  Future<void> _patch(
+      ReaderDisplaySettings Function(ReaderDisplaySettings) f) async {
     final ReaderDisplaySettings next = f(_settings).sanitized();
-    setState(() => _settings = next);
-    widget.onChanged(next);
+    setState(() {
+      _settings = next;
+      _tapToTurnPages = next.tapToTurnPages;
+    });
+    await _runSave(
+      () => widget.onChanged(next),
+      '保存阅读设置失败',
+    );
   }
 
-  void _setScrollSpeed(double v) {
+  Future<void> _setTapToTurnPages(bool v) async {
+    setState(() => _tapToTurnPages = v);
+    final callback = widget.onTapToTurnPagesChanged;
+    if (callback != null) {
+      await _runSave(() => callback(v), '保存翻页设置失败');
+    }
+    if (!mounted) return;
+    await _patch((s) => s.copyWith(tapToTurnPages: v));
+  }
+
+  Future<void> _setScrollSpeed(double v) async {
     setState(() => _scrollSpeed = v);
-    widget.onScrollSpeedChanged?.call(v);
+    final callback = widget.onScrollSpeedChanged;
+    if (callback != null) {
+      await _runSave(() => callback(v), '保存滚动速度失败');
+    }
   }
 
-  void _setTextBrightness(double v) {
+  Future<void> _setTextBrightness(double v) async {
     setState(() => _textBrightness = v);
-    widget.onTextBrightnessChanged?.call(v);
+    final callback = widget.onTextBrightnessChanged;
+    if (callback != null) {
+      await _runSave(() => callback(v), '保存文字亮度失败');
+    }
   }
 
   Future<void> _runReset() async {
-    final ReaderDisplaySettings s = await widget.onReset();
-    if (mounted) setState(() => _settings = s);
-  }
-
-  Future<void> _runSaveAsDefault() async {
-    final ReaderDisplaySettings s = await widget.onSaveAsDefault();
-    if (mounted) setState(() => _settings = s);
+    try {
+      final ReaderDisplaySettings s = await widget.onReset();
+      if (mounted) setState(() => _settings = s);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复默认设置失败: $e')),
+      );
+    }
   }
 
   @override
@@ -289,25 +322,11 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
         Padding(
           padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
-          child: Row(
-            children: [
-              Expanded(
-                child: WhButton(
-                  label: '恢复默认',
-                  variant: WhButtonVariant.ghost,
-                  height: 40,
-                  onPressed: _runReset,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: WhButton(
-                  label: '设为默认',
-                  height: 40,
-                  onPressed: _runSaveAsDefault,
-                ),
-              ),
-            ],
+          child: WhButton(
+            label: '恢复默认',
+            variant: WhButtonVariant.ghost,
+            height: 40,
+            onPressed: _runReset,
           ),
         ),
       ],
@@ -485,31 +504,90 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _label('翻页方式', c: c),
+        _label('阅读方式', c: c),
         Row(
           children: [
-            for (final ReaderPageMode mode in ReaderPageMode.values)
+            for (final ReaderContentMode mode in ReaderContentMode.values)
               Expanded(
                 child: _PillOption(
-                  label: mode.displayName,
-                  selected: _s.pageMode == mode,
+                  label: mode == ReaderContentMode.scroll ? '滚动' : '分页',
+                  selected: _s.contentMode == mode,
                   c: c,
-                  onTap: () => _patch((s) => s.copyWith(pageMode: mode)),
+                  onTap: () => _patch((s) => s.copyWith(contentMode: mode)),
                 ),
               ),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            _s.pageMode == ReaderPageMode.scroll
-                ? '滚动模式：延续旧版上下滚动，自动滚动按钮在此模式下可用'
-                : '仿真翻页需要原生着色器，将在后续版本提供',
-            style: AppTypography.caption.copyWith(color: c.ink3),
+        if (_s.contentMode == ReaderContentMode.paged) ...[
+          _label('翻页动画', c: c),
+          Row(
+            children: [
+              for (final ReaderPageTurnAnimation animation
+                  in ReaderPageTurnAnimation.values)
+                Expanded(
+                  child: _PillOption(
+                    label: animation.displayName,
+                    selected: _s.pageTurnAnimation == animation,
+                    c: c,
+                    onTap: () =>
+                        _patch((s) => s.copyWith(pageTurnAnimation: animation)),
+                  ),
+                ),
+            ],
           ),
-        ),
-        // 滚动模式独有：滚动速度 / 文字亮度（旧三项的其余两项）
-        if (_s.pageMode == ReaderPageMode.scroll) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '仿真翻页需要原生着色器，将在后续版本提供',
+              style: AppTypography.caption.copyWith(color: c.ink3),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _label('点击翻页区', c: c),
+          // 图示与 ReaderPageView 真实热区一致：水平三等分，
+          // 左 1/3 上一页 / 中 1/3 呼出菜单 / 右 1/3 下一页。
+          Row(
+            children: [
+              for (final (String key, String zone) in const [
+                ('prev', '上一页（左 1/3）'),
+                ('menu', '呼出菜单（中 1/3）'),
+                ('next', '下一页（右 1/3）'),
+              ])
+                Expanded(
+                  key: ValueKey('reader_tap_zone_$key'),
+                  child: Container(
+                    height: 52,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: c.surface2.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(color: c.line2),
+                    ),
+                    child: Text(zone,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.caption
+                            .copyWith(color: c.ink2, height: 1.25)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _SwitchRow(
+            title: '点击左右区域翻页',
+            sub: '关闭后点击任意位置只呼出菜单，滑动翻页仍可用',
+            value: _tapToTurnPages,
+            c: c,
+            onChanged: _setTapToTurnPages,
+          ),
+        ] else ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '滚动模式：延续上下滚动，自动滚动按钮在此模式下可用',
+              style: AppTypography.caption.copyWith(color: c.ink3),
+            ),
+          ),
           _label('滚动速度', detail: _scrollSpeedLabel(_scrollSpeed), c: c),
           Slider(
             value: _scrollSpeed.clamp(0.1, 5.0),
@@ -529,27 +607,6 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
             onChanged: _setTextBrightness,
           ),
         ],
-        const SizedBox(height: AppSpacing.md),
-        _label('点击翻页区', c: c),
-        Row(
-          children: [
-            for (final String zone in const ['上一页', '呼出菜单', '下一页'])
-              Expanded(
-                child: Container(
-                  height: 52,
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: c.surface2.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                    border: Border.all(color: c.line2),
-                  ),
-                  child: Text(zone,
-                      style: AppTypography.caption.copyWith(color: c.ink2)),
-                ),
-              ),
-          ],
-        ),
       ],
     );
   }
@@ -577,212 +634,6 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                     color: c.ink2,
                     fontFeatures: const [FontFeature.tabularFigures()])),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _RoundBtn extends StatelessWidget {
-  final String glyph;
-  final Color ink;
-  final Color line2;
-  final VoidCallback onTap;
-
-  const _RoundBtn({
-    required this.glyph,
-    required this.ink,
-    required this.line2,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      shape: const CircleBorder(side: BorderSide(width: 1)),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: Text(glyph,
-                style: TextStyle(
-                    fontSize: 16, fontWeight: FontWeight.w600, color: ink)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 胶囊单选项（字体 / 翻页方式）
-class _PillOption extends StatelessWidget {
-  final String label;
-  final String? glyph;
-  final String? glyphFamily;
-  final bool selected;
-  final AppColors c;
-  final VoidCallback? onTap;
-
-  const _PillOption({
-    required this.label,
-    this.glyph,
-    this.glyphFamily,
-    required this.selected,
-    required this.c,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
-      child: Material(
-        color: selected ? c.ink : c.surface2,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          side: BorderSide(color: selected ? c.ink : c.line2),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: SizedBox(
-            height: 52,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (glyph != null)
-                  Text(glyph!,
-                      style: TextStyle(
-                          fontFamily: glyphFamily,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: selected ? c.surface : c.ink)),
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: selected
-                            ? c.surface.withValues(alpha: 0.8)
-                            : c.ink.withValues(alpha: 0.65))),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 分段选择（行距 / 字距 / 边距 / 对齐）
-class _SegRow<T> extends StatelessWidget {
-  final List<(T, String, String?)> options;
-  final T? current;
-  final AppColors c;
-  final ValueChanged<T>? onSelected;
-
-  const _SegRow({
-    required this.options,
-    required this.current,
-    required this.c,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        for (final (T value, String name, String? sub) in options)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Material(
-                color: value == current ? c.ink : c.surface2,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                  side: BorderSide(color: value == current ? c.ink : c.line2),
-                ),
-                child: InkWell(
-                  onTap: onSelected == null ? null : () => onSelected!(value),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                  child: SizedBox(
-                    height: 44,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(name,
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: value == current
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: value == current ? c.surface : c.ink)),
-                        if (sub != null)
-                          Text(sub,
-                              style: TextStyle(
-                                  fontSize: 9.5,
-                                  color: value == current
-                                      ? c.surface.withValues(alpha: 0.7)
-                                      : c.ink.withValues(alpha: 0.55))),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// 开关行（加粗 / 首行缩进）
-class _SwitchRow extends StatelessWidget {
-  final String title;
-  final String sub;
-  final bool value;
-  final AppColors c;
-  final ValueChanged<bool> onChanged;
-
-  const _SwitchRow({
-    required this.title,
-    required this.sub,
-    required this.value,
-    required this.c,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.line)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: AppTypography.body
-                        .copyWith(fontSize: 13.5, color: c.ink)),
-                const SizedBox(height: 1),
-                Text(sub, style: AppTypography.caption.copyWith(color: c.ink2)),
-              ],
-            ),
-          ),
-          Switch(
-            value: value,
-            onChanged: (next) {
-              triggerHapticTap();
-              onChanged(next);
-            },
-            activeThumbColor: c.ink,
-          ),
         ],
       ),
     );

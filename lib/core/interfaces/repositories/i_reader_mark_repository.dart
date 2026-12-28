@@ -21,6 +21,14 @@ abstract class IReaderMarkRepository {
   /// 删除指定标注，返回受影响行数
   Future<int> delete(int id);
 
+  /// 按启动快照条件删除章节标注：仅删除 id 与 updatedAt 均未变化的行。
+  /// 改写期间新增或修改的标注保留；空快照不删除任何数据。
+  Future<int> deleteSnapshotForChapter(
+    String chapterUrl,
+    List<ReaderMark> snapshot, {
+    DatabaseExecutor? executor,
+  });
+
   /// 删除指定章节的所有划词标注（按批注重写成功后整章清理；
   /// 删除章节时级联清理；支持事务执行器）
   Future<int> deleteByChapter(String chapterUrl, {DatabaseExecutor? executor});

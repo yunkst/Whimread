@@ -16,10 +16,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:sqflite/sqflite.dart';
 
 import '../../core/database/database_connection.dart';
 import '../../core/providers/database_providers.dart';
+import '../../repositories/media_repository.dart';
 import '../logger_service.dart';
 import 'media_store.dart';
 import 'media_types.dart';
@@ -50,25 +50,16 @@ class MediaResult {
 
 class MediaProxy {
   final MediaStore _store = MediaStore.instance;
-  final DatabaseConnection _dbConn;
+  final MediaRepository _repository;
 
   /// 进程内自增计数器，避免同毫秒上传产生 id 碰撞。
   int _idCounter = 0;
 
-  MediaProxy({required DatabaseConnection dbConn}) : _dbConn = dbConn;
+  MediaProxy({required DatabaseConnection dbConn})
+      : _repository = MediaRepository(dbConnection: dbConn);
 
   /// 读取 media_items 元数据。不存在返回 null。
-  Future<MediaItem?> getItem(String mediaId) async {
-    final db = await _dbConn.database;
-    final rows = await db.query(
-      'media_items',
-      where: 'mediaId = ?',
-      whereArgs: [mediaId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return MediaItem.fromMap(rows.first);
-  }
+  Future<MediaItem?> getItem(String mediaId) => _repository.getItem(mediaId);
 
   /// 用户上传 / 生图落盘：生成 mediaId，存本地，写 media_items，
   /// 返回 mediaId。
@@ -89,25 +80,20 @@ class MediaProxy {
     final mediaId = _generateLocalId();
     final file = await _store.saveBytes(mediaId, kind, bytes);
     final size = await file.length();
-    final db = await _dbConn.database;
     final now = DateTime.now().millisecondsSinceEpoch;
-    await db.insert(
-      'media_items',
-      {
-        'mediaId': mediaId,
-        'kind': kind.dbName,
-        'source': source.dbName,
-        if (prompt != null) 'prompt': prompt,
-        if (modelName != null) 'modelName': modelName,
-        if (genParams != null && genParams.isNotEmpty)
-          'genParams': jsonEncode(genParams),
-        'createdAt': now,
-        'lastAccessedAt': now,
-        'localBytes': size,
-        'localOnly': 1,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await _repository.insert({
+      'mediaId': mediaId,
+      'kind': kind.dbName,
+      'source': source.dbName,
+      if (prompt != null) 'prompt': prompt,
+      if (modelName != null) 'modelName': modelName,
+      if (genParams != null && genParams.isNotEmpty)
+        'genParams': jsonEncode(genParams),
+      'createdAt': now,
+      'lastAccessedAt': now,
+      'localBytes': size,
+      'localOnly': 1,
+    });
     return mediaId;
   }
 
@@ -144,27 +130,15 @@ class MediaProxy {
     if (item != null) {
       await _store.delete(mediaId, item.kind);
     }
-    final db = await _dbConn.database;
-    await db.delete('media_items',
-        where: 'mediaId = ?', whereArgs: [mediaId]);
+    await _repository.delete(mediaId);
   }
 
   /// 枚举所有媒体元数据（缓存管理页用），按最近访问降序。
-  Future<List<MediaItem>> listAll() async {
-    final db = await _dbConn.database;
-    final rows = await db.query('media_items', orderBy: 'lastAccessedAt DESC');
-    return rows.map(MediaItem.fromMap).toList();
-  }
+  Future<List<MediaItem>> listAll() => _repository.listAll();
 
   Future<void> _touchAccess(String mediaId) async {
     try {
-      final db = await _dbConn.database;
-      await db.update(
-        'media_items',
-        {'lastAccessedAt': DateTime.now().millisecondsSinceEpoch},
-        where: 'mediaId = ?',
-        whereArgs: [mediaId],
-      );
+      await _repository.touchAccess(mediaId);
     } catch (e) {
       LoggerService.instance.d(
         'MediaProxy.touchAccess 失败: $mediaId, $e',

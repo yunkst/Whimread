@@ -5,14 +5,55 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/database/database_migrations.dart';
+import 'package:novel_app/models/reader_display_settings.dart';
+import 'package:novel_app/models/reader_preferences.dart';
+import 'package:novel_app/repositories/llm_config_repository.dart';
 import 'package:novel_app/services/backup_service.dart';
+import 'package:novel_app/services/llm_config/provider_key_store.dart';
 import 'package:novel_app/services/preferences_service.dart';
+import 'package:novel_app/services/reader_settings_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../helpers/test_database_setup.dart';
+
+class _MemoryBackupKeyStore
+    implements ProviderKeyStore, ProviderKeyBindingStore {
+  final Map<int, String> keys = {};
+  final Map<int, String> bindings = {};
+
+  @override
+  Future<String?> read(int id) async => keys[id];
+
+  @override
+  Future<String?> readStrict(int id) async => keys[id];
+
+  @override
+  Future<String?> readEndpointBinding(int id) async => bindings[id];
+
+  @override
+  Future<void> writeEndpointBinding(int id, String endpoint) async {
+    bindings[id] = endpoint;
+  }
+
+  @override
+  Future<void> deleteEndpointBinding(int id) async {
+    bindings.remove(id);
+  }
+
+  @override
+  Future<void> write(int id, String apiKey) async {
+    keys[id] = apiKey;
+  }
+
+  @override
+  Future<void> delete(int id) async {
+    keys.remove(id);
+    bindings.remove(id);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +106,19 @@ void main() {
     await prefs.setString('llm_api_key_1', 'sk-preference-secret');
     await prefs.setString('flutter.logs', 'log-secret');
     await prefs.setDouble('reader_font_size', 23.5);
+    await prefs.setString(
+      ReaderSettingsService.preferencesKey,
+      jsonEncode(const ReaderPreferences(
+        display: ReaderDisplaySettings(fontSize: 23.5),
+        scrollSpeed: 2.0,
+      ).toJson()),
+    );
+    await prefs.setString(
+      'reader_settings_per_novel',
+      jsonEncode({
+        'https://example.com/legacy': {'fontSize': 28}
+      }),
+    );
     await db.insert('llm_configs', {
       'name': '测试供应商',
       'api_url': 'https://example.com',
@@ -80,7 +134,7 @@ void main() {
     final result = await service.writeBackupPackage(package, output);
 
     expect(await File(output).exists(), isTrue);
-    expect(result.includedPreferenceCount, 1);
+    expect(result.includedPreferenceCount, 2);
     final archive = ZipDecoder().decodeBytes(await File(output).readAsBytes());
     expect(
       archive.map((e) => e.name).toSet(),
@@ -91,7 +145,9 @@ void main() {
         utf8.decode(archive.findFile('preferences.json')!.content as List<int>);
     final databaseText = latin1
         .decode(archive.findFile('database.sqlite')!.content as List<int>);
+    expect(preferencesText, contains('reader_preferences_v2'));
     expect(preferencesText, contains('reader_font_size'));
+    expect(preferencesText, isNot(contains('reader_settings_per_novel')));
     expect(preferencesText, isNot(contains('llm_api_key_1')));
     expect(preferencesText, isNot(contains('sk-preference-secret')));
     expect(preferencesText, isNot(contains('log-secret')));
@@ -165,7 +221,8 @@ void main() {
       'addedAt': 1,
     });
     final backup = p.join(sandbox.path, 'roundtrip.whimread');
-    await service.exportBackup(backup);
+    final package = await service.createBackup();
+    await service.writeBackupPackage(package, backup);
     final exportedArchive =
         ZipDecoder().decodeBytes(await File(backup).readAsBytes());
     final exportedDatabase =
@@ -209,9 +266,51 @@ void main() {
     }
   });
 
+  test('恢复旧备份应接受按书键并由阅读设置迁移清理', () async {
+    final databaseBytes = await File(dbPath).readAsBytes();
+    const legacyPerNovel =
+        '{"https://example.com/old":{"fontSize":22,"pageMode":"none"}}';
+    final manifest = {
+      'format': kBackupFormat,
+      'formatVersion': kBackupFormatVersion,
+      'appVersion': '3.4.0',
+      'dbSchemaVersion': DatabaseMigrations.currentVersion,
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'included': {
+        'database': true,
+        'databaseFile': kDatabaseFileName,
+        'preferencesFile': kPreferencesFileName,
+        'preferenceKeys': ['reader_settings_per_novel'],
+      },
+      'excluded': kBackupExcludedScopes,
+    };
+    final archive = Archive()
+      ..addFile(ArchiveFile.string(kManifestFileName, jsonEncode(manifest)))
+      ..addFile(ArchiveFile.string(
+        kPreferencesFileName,
+        jsonEncode({'reader_settings_per_novel': legacyPerNovel}),
+      ))
+      ..addFile(
+          ArchiveFile(kDatabaseFileName, databaseBytes.length, databaseBytes));
+    final file = File(p.join(sandbox.path, 'legacy.whimread'));
+    await file.writeAsBytes(ZipEncoder().encode(archive)!);
+
+    await service.restoreBackup(file.path);
+    db = await DatabaseConnection().database;
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('reader_settings_per_novel'), legacyPerNovel);
+
+    final migrated = await ReaderSettingsService.instance.getPreferences();
+    expect(migrated.display.fontSize, 22);
+    expect(migrated.display.pageTurnAnimation.name, 'none');
+    expect(prefs.containsKey('reader_settings_per_novel'), isFalse);
+    expect(prefs.containsKey(ReaderSettingsService.preferencesKey), isTrue);
+  });
+
   test('拒绝类型错误的合法偏好键', () async {
     final backup = p.join(sandbox.path, 'valid.whimread');
-    await service.exportBackup(backup);
+    final package = await service.createBackup();
+    await service.writeBackupPackage(package, backup);
     final archive = ZipDecoder().decodeBytes(await File(backup).readAsBytes());
     final manifest = Map<String, dynamic>.from(jsonDecode(utf8
         .decode(archive.findFile(kManifestFileName)!.content as List<int>)));
@@ -292,6 +391,54 @@ void main() {
     db = await DatabaseConnection().database;
     expect((await db.query('bookshelf', columns: ['title'])).single['title'],
         '中断前小说');
+  });
+
+  test('恢复备份后本机 Key 不会绑定到备份中的新 endpoint', () async {
+    final keyStore = _MemoryBackupKeyStore();
+    final secureService = BackupService(
+      connection: DatabaseConnection(),
+      preferencesService: PreferencesService.instance,
+      databasePath: () async => dbPath,
+      temporaryDirectory: () async => sandbox,
+      providerKeyStore: keyStore,
+    );
+    const oldEndpoint = 'https://old.example.com/v1';
+    const newEndpoint = 'https://new.example.com/v1';
+    await db.insert('llm_configs', {
+      'name': 'BackupProvider',
+      'api_url': oldEndpoint,
+      'api_key': '',
+      'model': 'model',
+      'is_default': 1,
+      'sort_order': 0,
+      'created_at': 1,
+      'updated_at': 1,
+    });
+    await keyStore.write(1, 'sk-old-device');
+    await keyStore.writeEndpointBinding(1, oldEndpoint);
+
+    final backup = File(p.join(sandbox.path, 'provider.whimread'));
+    final package = await secureService.createBackup();
+    await secureService.writeBackupPackage(package, backup.path);
+
+    await db.update(
+      'llm_configs',
+      {'api_url': newEndpoint},
+      where: 'id = ?',
+      whereArgs: [1],
+    );
+    await keyStore.write(1, 'sk-new-device');
+    await keyStore.writeEndpointBinding(1, newEndpoint);
+
+    await secureService.restoreBackup(backup.path);
+
+    final repo = LlmConfigRepository(
+      dbConnection: DatabaseConnection(),
+      keyStore: keyStore,
+    );
+    final restored = await repo.getById(1);
+    expect(restored?.apiUrl, oldEndpoint);
+    expect(restored?.apiKey, isEmpty, reason: '绑定不匹配时禁止把本机 Key 发往备份 endpoint');
   });
 
   test('恢复前校验偏好白名单，拒绝夹带 API Key 的备份', () async {

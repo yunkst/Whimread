@@ -1,16 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/controllers/reader_concat_controller.dart';
-import 'package:novel_app/core/providers/database_providers.dart';
-import 'package:novel_app/core/providers/reader_edit_mode_provider.dart';
 import 'package:novel_app/core/providers/reader_state_providers.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
+import 'package:novel_app/core/theme/reader_palette.dart';
 import 'package:novel_app/models/chapter.dart';
 import 'package:novel_app/models/reading_anchor.dart';
+import 'package:novel_app/models/reader_display_settings.dart';
 import 'package:novel_app/services/logger_service.dart';
+import 'package:novel_app/widgets/reader/reader_chapter_segment.dart';
+import 'package:novel_app/widgets/reader/reader_content_view.dart';
 import 'package:novel_app/widgets/reader/reader_scroll_controller.dart';
 
 List<Chapter> _chapters(int count) => List.generate(
@@ -37,31 +38,14 @@ class _FakeNovelRepository implements INovelRepository {
       throw UnimplementedError(invocation.memberName.toString());
 }
 
-class _FakeRef implements WidgetRef {
-  _FakeRef(this.repository) {
-    _values[novelRepositoryProvider] = repository;
-  }
-
-  final INovelRepository repository;
-  final _values = <Object, Object?>{readerEditModeProvider: false};
-
-  @override
-  T read<T>(ProviderListenable<T> provider) {
-    final value = _values[provider];
-    if (value != null) return value as T;
-    throw UnimplementedError('Unexpected provider: $provider');
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError(invocation.memberName.toString());
-}
-
 class _Harness {
   _Harness({required this.chapters, required this.currentChapter}) {
     controller = ReaderConcatController(
-      ref: _FakeRef(repository),
       scrollController: scrollController,
+      isEditMode: () => false,
+      writeAnchor: (anchor) async {
+        await repository.updateLastReadAnchor('novel-1', anchor);
+      },
       isMounted: () => mounted,
       setState: (fn) {
         rebuildCount++;
@@ -69,7 +53,6 @@ class _Harness {
       },
       currentChapter: () => currentChapter,
       chapters: () => chapters,
-      novelUrl: () => 'novel-1',
       loadBlockContent: (chapter) async {
         loaded.add(chapter);
         final result = contents[chapter.url];
@@ -125,6 +108,55 @@ void _controllerTest(
       LoggerService.resetForTesting();
     }
   });
+}
+
+Future<void> _pumpConcatContent(
+  WidgetTester tester,
+  _Harness harness, {
+  ReaderDisplaySettings settings = const ReaderDisplaySettings(),
+}) async {
+  for (final block in harness.controller.blocks) {
+    harness.controller.registerStartKey(block.chapter.url);
+  }
+  await tester.pumpWidget(MaterialApp(
+    home: Scaffold(
+      body: ReaderContentView(
+        segments: [
+          for (final block in harness.controller.blocks)
+            ReaderChapterSegment(
+              chapterUrl: block.chapter.url,
+              chapterTitle: block.chapter.title,
+              paragraphs: block.paragraphs,
+            ),
+        ],
+        blockStartKeys: harness.controller.blockStartKeys,
+        settings: settings,
+        palette: ReaderBackground.paper,
+        isEditMode: false,
+        isAutoScrolling: false,
+        onContentChanged: (_, __) {},
+        scrollController: harness.scrollController,
+        onPointerDown: () {},
+        onPointerUp: () {},
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  harness.controller.openAnchorTracking();
+  harness.controller.handleScrollChanged();
+  await tester.pump();
+}
+
+void _expectGeometrySeeded(_Harness harness) {
+  expect(harness.controller.cachedBlockHeightCount, greaterThan(0));
+  expect(harness.controller.cachedBlockStartOffsetCount, greaterThan(0));
+  expect(harness.controller.hasFullyMeasuredChapter, isTrue);
+}
+
+void _expectGeometryCleared(_Harness harness, {String? reason}) {
+  expect(harness.controller.cachedBlockHeightCount, 0, reason: reason);
+  expect(harness.controller.cachedBlockStartOffsetCount, 0, reason: reason);
+  expect(harness.controller.hasFullyMeasuredChapter, isFalse, reason: reason);
 }
 
 void main() {
@@ -382,5 +414,50 @@ void main() {
     expect(harness.controller.blockStartKeys.containsKey(chapters.last.url),
         isFalse);
     await tester.pump();
+  });
+
+  _controllerTest('相同 layoutKey 不清几何，完整字段变化全部失效', (tester) async {
+    final chapters = _chapters(2);
+    final harness =
+        _Harness(chapters: chapters, currentChapter: chapters.first);
+    harness.sync('第一段正文。\n第二段正文。');
+    await harness.controller.appendNextChapter(force: true);
+    const base = ReaderDisplaySettings();
+    harness.controller.invalidateGeometryForLayout(base.layoutKey);
+    await _pumpConcatContent(tester, harness, settings: base);
+    _expectGeometrySeeded(harness);
+
+    harness.controller.invalidateGeometryForLayout(base.layoutKey);
+    _expectGeometrySeeded(harness);
+
+    final variants = <ReaderDisplaySettings>[
+      base.copyWith(fontSize: 20),
+      base.copyWith(lineHeight: 2.2),
+      base.copyWith(letterSpacingEm: 0.06),
+      base.copyWith(pageMargin: 34),
+      base.copyWith(fontFamily: ReaderFontFamily.sans),
+      base.copyWith(align: ReaderTextAlign.left),
+      base.copyWith(bold: true),
+      base.copyWith(indent: false),
+    ];
+
+    for (final variant in variants) {
+      harness.controller.invalidateGeometryForLayout(variant.layoutKey);
+      _expectGeometryCleared(harness, reason: variant.layoutKey);
+
+      // 回到基准键后重新采样，验证下一个字段同样触发失效。
+      harness.controller.invalidateGeometryForLayout(base.layoutKey);
+      await _pumpConcatContent(tester, harness, settings: base);
+      _expectGeometrySeeded(harness);
+    }
+
+    final nonLayoutChange = base.copyWith(
+      contentMode: ReaderContentMode.scroll,
+      pageTurnAnimation: ReaderPageTurnAnimation.slide,
+      background: ReaderBackground.night,
+    );
+    expect(nonLayoutChange.layoutKey, base.layoutKey);
+    harness.controller.invalidateGeometryForLayout(nonLayoutChange.layoutKey);
+    _expectGeometrySeeded(harness);
   });
 }

@@ -1,8 +1,8 @@
 # Whimread — Flutter 客户端
 
 > AI 原生小说阅读平台「随心阅读」的 Flutter 客户端。
-> 模块级详细文档见 [CLAUDE.md](CLAUDE.md)（目录结构 / Riverpod providers /
-> SQLite 表 / DSL Engine / 依赖说明）。
+> 模块级文档见 [CLAUDE.md](CLAUDE.md)，架构/状态/阅读器交互硬规则见
+> [docs/architecture.md](docs/architecture.md)（由 `test/unit/architecture/architecture_test.dart` 守护）。
 
 ## 技术栈
 
@@ -40,8 +40,9 @@ tool/                 # 测试脚本 / 字体子集化
 ## 规则
 
 - 提交遵循 Conventional Commits（中文描述），一仓一事一 commit
-- Riverpod provider 新增后跑 build_runner，勿手改 .g.dart
-- SQLite 升版必须写 database_migrations.dart 迁移 + 补测试
+- Riverpod provider 新增后跑 build_runner，勿手改 .g.dart；共享可变状态使用 `@riverpod` Notifier/AsyncNotifier
+- UI 不直接依赖数据库/仓储实现，service/controller 不依赖 UI 层（见 docs/architecture.md 与架构守卫测试）
+- 数据库升版（`lib/core/database/migrations/`）必须写迁移 + 补测试
 - UI 文案使用中文；对外品牌名 Whimread /「随心阅读」
 
 ## Bug 修复闭环（USB adb 自动化）

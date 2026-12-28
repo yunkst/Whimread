@@ -21,10 +21,6 @@
 /// 可在下个 schema 大版本里 DROP。
 class Bookshelf {
   /// 书架分类（内存枚举值，不对应数据库主键）。
-  ///
-  /// 用稳定的小整数以兼容旧 `currentBookshelfIdProvider` 的 SharedPreferences
-  /// 持久化键 `current_bookshelf_id`——升级时若读到旧值（1/2/任意），
-  /// 走 [Bookshelf.fromLegacyId] 兜底映射到新分类。
   final BookshelfKind kind;
 
   /// 书架显示名（站点书架为去掉 `www.` 前缀的 host，见 [siteDisplayName]）
@@ -41,16 +37,6 @@ class Bookshelf {
     required this.name,
     this.domain,
   });
-
-  /// 三个基础书架的固定列表（历史遗留：旧"联网"为聚合书架）。
-  ///
-  /// 运行时 UI Tab 走 [tabShelves]（联网按站点拆分）；本列表仅用于
-  /// 兼容旧调用（`getBookshelves`）与 `fromLegacyId` 兜底。
-  static const List<Bookshelf> systemShelves = [
-    Bookshelf(kind: BookshelfKind.all, name: '全部'),
-    Bookshelf(kind: BookshelfKind.original, name: '原创'),
-    Bookshelf(kind: BookshelfKind.online, name: '联网'),
-  ];
 
   /// UI Tab 书架列表：全部/原创固定 + 按来源站点拆分的联网书架。
   ///
@@ -86,83 +72,13 @@ class Bookshelf {
   /// 是否为按站点拆分的联网书架
   bool get isSiteShelf => kind == BookshelfKind.online && domain != null;
 
-  /// 通过 [BookshelfKind] 查找基础书架（聚合"联网"），找不到时回退到"全部"。
-  ///
-  /// 注意：按站点拆分的联网书架 kind 同为 [BookshelfKind.online] 但带
-  /// [domain]，不在本方法的查找范围。
-  static Bookshelf byKind(BookshelfKind kind) {
-    for (final b in systemShelves) {
-      if (b.kind == kind) return b;
-    }
-    return systemShelves.first;
-  }
-
-  /// 通过旧 [Bookshelf.id]（数据库主键）反查书架。
-  ///
-  /// 用于兼容 SharedPreferences 中持久化的旧 `current_bookshelf_id`：
-  /// - 1 -> 全部（旧"全部小说"虚拟书架）
-  /// - 2 -> 我的收藏（旧默认书架）—— 旧数据集中放非原创书，回退到"全部"
-  /// - 其它（用户自定义）-> 全部（自定义书架已下线，无法精确还原）
-  static Bookshelf fromLegacyId(int legacyId) {
-    switch (legacyId) {
-      case 1:
-        return systemShelves[0]; // 全部
-      case 2:
-        return systemShelves[0]; // 我的收藏 -> 全部（最安全的兜底）
-      default:
-        return systemShelves[0];
-    }
-  }
-
-  /// 序列化为 SharedPreferences 持久化值（新键 `current_bookshelf_kind`）。
-  ///
-  /// 格式：`all` / `original` / `online:<host>`。
-  String toPersistedValue() {
-    if (kind == BookshelfKind.online && domain != null) {
-      return '${BookshelfKind.online.name}:$domain';
-    }
-    return kind.name;
-  }
-
-  /// 从持久化值反序列化。
-  ///
-  /// 兼容旧值：裸 `online`（聚合"联网"Tab 已下线）、`online:` 空 host
-  /// 与未知值均兜底为"全部"。
-  static Bookshelf fromPersistedValue(String value) {
-    const all = Bookshelf(kind: BookshelfKind.all, name: '全部');
-    if (value.startsWith('${BookshelfKind.online.name}:')) {
-      final domain = value.substring(BookshelfKind.online.name.length + 1);
-      if (domain.isEmpty) return all; // 空 host 非法
-      return Bookshelf(
-        kind: BookshelfKind.online,
-        name: siteDisplayName(domain),
-        domain: domain,
-      );
-    }
-    if (value == BookshelfKind.original.name) {
-      return const Bookshelf(kind: BookshelfKind.original, name: '原创');
-    }
-    // `all`、裸 `online`（旧聚合书架）与未知值 → 全部
-    return all;
-  }
-
-  Bookshelf copyWith({BookshelfKind? kind, String? name, String? domain}) {
-    return Bookshelf(
-      kind: kind ?? this.kind,
-      name: name ?? this.name,
-      domain: domain ?? this.domain,
-    );
-  }
-
   @override
   String toString() => 'Bookshelf(kind: $kind, name: $name, domain: $domain)';
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is Bookshelf &&
-        other.kind == kind &&
-        other.domain == domain;
+    return other is Bookshelf && other.kind == kind && other.domain == domain;
   }
 
   @override

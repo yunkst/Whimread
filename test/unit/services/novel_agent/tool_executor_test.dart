@@ -129,7 +129,12 @@ void main() {
       ),
       content,
     );
+    // cacheNovelChapters 现为「以本次抓取为准」语义：只传新章节会把此前
+    // 插入的章节当站点已下架清掉，须合并既有列表一起传入。
+    final existing =
+        await chapterRepoImpl.getCachedNovelChapters(novelUrl);
     await chapterRepoImpl.cacheNovelChapters(novelUrl, [
+      ...existing,
       Chapter(
         title: title,
         url: chapterUrl,

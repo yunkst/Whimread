@@ -1,7 +1,6 @@
 /// 章节数据变更信号 Provider（family by novelUrl）。
 ///
-/// 与 [BookshelfMutationNotifier] 用 `ref.invalidate(bookshelfNovelsProvider)`
-/// 不同——章节列表 `chapterListProvider` 是 **family by Novel**，而 `Novel` 未实现
+/// 与 [BookshelfMutationNotifier] 直接 invalidate 书架查询 family 不同——章节列表 `chapterListProvider` 是 **family by Novel**，而 `Novel` 未实现
 /// `==`/`hashCode`（默认对象身份），从 novelUrl 重构的 Novel 与 UI 持有实例不等，
 /// `invalidate(chapterListProvider(novelFromUrl))` 命中不到 UI 实例；全 family
 /// invalidate 又会重置 currentPage/退出重排模式（UX 跳页）。
@@ -18,6 +17,26 @@ library;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'chapter_mutation_signal_provider.g.dart';
+
+/// 单章正文 revision：阅读器据此失效正文/预分页/页缓存，并同步最新正文。
+class ChapterContentRevisionState {
+  final int revision;
+  final String content;
+
+  const ChapterContentRevisionState({
+    required this.revision,
+    required this.content,
+  });
+}
+
+/// 按 chapterUrl 分桶的正文 revision 信号。
+@riverpod
+class ChapterContentRevision extends _$ChapterContentRevision {
+  @override
+  ChapterContentRevisionState? build(String chapterUrl) => null;
+
+  void publish(ChapterContentRevisionState next) => state = next;
+}
 
 /// 章节数据变更信号（按 novelUrl 分桶的 tick 计数器）。
 ///

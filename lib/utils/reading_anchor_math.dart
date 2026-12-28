@@ -122,6 +122,7 @@ class ReadingAnchorMath {
           chapterUrl: chapterUrl,
           paragraphIndex: paragraphIndex,
           paragraphRatio: ratio,
+          semanticVersion: null,
         );
       }
     }
@@ -131,6 +132,7 @@ class ReadingAnchorMath {
       chapterUrl: chapterUrl,
       paragraphIndex: lastParagraphIndex,
       paragraphRatio: 0,
+      semanticVersion: null,
     );
   }
 

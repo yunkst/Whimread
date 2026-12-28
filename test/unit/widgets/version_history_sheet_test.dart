@@ -40,7 +40,6 @@ class _RecordingWriter implements IChapterWriter {
   Future<void> cacheNovelChapters(
       String novelUrl, List<Chapter> chapters) async {}
 
-
   @override
   Future<void> updateChaptersOrder(
       String novelUrl, List<Chapter> chapters) async {}
@@ -50,8 +49,8 @@ class _RecordingWriter implements IChapterWriter {
 
   @override
   Future<int> createCustomChapterWithShift(
-      String novelUrl, String title, String content,
-      [int? insertIndex]) async =>
+          String novelUrl, String title, String content,
+          [int? insertIndex]) async =>
       1;
 
   @override
@@ -67,7 +66,9 @@ class _RecordingVersionRepo implements IChapterVersionRepository {
   _RecordingVersionRepo(this.versions);
 
   @override
-  Future<int> saveVersion(ChapterVersion version, {sqflite.DatabaseExecutor? executor}) async => 1;
+  Future<int> saveVersion(ChapterVersion version,
+          {sqflite.DatabaseExecutor? executor}) async =>
+      1;
 
   @override
   Future<List<ChapterVersion>> getVersions(String chapterUrl) async => versions;
@@ -80,27 +81,24 @@ class _RecordingVersionRepo implements IChapterVersionRepository {
 
   @override
   Future<int> deleteByChapter(String chapterUrl,
-        {sqflite.DatabaseExecutor? executor}) async =>
+          {sqflite.DatabaseExecutor? executor}) async =>
       1;
 
   @override
   Future<int> deleteVersionsByNovel(String novelUrl,
-        {sqflite.DatabaseExecutor? executor}) async =>
+          {sqflite.DatabaseExecutor? executor}) async =>
       1;
 
   @override
   Future<int> evictOldestVersions(String chapterUrl,
-      {int maxCount = 5, sqflite.DatabaseExecutor? executor}) async =>
+          {int maxCount = 5, sqflite.DatabaseExecutor? executor}) async =>
       0;
 }
 
 /// 假阅读器设置 Notifier：避免测试环境读取 SharedPreferences
 class _FakeReaderSettingsNotifier extends ReaderSettingsStateNotifier {
   @override
-  Future<ReaderSettingsState> build() async => const ReaderSettingsState(
-        fontSize: 18.0,
-        textBrightness: 1.0,
-      );
+  Future<ReaderSettingsState> build() async => const ReaderSettingsState();
 }
 
 /// 版本历史面板 · 还原/删除生命周期测试
@@ -135,10 +133,11 @@ void main() {
     );
   }
 
-  Future<({
-    _RecordingWriter writer,
-    _RecordingVersionRepo versionRepo,
-  })> openSheet(
+  Future<
+      ({
+        _RecordingWriter writer,
+        _RecordingVersionRepo versionRepo,
+      })> openSheet(
     WidgetTester tester, {
     required List<ChapterVersion> versions,
     required VoidCallback onRestored,
@@ -298,8 +297,7 @@ void main() {
       expect(find.textContaining('${longContent.length} 字'), findsOneWidget);
     });
 
-    testWidgets('还原：点击底部「还原此版本」走完整链路并触发 onRestored',
-        (tester) async {
+    testWidgets('还原：点击底部「还原此版本」走完整链路并触发 onRestored', (tester) async {
       var restoredFlag = false;
       final writer = await pushPreview(
         tester,

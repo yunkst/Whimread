@@ -458,54 +458,5 @@ class _ShelfCacheStatsProviderElement
   @override
   Bookshelf get shelf => (origin as ShelfCacheStatsProvider).shelf;
 }
-
-String _$bookshelfNovelsHash() => r'a409b032650c087d6e5ebca4d9c3b45a83aba7f0';
-
-/// 书架小说列表（当前书架的快捷视图 · 兼容层）
-///
-/// 委托到 [shelfNovelsProvider(currentBookshelf)]。保留此 provider 以维持
-/// 旧 API / 既有注释契约；写路径 invalidate 仅作触发信号，真正数据刷新
-/// 由 family 的 invalidate 完成（见 [BookshelfMutationNotifier._wrap]）。
-///
-/// Copied from [bookshelfNovels].
-@ProviderFor(bookshelfNovels)
-final bookshelfNovelsProvider = AutoDisposeFutureProvider<List<Novel>>.internal(
-  bookshelfNovels,
-  name: r'bookshelfNovelsProvider',
-  debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
-      ? null
-      : _$bookshelfNovelsHash,
-  dependencies: null,
-  allTransitiveDependencies: null,
-);
-
-@Deprecated('Will be removed in 3.0. Use Ref instead')
-// ignore: unused_element
-typedef BookshelfNovelsRef = AutoDisposeFutureProviderRef<List<Novel>>;
-String _$currentBookshelfHash() => r'4304bf70eec03c7f3f0bd0856c06bbcfb7d2677b';
-
-/// 当前选中的书架
-///
-/// 书架由"小说来源"派生，用户不可调整：全部/原创固定 +
-/// 联网按来源网站（URL host）拆分。支持持久化保存用户选择，
-/// 重启 app 后恢复上次打开的书架：
-/// - 新键 `current_bookshelf_kind` 存 [Bookshelf.toPersistedValue]
-///   （`all` / `original` / `online:<host>`）
-/// - 旧键 `current_bookshelf_id`（int）存在时经 [Bookshelf.fromLegacyId] 兜底映射
-///
-/// Copied from [CurrentBookshelf].
-@ProviderFor(CurrentBookshelf)
-final currentBookshelfProvider =
-    AutoDisposeNotifierProvider<CurrentBookshelf, Bookshelf>.internal(
-  CurrentBookshelf.new,
-  name: r'currentBookshelfProvider',
-  debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
-      ? null
-      : _$currentBookshelfHash,
-  dependencies: null,
-  allTransitiveDependencies: null,
-);
-
-typedef _$CurrentBookshelf = AutoDisposeNotifier<Bookshelf>;
 // ignore_for_file: type=lint
 // ignore_for_file: subtype_of_sealed_class, invalid_use_of_internal_member, invalid_use_of_visible_for_testing_member, deprecated_member_use_from_same_package

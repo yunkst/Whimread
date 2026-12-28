@@ -26,11 +26,6 @@ abstract final class AppRadius {
   /// 胶囊（按钮 / 进度条）
   static const double pill = 999;
 
-  /// 语义化 BorderRadius 快捷方式
-  static BorderRadius get coverBr => BorderRadius.circular(cover);
-  static BorderRadius get smBr => BorderRadius.circular(sm);
-  static BorderRadius get mdBr => BorderRadius.circular(md);
-  static BorderRadius get lgBr => BorderRadius.circular(lg);
-  static BorderRadius get sheetBr => BorderRadius.circular(sheet);
+  /// 胶囊圆角快捷方式
   static BorderRadius get pillBr => BorderRadius.circular(pill);
 }

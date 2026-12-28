@@ -228,14 +228,22 @@ void main() {
     // 删除第二章
     await chapterRepo.deleteChapterAndReindex(novelUrl, '$novelUrl/2');
 
-    expect(await db.query('reader_marks',
-        where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']), isEmpty);
-    expect(await db.query('reader_bookmarks',
-        where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']), isEmpty);
-    expect(await db.query('chapter_versions',
-        where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']), isEmpty);
-    expect(await db.query('paragraph_annotations',
-        where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']), isEmpty);
+    expect(
+        await db.query('reader_marks',
+            where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']),
+        isEmpty);
+    expect(
+        await db.query('reader_bookmarks',
+            where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']),
+        isEmpty);
+    expect(
+        await db.query('chapter_versions',
+            where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']),
+        isEmpty);
+    expect(
+        await db.query('paragraph_annotations',
+            where: 'chapterUrl = ?', whereArgs: ['$novelUrl/2']),
+        isEmpty);
 
     // 原第三章应回排到 index=1（novel_chapters/cache/marks/bookmarks）
     final mark = await db.query('reader_marks',
@@ -266,7 +274,144 @@ void main() {
         where: 'chapterUrl = ?', whereArgs: ['$novelUrl/1']);
     expect(cache1.single['chapterIndex'], 1);
   });
+
+  test('自定义章节追加使用 max+1，显式插入同步四表索引', () async {
+    final db = await setupInMemoryDb();
+    addTearDown(db.close);
+    final conn = DatabaseConnection.forTesting(db);
+    final repo = ChapterRepository(
+      dbConnection: conn,
+      versionRepo: ChapterVersionRepository(dbConnection: conn),
+      annotationRepo: ParagraphAnnotationRepository(dbConnection: conn),
+      readerMarkRepo: ReaderMarkRepository(dbConnection: conn),
+      readerBookmarkRepo: ReaderBookmarkRepository(dbConnection: conn),
+    );
+    const novelUrl = 'https://example.com/index-fix';
+
+    await repo.createCustomChapterWithShift(novelUrl, '第一章', '正文');
+    await repo.createCustomChapterWithShift(novelUrl, '第二章', '正文');
+    final appended = await db.query(
+      'novel_chapters',
+      where: 'novelUrl = ?',
+      whereArgs: [novelUrl],
+      orderBy: 'chapterIndex ASC',
+    );
+    expect(appended.map((row) => row['chapterIndex']), [0, 1]);
+
+    final secondUrl = appended[1]['chapterUrl'] as String;
+    await db.insert('reader_marks', {
+      'novelUrl': novelUrl,
+      'chapterUrl': secondUrl,
+      'chapterIndex': 1,
+      'paragraphIndex': 0,
+      'selectedText': '正文',
+      'kind': 'note',
+      'note': 'n',
+      'createdAt': 1000,
+      'updatedAt': 1000,
+    });
+    await db.insert('reader_bookmarks', {
+      'novelUrl': novelUrl,
+      'chapterUrl': secondUrl,
+      'chapterIndex': 1,
+      'chapterTitle': '第二章',
+      'createdAt': 1000,
+    });
+
+    await repo.createCustomChapterWithShift(novelUrl, '插入章', '正文', 1);
+
+    final secondChapter = await db.query(
+      'novel_chapters',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    final secondCache = await db.query(
+      'chapter_cache',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    final secondMark = await db.query(
+      'reader_marks',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    final secondBookmark = await db.query(
+      'reader_bookmarks',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    expect(secondChapter.single['chapterIndex'], 2);
+    expect(secondCache.single['chapterIndex'], 2);
+    expect(secondMark.single['chapterIndex'], 2);
+    expect(secondBookmark.single['chapterIndex'], 2);
+  });
+
+  test('缓存章节列表去重输入并同步重排四表索引', () async {
+    final db = await setupInMemoryDb();
+    addTearDown(db.close);
+    final conn = DatabaseConnection.forTesting(db);
+    final repo = ChapterRepository(
+      dbConnection: conn,
+      versionRepo: ChapterVersionRepository(dbConnection: conn),
+      annotationRepo: ParagraphAnnotationRepository(dbConnection: conn),
+      readerMarkRepo: ReaderMarkRepository(dbConnection: conn),
+      readerBookmarkRepo: ReaderBookmarkRepository(dbConnection: conn),
+    );
+    const novelUrl = 'https://example.com/cache-fix';
+    const firstUrl = '$novelUrl/1';
+    const secondUrl = '$novelUrl/2';
+
+    await repo.cacheNovelChapters(novelUrl, [
+      Chapter(title: '第一章', url: firstUrl, chapterIndex: 0),
+      Chapter(title: '第二章', url: secondUrl, chapterIndex: 1),
+      Chapter(title: '第一章（更新）', url: firstUrl, chapterIndex: 0),
+    ]);
+    final chapters = await db.query(
+      'novel_chapters',
+      where: 'novelUrl = ?',
+      whereArgs: [novelUrl],
+      orderBy: 'chapterIndex ASC',
+    );
+    expect(chapters, hasLength(2));
+    expect(chapters.first['title'], '第一章（更新）');
+    expect(chapters.map((row) => row['chapterIndex']), [0, 1]);
+
+    await db.insert('reader_marks', {
+      'novelUrl': novelUrl,
+      'chapterUrl': secondUrl,
+      'chapterIndex': 99,
+      'paragraphIndex': 0,
+      'selectedText': '正文',
+      'kind': 'note',
+      'note': 'n',
+      'createdAt': 1000,
+      'updatedAt': 1000,
+    });
+    await db.insert('reader_bookmarks', {
+      'novelUrl': novelUrl,
+      'chapterUrl': secondUrl,
+      'chapterIndex': 99,
+      'chapterTitle': '第二章',
+      'createdAt': 1000,
+    });
+    await repo.cacheNovelChapters(novelUrl, [
+      Chapter(title: '第二章', url: secondUrl, chapterIndex: 0),
+      Chapter(title: '第一章', url: firstUrl, chapterIndex: 1),
+    ]);
+
+    final mark = await db.query(
+      'reader_marks',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    final bookmark = await db.query(
+      'reader_bookmarks',
+      where: 'chapterUrl = ?',
+      whereArgs: [secondUrl],
+    );
+    expect(mark.single['chapterIndex'], 0);
+    expect(bookmark.single['chapterIndex'], 0);
+  });
 }
 
-Chapter _chapter(String url, String title) =>
-    Chapter(title: title, url: url);
+Chapter _chapter(String url, String title) => Chapter(title: title, url: url);

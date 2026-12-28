@@ -20,6 +20,7 @@ import '../../repositories/reader_mark_repository.dart';
 import '../../repositories/reader_bookmark_repository.dart';
 import '../../repositories/llm_config_repository.dart';
 import '../../core/interfaces/repositories/i_llm_config_repository.dart';
+import '../../services/database_repair_service.dart';
 import '../../services/llm_config/provider_key_store.dart';
 import '../database/database_connection.dart';
 import '../interfaces/repositories/i_novel_repository.dart';
@@ -47,6 +48,11 @@ DatabaseConnection databaseConnection(Ref ref) {
   ref.onDispose(() => connection.close());
   return connection;
 }
+
+/// 数据库修复用例 Provider（设置页“修复数据库”入口使用）。
+final databaseRepairServiceProvider = Provider<DatabaseRepairService>((ref) {
+  return DatabaseRepairService(ref.watch(databaseConnectionProvider));
+});
 
 /// NovelRepository Provider
 ///

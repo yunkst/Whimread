@@ -6,7 +6,7 @@ import 'package:novel_app/core/providers/reading_context_providers.dart';
 ///
 /// 测试核心模型的功能：
 /// - ChapterContentResult: 构造、默认值
-/// - ReadingContext: hasContext、displayLabel、toSystemPrompt、none
+/// - ReadingContext: hasContext、none
 void main() {
   group('ChapterContentResult - 模型测试', () {
     test('应该正确创建带 fromCache=true 的结果', () {
@@ -60,55 +60,6 @@ void main() {
       const context = ReadingContext(chapterTitle: '第一章');
 
       expect(context.hasContext, false);
-    });
-
-    test('displayLabel 应该返回小说名·章节名 当有章节', () {
-      const context = ReadingContext(
-        novelTitle: '斗破苍穹',
-        chapterTitle: '第一章 陨落的天才',
-      );
-
-      expect(context.displayLabel, '斗破苍穹 · 第一章 陨落的天才');
-    });
-
-    test('displayLabel 应该只返回小说名 当没有章节', () {
-      const context = ReadingContext(novelTitle: '斗破苍穹');
-
-      expect(context.displayLabel, '斗破苍穹');
-    });
-
-    test('displayLabel 应该返回空字符串 当没有上下文', () {
-      const context = ReadingContext();
-
-      expect(context.displayLabel, '');
-    });
-
-    test('toSystemPrompt 应该包含小说和章节信息', () {
-      const context = ReadingContext(
-        novelTitle: '斗破苍穹',
-        chapterTitle: '第一章',
-      );
-
-      final prompt = context.toSystemPrompt();
-
-      expect(prompt, contains('当前小说: 斗破苍穹'));
-      expect(prompt, contains('当前章节: 第一章'));
-      expect(prompt, contains('当前用户正在使用小说阅读应用'));
-    });
-
-    test('toSystemPrompt 应该只包含小说信息 当没有章节', () {
-      const context = ReadingContext(novelTitle: '斗破苍穹');
-
-      final prompt = context.toSystemPrompt();
-
-      expect(prompt, contains('当前小说: 斗破苍穹'));
-      expect(prompt, isNot(contains('当前章节')));
-    });
-
-    test('toSystemPrompt 应该返回空字符串 当没有上下文', () {
-      const context = ReadingContext();
-
-      expect(context.toSystemPrompt(), '');
     });
 
     test('none 应该是空上下文', () {

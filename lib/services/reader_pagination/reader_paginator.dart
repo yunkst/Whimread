@@ -11,7 +11,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../models/reader_display_settings.dart';
-import '../../widgets/reader/paragraph_metrics.dart';
+import '../../models/paragraph_metrics.dart';
 
 /// 页内一个段落切片（坐标为该段展示文本的字符区间，含头不含尾）
 class ReaderPageSlice {
@@ -27,9 +27,6 @@ class ReaderPageSlice {
     required this.start,
     required this.end,
   });
-
-  /// 是否为跨页续行（非段首）
-  bool get isContinuation => start > 0;
 
   @override
   bool operator ==(Object other) =>
@@ -220,6 +217,61 @@ abstract final class ReaderPaginator {
   }
 
   // ─── 锚点换算（与滚动模式 ReadingAnchor 互通）────────────────────
+
+  /// 将段内垂直比例换算为字符偏移（当前 ReadingAnchor 语义）。
+  /// 旧分页锚点按字符比例存储，由调用方在 [semanticVersion] 为空时走旧路径。
+  static int charOffsetForVerticalRatio({
+    required String text,
+    required double verticalRatio,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required double width,
+  }) {
+    if (text.isEmpty || verticalRatio <= 0) return 0;
+    if (verticalRatio >= 1) return text.length;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(maxWidth: width);
+    try {
+      final position = painter.getPositionForOffset(
+        Offset(0, painter.height * verticalRatio),
+      );
+      return position.offset.clamp(0, text.length);
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  /// 将页首字符偏移换算为段内垂直比例（当前 ReadingAnchor 语义）。
+  static double verticalRatioForCharOffset({
+    required String text,
+    required int charOffset,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required double width,
+  }) {
+    if (text.isEmpty) return 0;
+    final offset = charOffset.clamp(0, text.length);
+    if (offset == 0) return 0;
+    if (offset == text.length) return 1;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(maxWidth: width);
+    try {
+      final caret = painter.getOffsetForCaret(
+        TextPosition(offset: offset),
+        Rect.zero,
+      );
+      if (painter.height <= 0) return 0;
+      return (caret.dy / painter.height).clamp(0.0, 1.0);
+    } finally {
+      painter.dispose();
+    }
+  }
 
   /// 在 pages 里找包含 (paragraphIndex, charOffset) 的页；找不到返回 null
   static int? pageForPosition(

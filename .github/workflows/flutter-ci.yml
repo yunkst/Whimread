@@ -12,6 +12,10 @@ on:
       - 'pubspec.yaml'
       - 'analysis_options.yaml'
       - 'dart_test.yaml'
+      - 'docs/coverage_config.yaml'
+      - 'scripts/analyze_coverage.py'
+      - 'scripts/check_coverage.sh'
+      - 'scripts/check_coverage.bat'
       - '.github/workflows/**'
   pull_request:
     branches: [main, master]
@@ -24,14 +28,18 @@ on:
       - 'pubspec.yaml'
       - 'analysis_options.yaml'
       - 'dart_test.yaml'
+      - 'docs/coverage_config.yaml'
+      - 'scripts/analyze_coverage.py'
+      - 'scripts/check_coverage.sh'
+      - 'scripts/check_coverage.bat'
       - '.github/workflows/**'
 
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest
-    # 冷启动本地预估 9-12 分钟（无 cache 的 build_runner + 184 个测试文件单 worker）；
-    # CI 有 cache 后实测更短。30 分钟留 buffer。
-    timeout-minutes: 30
+    # 冷启动本地预估 10-15 分钟（无 cache 的 build_runner + 280+ 测试文件）；
+    # CI 有 cache 后实测更短。45 分钟留 buffer。
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,6 +57,9 @@ jobs:
 
       - name: Generate code
         run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated code is up to date
+        run: git diff --exit-code
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos
@@ -68,42 +79,9 @@ jobs:
           flutter test --no-pub --coverage test/unit/ test/bug/ test/widgets/ test/widget/ test/screens/
 
       - name: Check line coverage threshold
-        # docs/coverage_config.yaml 写的是 70% 阈值，但当前测试集实际水位约 38%
-        #（2026-09-06 实测 8271/21594），立即套 70%/50% 会让 CI 长期红亮、
-        # 掩盖真正的失败信号。先以 35% 作为基线门禁让门禁重新可信，
-        # 新增代码必须同步补测试，水位回升后逐步收紧到 70%。
-        run: |
-          set -e
-          if [ ! -f coverage/lcov.info ]; then
-            echo "❌ coverage/lcov.info 未生成，coverage 检查失败"
-            exit 1
-          fi
-          # 纯 shell 解析 lcov.info：累计所有文件的 hit/total 行数。
-          # lcov 记录格式：DA:<line>,<count>  (count>0 视为命中)
-          awk '
-            /^DA:/ {
-              split($0, a, ":"); split(a[2], b, ",");
-              total++; if (b[2]+0 > 0) hit++;
-            }
-            END {
-              if (total == 0) { printf "0\n0\n"; exit }
-              printf "%d\n%d\n", hit, total;
-            }
-          ' coverage/lcov.info > /tmp/cov_stats.txt
-          HIT=$(sed -n 1p /tmp/cov_stats.txt)
-          TOTAL=$(sed -n 2p /tmp/cov_stats.txt)
-          if [ "$TOTAL" -eq 0 ]; then
-            echo "⚠️ lcov.info 中无 DA 记录，跳过阈值判定"
-            exit 0
-          fi
-          PCT=$((HIT * 100 / TOTAL))
-          THRESHOLD=35
-          echo "行覆盖率: ${HIT}/${TOTAL} = ${PCT}% (阈值 ${THRESHOLD}%)"
-          if [ "$PCT" -lt "$THRESHOLD" ]; then
-            echo "❌ 覆盖率 ${PCT}% 低于阈值 ${THRESHOLD}%"
-            exit 1
-          fi
-          echo "✅ 覆盖率达标"
+        # 阈值与 include/exclude 以 docs/coverage_config.yaml 为唯一来源。
+        # Python 门禁对缺失 lcov、无 SF、无 DA、过滤后 total=0 均失败。
+        run: python3 scripts/analyze_coverage.py --config docs/coverage_config.yaml --lcov coverage/lcov.info
 
       - name: Upload coverage artifact
         if: always()

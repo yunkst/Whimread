@@ -6,7 +6,7 @@ part of 'chapter_mutation_provider.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$chapterMutationHash() => r'4050e25d363f739c56b8dfbf85811f2fa15665c3';
+String _$chapterMutationHash() => r'74001697ce101cfa5996f997d3e800b94df36877';
 
 /// 章节写操作聚合 Notifier（无状态）。
 ///

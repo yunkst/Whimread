@@ -31,7 +31,9 @@ mixin ScenarioSessionRetry {
   void _notifyStateChanged();
   void _notifyStateError(String message);
   Future<void> _resumeAgentRun();
-  Future<AgentScenarioContext> _buildScenarioContext();
+  Future<AgentScenarioContext> _buildScenarioContext(
+      {CancellationToken? cancellationToken});
+  set _runCancellationToken(CancellationToken? value);
   // 消息链单元（ScenarioSessionMessageChain）的具体成员——重试 select_novel /
   // create_novel / create_side_story 成功后同步会话状态，与正常
   // ToolCallEndEvent 路径一致。
@@ -71,6 +73,18 @@ mixin ScenarioSessionRetry {
     final removedCount = _agentMessages.length - failedAt;
     _agentMessages.removeRange(failedAt, _agentMessages.length);
 
+    // 成功工具结果必须是完整 assistant(tool_calls) + tool 配对，不能以 tool
+    // 消息直接结尾请求 LLM。保留该配对并追加继续提示，避免重跑成功工具。
+    var continuationAdded = false;
+    if (_agentMessages.isNotEmpty && _agentMessages.last.role == 'tool') {
+      final continuation = ChatMessage(
+        role: 'user',
+        content: '上一轮工具已成功执行，请从未完成处继续，不要重复执行已成功工具。',
+      );
+      _agentMessages.add(continuation);
+      continuationAdded = true;
+    }
+
     LoggerService.instance.i(
       'ScenarioSession [$scenarioId] 重试：失败起点=$failedAt, '
       '删掉其后 $removedCount 条 (保留之前的成功 ReAct)',
@@ -87,6 +101,9 @@ mixin ScenarioSessionRetry {
 
     // 同步删 DB：删掉 failedAt 之后的所有消息
     await _persistence.rewriteAgentMessagesInDb(failedAt, logTag: 'db_rewrite');
+    if (continuationAdded) {
+      await _persistence.persistAgentMessage(_agentMessages.last);
+    }
 
     // 在触发新一轮前清空失败标记，避免 resume 失败时 finalize 再次覆盖到已被砍掉的位置
     _failedRoundStartIndex = null;
@@ -110,6 +127,9 @@ mixin ScenarioSessionRetry {
   /// - dispatch_subagent 不走本路径（UI 渲染 SubagentToolCard，根本不显示重试按钮）
   /// - webview_extract 场景工具不支持重试（页面 DOM 状态已不可知，重试无意义）
   Future<void> retryToolCall(String toolCallId) async {
+    final token = CancellationToken();
+    _runCancellationToken = token;
+    if (token.isCancelled) return;
     // 阶段一：防御取消。retry 入口此时 _isRunning 必然为 false（工具卡片重试
     // 按钮仅在非 loading 完成态显示）；若有残留 pending，落 partial 后再操作。
     if (_pendingSegments.isNotEmpty) {
@@ -190,14 +210,21 @@ mixin ScenarioSessionRetry {
       return;
     }
 
+    // 防御：非幂等工具可能第一次已写库成功，禁止无幂等键直接重放。
+    if (!ToolRetryPolicy.canRetry(toolName)) {
+      _notifyStateError(ToolRetryPolicy.rejectionMessage(toolName));
+      return;
+    }
+
     // 从 DB 取该 tool 消息的主键 id（内存 ChatMessage 不带 id）
     final persisted = await _resolveRetryMessageId(sid, toolIdx);
-    if (persisted == null) return;
+    if (persisted == null || token.isCancelled) return;
 
     // 阶段三：重建执行（含"重试工具"日志 + 重跑 + 截断 + 同步 _currentNovel）
     final newResultStr = await _reexecuteRetryTool(
-        toolName, located.toolArgs, toolCallId, toolIdx);
-    if (newResultStr == null) return;
+        toolName, located.toolArgs, toolCallId, toolIdx,
+        cancellationToken: token);
+    if (newResultStr == null || token.isCancelled) return;
 
     // 阶段四：三处更新（内存真理源 / UI / DB）
     _applyRetryResult(
@@ -266,17 +293,24 @@ mixin ScenarioSessionRetry {
     String toolName,
     Map<String, dynamic> toolArgs,
     String toolCallId,
-    int toolIdx,
-  ) async {
+    int toolIdx, {
+    required CancellationToken cancellationToken,
+  }) async {
     LoggerService.instance.i(
       'ScenarioSession [$scenarioId] 重试工具: $toolName (toolCallId=$toolCallId, toolIdx=$toolIdx)',
       category: LogCategory.ai,
       tags: ['session', 'retry_tool', scenarioId, toolName],
     );
     try {
-      final context = await _buildScenarioContext();
+      final context =
+          await _buildScenarioContext(cancellationToken: cancellationToken);
+      if (cancellationToken.isCancelled) return null;
       final scenario =
           await AgentScenarioFactory(_ref).build(scenarioId, context);
+      if (cancellationToken.isCancelled) {
+        await scenario.cleanup();
+        return null;
+      }
       String rawResult;
       try {
         rawResult = await scenario.executeTool(
@@ -287,6 +321,7 @@ mixin ScenarioSessionRetry {
       } finally {
         await scenario.cleanup();
       }
+      if (cancellationToken.isCancelled) return null;
 
       // 纯文本工具（章节正文）保持原样；JSON 错误绝不覆盖原本成功的 tool
       // 消息。其它工具结果仍按 AgentLoop 同款截断/格式化。

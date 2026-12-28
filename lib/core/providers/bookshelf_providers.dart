@@ -9,78 +9,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../models/bookshelf.dart';
 import '../../models/novel.dart';
 import '../../core/providers/database_providers.dart';
-import '../../core/providers/service_providers.dart';
 import '../../services/logger_service.dart';
-import '../../services/preferences_service.dart';
 
 part 'bookshelf_providers.g.dart';
-
-/// 当前选中的书架
-///
-/// 书架由"小说来源"派生，用户不可调整：全部/原创固定 +
-/// 联网按来源网站（URL host）拆分。支持持久化保存用户选择，
-/// 重启 app 后恢复上次打开的书架：
-/// - 新键 `current_bookshelf_kind` 存 [Bookshelf.toPersistedValue]
-///   （`all` / `original` / `online:<host>`）
-/// - 旧键 `current_bookshelf_id`（int）存在时经 [Bookshelf.fromLegacyId] 兜底映射
-@riverpod
-class CurrentBookshelf extends _$CurrentBookshelf {
-  static const String _newKey = 'current_bookshelf_kind';
-  static const String _legacyKey = 'current_bookshelf_id';
-
-  @override
-  Bookshelf build() {
-    // 异步加载已保存的书架分类
-    // 使用ref.read访问PreferencesService以支持测试
-    final prefsService = ref.watch(preferencesServiceProvider);
-    _loadSaved(prefsService);
-    // 立即返回默认值，避免阻塞UI渲染
-    return Bookshelf.systemShelves.first;
-  }
-
-  /// 从SharedPreferences加载保存的书架
-  Future<void> _loadSaved(PreferencesService prefsService) async {
-    try {
-      // 优先读新键（`all` / `original` / `online:<host>`）
-      final savedName = await prefsService.getString(_newKey);
-      if (savedName.isNotEmpty) {
-        final shelf = Bookshelf.fromPersistedValue(savedName);
-        LoggerService.instance.d(
-          '书架加载完成: $shelf',
-          category: LogCategory.ui,
-          tags: ['provider', 'bookshelf', 'load'],
-        );
-        state = shelf;
-        return;
-      }
-
-      // 兜底：读旧键（int 书架 ID），映射到新分类
-      final legacyId = await prefsService.getInt(_legacyKey, defaultValue: 1);
-      final shelf = Bookshelf.fromLegacyId(legacyId);
-      LoggerService.instance.d(
-        '书架从旧 ID 兜底加载: legacyId=$legacyId -> $shelf',
-        category: LogCategory.ui,
-        tags: ['provider', 'bookshelf', 'load'],
-      );
-      state = shelf;
-    } catch (e, st) {
-      LoggerService.instance.e(
-        '加载书架失败: $e',
-        stackTrace: st.toString(),
-        category: LogCategory.ui,
-        tags: ['provider', 'bookshelf', 'load'],
-      );
-    }
-  }
-
-  /// 设置当前书架并持久化
-  void setBookshelf(Bookshelf shelf) {
-    state = shelf;
-    // 保存到SharedPreferences（使用Provider以支持测试）
-    final prefsService = ref.read(preferencesServiceProvider);
-    prefsService.setString(_newKey, shelf.toPersistedValue());
-  }
-}
 
 /// 有藏书的联网来源站点 host 列表
 ///
@@ -181,7 +112,8 @@ Future<List<Novel>> shelfNovels(Ref ref, Bookshelf shelf) async {
 /// 缓存统计依赖同书架的小说列表；同 [shelfNovelsProvider] 一起 keepAlive，
 /// 保证滑动切换时元信息条 / 章节进度条数据不抖。
 @Riverpod(keepAlive: true)
-Future<Map<String, CacheStats>> shelfCacheStats(Ref ref, Bookshelf shelf) async {
+Future<Map<String, CacheStats>> shelfCacheStats(
+    Ref ref, Bookshelf shelf) async {
   final novels = await ref.watch(shelfNovelsProvider(shelf).future);
   final chapterRepo = ref.watch(chapterRepositoryProvider);
 
@@ -197,17 +129,6 @@ Future<Map<String, CacheStats>> shelfCacheStats(Ref ref, Bookshelf shelf) async 
     }
   }
   return stats;
-}
-
-/// 书架小说列表（当前书架的快捷视图 · 兼容层）
-///
-/// 委托到 [shelfNovelsProvider(currentBookshelf)]。保留此 provider 以维持
-/// 旧 API / 既有注释契约；写路径 invalidate 仅作触发信号，真正数据刷新
-/// 由 family 的 invalidate 完成（见 [BookshelfMutationNotifier._wrap]）。
-@riverpod
-Future<List<Novel>> bookshelfNovels(Ref ref) {
-  final shelf = ref.watch(currentBookshelfProvider);
-  return ref.watch(shelfNovelsProvider(shelf).future);
 }
 
 /// 缓存统计

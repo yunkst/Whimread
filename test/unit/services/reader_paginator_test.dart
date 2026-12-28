@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/theme/reader_palette.dart';
 import 'package:novel_app/models/reader_display_settings.dart';
 import 'package:novel_app/services/reader_pagination/reader_paginator.dart';
-import 'package:novel_app/widgets/reader/paragraph_metrics.dart';
+import 'package:novel_app/models/paragraph_metrics.dart';
 
 /// 分页引擎单元测试。
 ///
@@ -38,7 +38,8 @@ void main() {
     final Map<int, int> consumed = {};
     for (final ReaderPageLayout page in pages) {
       for (final ReaderPageSlice s in page.slices) {
-        consumed[s.paragraphIndex] = (consumed[s.paragraphIndex] ?? 0) + (s.end - s.start);
+        consumed[s.paragraphIndex] =
+            (consumed[s.paragraphIndex] ?? 0) + (s.end - s.start);
       }
     }
     return consumed;
@@ -46,6 +47,27 @@ void main() {
 
   test('lineHeightPx 与行数度量的口径一致', () {
     expect(ParagraphMetrics.lineHeightPx(style, 10), 20.0);
+  });
+
+  test('段内垂直比例与字符偏移可按当前排版往返', () {
+    final text = '风' * 1000;
+    for (final ratio in const [0.1, 0.25, 0.5, 0.75]) {
+      final offset = ReaderPaginator.charOffsetForVerticalRatio(
+        text: text,
+        verticalRatio: ratio,
+        style: style,
+        textScaler: scaler,
+        width: box.width,
+      );
+      final restored = ReaderPaginator.verticalRatioForCharOffset(
+        text: text,
+        charOffset: offset,
+        style: style,
+        textScaler: scaler,
+        width: box.width,
+      );
+      expect(restored, closeTo(ratio, 0.02));
+    }
   });
 
   test('pageParagraphText：缩进补足与切片豁免', () {
@@ -188,7 +210,8 @@ void main() {
   test('布局键随排版参数变化（缓存失效语义）', () {
     const ReaderDisplaySettings a = ReaderDisplaySettings(fontSize: 18);
     final ReaderDisplaySettings b = a.copyWith(fontSize: 19);
-    final ReaderDisplaySettings c = a.copyWith(background: ReaderBackground.night);
+    final ReaderDisplaySettings c =
+        a.copyWith(background: ReaderBackground.night);
     expect(a.layoutKey != b.layoutKey, isTrue);
     expect(a.layoutKey == c.layoutKey, isTrue); // 背景不影响排版
   });
@@ -226,7 +249,9 @@ void main() {
     );
     expect(styled.length, greaterThan(normal.length));
     expect(
-      styled.expand((p) => p.slices).fold<int>(0, (a, s) => a + s.end - s.start),
+      styled
+          .expand((p) => p.slices)
+          .fold<int>(0, (a, s) => a + s.end - s.start),
       600,
     );
   });

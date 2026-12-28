@@ -36,6 +36,13 @@ abstract interface class IBookshelfWriter {
     String? coverUrl,
     String? backgroundSetting,
   });
+
+  /// 单事务删除小说、绑定文字游戏/会话与整片番外森林。
+  /// [expectedGames] 用于删除前复核绑定关系，确认后发生变化时 fail-closed。
+  Future<void> removeNovelCascade(
+    String storedUrl,
+    List<({int id, int sessionId})> expectedGames,
+  );
 }
 
 /// 小说数据仓库
@@ -214,7 +221,8 @@ class NovelRepository extends BaseRepository
     final rows = await db.query('bookshelf', columns: ['url']);
     for (final row in rows) {
       final stored = row['url'] as String?;
-      if (stored != null && NovelUrlNormalizer.looselyEquals(stored, novelUrl)) {
+      if (stored != null &&
+          NovelUrlNormalizer.looselyEquals(stored, novelUrl)) {
         return stored;
       }
     }
@@ -280,7 +288,8 @@ class NovelRepository extends BaseRepository
   /// 恢复精度，不应打断阅读流程。刻意不走 BookshelfMutationNotifier
   /// 收口，理由见 [INovelRepository.updateLastReadAnchor] 注释。
   @override
-  Future<int> updateLastReadAnchor(String novelUrl, ReadingAnchor anchor) async {
+  Future<int> updateLastReadAnchor(
+      String novelUrl, ReadingAnchor anchor) async {
     try {
       final db = await database;
       return await db.update(
@@ -450,6 +459,151 @@ class NovelRepository extends BaseRepository
     );
     await addToBookshelf(novel);
     return novel;
+  }
+
+  /// 单事务删除小说、绑定文字游戏/会话与整片番外森林。
+  @override
+  Future<void> removeNovelCascade(
+    String storedUrl,
+    List<({int id, int sessionId})> expectedGames,
+  ) {
+    return guard('novel.removeNovelCascade', () async {
+      final db = await database;
+      await db.transaction((txn) async {
+        final novelRows = await txn.query(
+          'bookshelf',
+          columns: ['id'],
+          where: 'url = ? AND isSideStory = 0',
+          whereArgs: [storedUrl],
+          limit: 1,
+        );
+        if (novelRows.isEmpty) {
+          throw StateError('小说已不在书架中，请刷新后重试');
+        }
+        final novelId = novelRows.single['id'] as int;
+
+        final boundRows = await txn.query(
+          'text_games',
+          columns: ['id', 'chatSessionId'],
+          where: 'sourceNovelId = ?',
+          whereArgs: [novelId],
+        );
+        final expected = expectedGames.toSet();
+        for (final row in boundRows) {
+          final identity = (
+            id: row['id'] as int,
+            sessionId: row['chatSessionId'] as int,
+          );
+          if (!expected.contains(identity)) {
+            throw StateError('文字游戏绑定关系已变化，请重试');
+          }
+        }
+
+        for (final row in boundRows) {
+          await txn.delete(
+            'chat_sessions',
+            where: 'id = ?',
+            whereArgs: [row['chatSessionId']],
+          );
+          await txn.delete(
+            'text_games',
+            where: 'id = ?',
+            whereArgs: [row['id']],
+          );
+        }
+
+        await _deleteSideStoryForest(txn, storedUrl);
+
+        final removed = await txn.delete(
+          'bookshelf',
+          where: 'url = ? AND isSideStory = 0',
+          whereArgs: [storedUrl],
+        );
+        if (removed == 0) {
+          throw StateError('小说移除失败，请重试');
+        }
+      });
+      LoggerService.instance.i(
+        '事务删除小说及关联数据: url=$storedUrl',
+        category: LogCategory.database,
+        tags: ['novel', 'remove_cascade', 'success'],
+      );
+    });
+  }
+
+  Future<void> _deleteSideStoryForest(
+    DatabaseExecutor txn,
+    String anchorNovelUrl,
+  ) async {
+    final initialChildren = await txn.query(
+      'bookshelf',
+      columns: ['url'],
+      where: 'isSideStory = 1 AND anchorNovelUrl = ?',
+      whereArgs: [anchorNovelUrl],
+    );
+    final pending = <String>[
+      for (final child in initialChildren) child['url'] as String,
+    ];
+    final visited = <String>{anchorNovelUrl};
+    while (pending.isNotEmpty) {
+      final sideStoryUrl = pending.removeLast();
+      if (!visited.add(sideStoryUrl)) continue;
+      final children = await txn.query(
+        'bookshelf',
+        columns: ['url'],
+        where: 'isSideStory = 1 AND anchorNovelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      for (final child in children) {
+        final url = child['url'] as String;
+        if (!visited.contains(url)) pending.add(url);
+      }
+
+      final chapterRows = await txn.query(
+        'novel_chapters',
+        columns: ['chapterUrl'],
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      for (final chapter in chapterRows) {
+        final chapterUrl = chapter['chapterUrl'] as String;
+        await txn.delete(
+          'paragraph_annotations',
+          where: 'chapterUrl = ?',
+          whereArgs: [chapterUrl],
+        );
+        await txn.delete(
+          'chapter_versions',
+          where: 'chapterUrl = ?',
+          whereArgs: [chapterUrl],
+        );
+      }
+      await txn.delete(
+        'chapter_cache',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'reader_marks',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'reader_bookmarks',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'bookshelf',
+        where: 'url = ? AND isSideStory = 1',
+        whereArgs: [sideStoryUrl],
+      );
+      await txn.delete(
+        'novel_chapters',
+        where: 'novelUrl = ?',
+        whereArgs: [sideStoryUrl],
+      );
+    }
   }
 
   // ========== ID-based 查询方法（Agent 工具用） ==========

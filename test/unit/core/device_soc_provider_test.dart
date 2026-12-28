@@ -56,7 +56,6 @@ void main() {
           reason: 'SoC 必须来自原生 socInfo 通道，不能只读 device_info');
       expect(info.socModel, 'SM8750');
       expect(info.npuSuffix, '8gen2');
-      expect(info.hasNpu, isTrue);
     });
 
     test('SM8450 映射 8gen1，未登记的 SM 开头型号回退 min', () async {
@@ -77,7 +76,6 @@ void main() {
 
       expect(info.socModel, 'MT6989');
       expect(info.npuSuffix, isNull);
-      expect(info.hasNpu, isFalse);
     });
   });
 
@@ -89,7 +87,6 @@ void main() {
 
       expect(info.socModel, isNull);
       expect(info.npuSuffix, isNull);
-      expect(info.hasNpu, isFalse);
     });
 
     test('socModel 为空串/空白串视同未探测到', () async {

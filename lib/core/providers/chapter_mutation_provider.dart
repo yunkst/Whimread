@@ -49,11 +49,21 @@ class ChapterMutation extends _$ChapterMutation {
     String content, {
     required String novelUrl,
     String source = 'edit',
-  }) =>
-      _wrap(
-        () => _writer.updateChapterContent(chapterUrl, content, source: source),
-        novelUrl,
-      );
+  }) async {
+    final result = await _wrap(
+      () => _writer.updateChapterContent(chapterUrl, content, source: source),
+      novelUrl,
+    );
+    final previous =
+        ref.read(chapterContentRevisionProvider(chapterUrl))?.revision ?? 0;
+    ref.read(chapterContentRevisionProvider(chapterUrl).notifier).publish(
+          ChapterContentRevisionState(
+            revision: previous + 1,
+            content: content,
+          ),
+        );
+    return result;
+  }
 
   /// 缓存单个章节正文到 `chapter_cache` 表（阅读页下载章节后首次缓存）。
   ///
@@ -100,8 +110,7 @@ class ChapterMutation extends _$ChapterMutation {
   /// 单事务内 delete 两表 + 重排剩余章节 chapterIndex 为 0..N-1。
   /// 修原 executor「delete + getCachedNovelChapters + cacheNovelChapters(remaining)」
   /// 三步非原子的缺陷。
-  Future<void> deleteChapter(String novelUrl, String chapterUrl) =>
-      _wrap(
+  Future<void> deleteChapter(String novelUrl, String chapterUrl) => _wrap(
         () => _writer.deleteChapterAndReindex(novelUrl, chapterUrl),
         novelUrl,
       );
@@ -109,7 +118,8 @@ class ChapterMutation extends _$ChapterMutation {
   /// 批量缓存章节列表（headless WebView 拉取后 / 首次添加小说）。
   ///
   /// 用于 `chapter_loader.refreshFromBackend` 和 `webview_add_novel_button` 的
-  /// 章节列表持久化场景。
+  /// 章节列表持久化场景。以本次抓取的目录为准：本次未返回的站点章节目录项
+  /// 被移除（用户插入章节保留），语义见 `ChapterRepository.cacheNovelChapters`。
   Future<void> cacheNovelChapters(
     String novelUrl,
     List<Chapter> chapters,

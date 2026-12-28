@@ -136,6 +136,41 @@ void main() {
   });
 
   group('retryToolCall 拒绝路径', () {
+    test('非幂等破坏性工具禁止直接重试', () async {
+      final repo = container.read(chatSessionRepositoryProvider);
+      final sid = await repo.createSession(
+          ChatSession(scenarioId: ScenarioIds.writing, title: 'delete'));
+      await repo.appendMessage(ChatMessageRecord.fromAgentMessage(
+          sid, 0, ChatMessage(role: 'user', content: '删除')));
+      await repo.appendMessage(ChatMessageRecord.fromAgentMessage(
+          sid,
+          1,
+          ChatMessage(
+            role: 'assistant',
+            toolCalls: [
+              ToolCall(
+                  id: 'delete-1', name: 'delete_chapter', arguments: {'id': 1})
+            ],
+          )));
+      await repo.appendMessage(ChatMessageRecord.fromAgentMessage(
+          sid,
+          2,
+          ChatMessage(
+              role: 'tool',
+              content: '{"error":"failed"}',
+              toolCallId: 'delete-1')));
+      final session = container
+          .read(scenarioSessionsProvider.notifier)
+          .get(ScenarioIds.writing);
+      await session.adoptSession(sid);
+      await session.hydrateIfNeeded();
+
+      await session.retryToolCall('delete-1');
+      expect(session.state.error, contains('非幂等'));
+      final tool = session.agentMessages.last;
+      expect(tool.content, '{"error":"failed"}');
+    });
+
     test('无 sessionId 时拒绝并设置 error 提示', () async {
       final session = container
           .read(scenarioSessionsProvider.notifier)

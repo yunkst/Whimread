@@ -65,13 +65,22 @@ void main() {
   });
 
   test('同段不同选区 / 同选区不同类型 = 两条独立标注', () async {
-    await repo.upsert(mark(3, selStart: 10, selEnd: 20,
-        selectedText: '刀背上有七道缺口', kind: ReaderMarkKind.highlight));
-    await repo.upsert(mark(3, selStart: 10, selEnd: 20,
-        selectedText: '刀背上有七道缺口', kind: ReaderMarkKind.note,
+    await repo.upsert(mark(3,
+        selStart: 10,
+        selEnd: 20,
+        selectedText: '刀背上有七道缺口',
+        kind: ReaderMarkKind.highlight));
+    await repo.upsert(mark(3,
+        selStart: 10,
+        selEnd: 20,
+        selectedText: '刀背上有七道缺口',
+        kind: ReaderMarkKind.note,
         note: '这句是线索'));
-    await repo.upsert(mark(3, selStart: 30, selEnd: 40,
-        selectedText: '另一句', kind: ReaderMarkKind.highlight));
+    await repo.upsert(mark(3,
+        selStart: 30,
+        selEnd: 40,
+        selectedText: '另一句',
+        kind: ReaderMarkKind.highlight));
 
     final list = await repo.getForChapter(chapterUrl);
     expect(list, hasLength(3));
@@ -79,8 +88,8 @@ void main() {
 
   test('getForNovel 跨章查询按章序号、段落序号排序', () async {
     await repo.upsert(mark(1, chapter: 'ch-b')); // 章序号默认 0
-    await repo.upsert(mark(0, chapter: 'ch-a', selStart: 0, selEnd: 5,
-        selectedText: 'x'));
+    await repo.upsert(
+        mark(0, chapter: 'ch-a', selStart: 0, selEnd: 5, selectedText: 'x'));
     // 重新 upsert 同一条携带章序号 2（同键更新语义）
     final now = DateTime.now().millisecondsSinceEpoch;
     await repo.upsert(ReaderMark(
@@ -110,8 +119,23 @@ void main() {
     await repo.updateNote(id, '改后的想法');
     final after = await repo.getForChapter(chapterUrl);
     expect(after.first.note, '改后的想法');
-    expect(after.first.updatedAt,
-        greaterThanOrEqualTo(before.first.updatedAt));
+    expect(after.first.updatedAt, greaterThanOrEqualTo(before.first.updatedAt));
+  });
+
+  test('条件删除只消费启动快照，保留新增与已修改标注', () async {
+    final first = await repo.upsert(mark(1, note: '原始想法'));
+    final second = await repo.upsert(mark(2));
+    final snapshot = await repo.getForChapter(chapterUrl);
+
+    await repo.updateNote(first, '改写期间用户补充的新想法');
+    await repo.upsert(mark(3, note: '改写期间新增'));
+
+    final deleted = await repo.deleteSnapshotForChapter(chapterUrl, snapshot);
+    expect(deleted, 1, reason: '只有 id 与 updatedAt 都未变的第二条被消费');
+    final remaining = await repo.getForChapter(chapterUrl);
+    expect(remaining.map((m) => m.paragraphIndex).toList(), [1, 3]);
+    expect(remaining.first.note, '改写期间用户补充的新想法');
+    expect(remaining.any((m) => m.id == second), isFalse);
   });
 
   test('delete / deleteByChapter / deleteByNovel', () async {

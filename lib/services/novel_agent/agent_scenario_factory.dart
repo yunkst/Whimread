@@ -48,10 +48,10 @@ class AgentScenarioFactory {
       case ScenarioIds.textGame:
         final gameId = context.textGameId;
         if (gameId == null) {
-          throw ArgumentError(
-              'text_game 场景需要 AgentScenarioContext.textGameId');
+          throw ArgumentError('text_game 场景需要 AgentScenarioContext.textGameId');
         }
-        final game = await _ref.read(textGameRepositoryProvider).getById(gameId);
+        final game =
+            await _ref.read(textGameRepositoryProvider).getById(gameId);
         if (game == null) {
           throw StateError('文字游戏不存在: id=$gameId');
         }
@@ -79,6 +79,10 @@ class AgentScenarioFactory {
           // Headless 模式：从池获取 controller（排他占用）
           final pool = _ref.read(headlessWebViewPoolProvider);
           final controller = await pool.acquire();
+          if (context.cancellationToken?.isCancelled == true) {
+            pool.release();
+            throw const AgentRunCancelledException();
+          }
           WebViewExtractScenario? scenario;
           try {
             scenario = WebViewExtractScenario.headless(

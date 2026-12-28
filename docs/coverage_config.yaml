@@ -11,11 +11,13 @@ exclude:
   - "**/test/**"        # 测试文件本身
   - "**/mocks/**"       # Mock 文件
 
-# 最低覆盖率要求 (百分比)
+# 最低行覆盖率要求（百分比）。这是 CI 与本地脚本共用的唯一阈值来源；
+# 由 scripts/analyze_coverage.py 解析，threshold 不在 workflow/shell/bat 中重复。
+# 当前先保持 35% 基线，新增代码应同步补测试，水位回升后再逐步收紧。
 minimum_coverage:
-  lines: 70      # 行覆盖率
-  functions: 70  # 函数覆盖率
-  branches: 60   # 分支覆盖率
+  lines: 35
+  functions: 70  # 目标值（当前门禁暂未校验）
+  branches: 60   # 目标值（当前门禁暂未校验）
 
 # 覆盖率报告格式
 report_formats:

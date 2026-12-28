@@ -80,15 +80,24 @@ class _WebViewImportBookshelfFabState
   }
 
   Future<void> _onTap() async {
-    final currentUrl = ref.read(webviewCurrentUrlProvider);
-    if (currentUrl.isEmpty) {
-      _toast('无法获取当前页面链接', isError: true);
-      return;
-    }
     final controller = ref.read(webviewControllerProvider);
     if (controller == null) {
       _toast('浏览器未就绪', isError: true);
       return;
+    }
+    // 以页面真实地址为准：前端路由跳转不触发 onLoadStart/onLoadStop，
+    // 地址栏跟踪状态可能停在上一页，{{URL}} 的相对链接解析会跟着错。
+    final currentUrl = await WebViewJsExecutor.resolvePageUrl(
+      controller,
+      fallback: ref.read(webviewCurrentUrlProvider),
+    );
+    if (!mounted) return;
+    if (currentUrl == null) {
+      _toast('无法获取当前页面链接', isError: true);
+      return;
+    }
+    if (currentUrl != ref.read(webviewCurrentUrlProvider)) {
+      ref.read(webviewCurrentUrlProvider.notifier).state = currentUrl;
     }
     final domain = ref.read(webviewCurrentDomainProvider);
     if (domain == null) {
@@ -108,7 +117,8 @@ class _WebViewImportBookshelfFabState
     List<SiteBookshelfEntry>? entries;
     String? errorLabel;
     try {
-      entries = await _runBookshelfJs(controller, script.bookshelfJs, currentUrl);
+      entries =
+          await _runBookshelfJs(controller, script.bookshelfJs, currentUrl);
       if (entries == null) {
         errorLabel = '脚本执行失败或结果为空';
       }
@@ -170,8 +180,8 @@ class _WebViewImportBookshelfFabState
       );
       return null;
     }
-    final pipeline =
-        await WebViewJsExecutor.runExtractScript(controller, scriptTemplate, pageUrl);
+    final pipeline = await WebViewJsExecutor.runExtractScript(
+        controller, scriptTemplate, pageUrl);
     if (pipeline.error != null || pipeline.nullResult) {
       LoggerService.instance.w(
         'FAB导入书架: JS执行错误 ${pipeline.error}',
@@ -202,8 +212,7 @@ class SiteBookshelfSheet extends ConsumerStatefulWidget {
   final List<SiteBookshelfEntry> entries;
 
   @override
-  ConsumerState<SiteBookshelfSheet> createState() =>
-      _SiteBookshelfSheetState();
+  ConsumerState<SiteBookshelfSheet> createState() => _SiteBookshelfSheetState();
 }
 
 class _SiteBookshelfSheetState extends ConsumerState<SiteBookshelfSheet> {
@@ -259,9 +268,8 @@ class _SiteBookshelfSheetState extends ConsumerState<SiteBookshelfSheet> {
                 ),
                 const Spacer(),
                 FilledButton.icon(
-                  onPressed: _importing || _selected.isEmpty
-                      ? null
-                      : _importSelected,
+                  onPressed:
+                      _importing || _selected.isEmpty ? null : _importSelected,
                   icon: _importing
                       ? const SizedBox(
                           width: 14,
@@ -318,9 +326,8 @@ class _SiteBookshelfSheetState extends ConsumerState<SiteBookshelfSheet> {
                   secondary: IconButton(
                     tooltip: '在浏览器中打开',
                     icon: const Icon(Icons.open_in_browser, size: 18),
-                    onPressed: _importing
-                        ? null
-                        : () => _openInBrowser(entry.url),
+                    onPressed:
+                        _importing ? null : () => _openInBrowser(entry.url),
                   ),
                 );
               },
@@ -386,8 +393,7 @@ class _SiteBookshelfSheetState extends ConsumerState<SiteBookshelfSheet> {
     for (final entry in selectedEntries) {
       if (!mounted) break;
       try {
-        final result =
-            await chapterListService.fetchChapterList(entry.url);
+        final result = await chapterListService.fetchChapterList(entry.url);
         if (!result.isSuccess) {
           failed++;
           LoggerService.instance.w(

@@ -22,10 +22,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/providers/database_providers.dart';
-import '../core/providers/reader_edit_mode_provider.dart';
 import '../core/providers/reader_state_providers.dart';
 import '../models/chapter.dart';
 import '../models/reading_anchor.dart';
@@ -55,8 +52,13 @@ enum ReaderConcatDirection { none, next, prev }
 /// 无限滚动拼接 + 块几何缓存/回收 + 阅读锚点采样恢复
 class ReaderConcatController {
   // ========== 注入依赖 ==========
-  final WidgetRef _ref;
   final ReaderScrollController _scrollController;
+
+  /// 是否处于编辑模式（编辑态不采样/不写阅读锚点）。
+  final bool Function() _isEditMode;
+
+  /// 锚点写入回调（阅读页负责串行队列与仓储访问）。
+  final Future<void> Function(ReadingAnchor anchor) _writeAnchor;
 
   /// 阅读页挂载判断（对应原 State.mounted）
   final bool Function() _isMounted;
@@ -69,9 +71,6 @@ class ReaderConcatController {
 
   /// 章节列表实时读取（= ReaderScreen.widget.chapters）
   final List<Chapter> Function() _chapters;
-
-  /// 小说 URL 实时读取（锚点落库使用）
-  final String Function() _novelUrl;
 
   /// 加载拼接章节内容（缓存优先，未命中走 HeadlessWebView；阅读页负责
   /// 抓取期间暂停/恢复预加载）
@@ -88,24 +87,24 @@ class ReaderConcatController {
   final double Function(ReaderChapterBlock block) _measureBlockHeight;
 
   ReaderConcatController({
-    required WidgetRef ref,
     required ReaderScrollController scrollController,
+    required bool Function() isEditMode,
+    required Future<void> Function(ReadingAnchor anchor) writeAnchor,
     required bool Function() isMounted,
     required void Function(VoidCallback fn) setState,
     required Chapter Function() currentChapter,
     required List<Chapter> Function() chapters,
-    required String Function() novelUrl,
     required Future<String> Function(Chapter chapter) loadBlockContent,
     required void Function(Chapter chapter) onCurrentChapterDetected,
     required VoidCallback onAppendApplied,
     required double Function(ReaderChapterBlock block) measureBlockHeight,
-  })  : _ref = ref,
-        _scrollController = scrollController,
+  })  : _scrollController = scrollController,
+        _isEditMode = isEditMode,
+        _writeAnchor = writeAnchor,
         _isMounted = isMounted,
         _setState = setState,
         _currentChapter = currentChapter,
         _chapters = chapters,
-        _novelUrl = novelUrl,
         _loadBlockContent = loadBlockContent,
         _onCurrentChapterDetected = onCurrentChapterDetected,
         _onAppendApplied = onAppendApplied,
@@ -169,11 +168,13 @@ class ReaderConcatController {
   /// 章节块保留窗口：当前章前后各保留多少章，超出即回收正文内存
   static const int _keepBlocksPerSide = 3;
 
-  /// 正文 ListView 的顶部 padding（回收补偿量 = 顶部 padding + Σ块高）
+  /// 正文 ListView 的顶部 padding（回收补偿量 = 顶部 padding + Σ块高）。
+  /// 页边距只影响水平内容宽，垂直方向保持 16px。
   static const double _contentTopPadding = 16.0;
 
-  /// 字体变化检测（变更即清空块高缓存）
-  double? _lastSeenFontSize;
+  /// 完整排版键（字号/行距/字距/页边距/字体/对齐/字重/缩进等）。
+  /// 变化即清空块高、起点偏移与段落实测几何。
+  String? _lastSeenLayoutKey;
 
   // ========== 章内阅读位置锚点（自 _ReaderScreenState 迁入） ==========
   /// 最近一次采样到的锚点（滚动时持续更新，退出阅读页时兜底落库）
@@ -259,7 +260,7 @@ class ReaderConcatController {
             ScrollDirection.forward) {
       _upwardScrollIntent = true;
     }
-    if (_ref.read(readerEditModeProvider)) return;
+    if (_isEditMode()) return;
     final detected = _detectCurrentChapterByViewport();
     if (detected != null) {
       _onCurrentChapterDetected(detected);
@@ -307,18 +308,32 @@ class ReaderConcatController {
   /// 重试入口点击后先清失败标记（配合阅读页 setState 触发重建）
   void clearNextConcatFailure() => _nextConcatFailed = false;
 
-  /// 字体大小变化 → 全部内容重新排版，块高与起点偏移缓存整体失效。
+  /// 完整排版键变化 → 全部内容重新排版，块高、起点偏移与段落实测几何失效。
   ///
-  /// ⚠️ 必须在阅读页 build 内调用（内部维护「上次见过的字号」，
+  /// ⚠️ 必须在阅读页 build 内调用（内部维护「上次见过的排版键」，
   /// 按需清缓存；幂等，可每帧调用）。
-  void invalidateGeometryForFontSize(double fontSize) {
-    if (_lastSeenFontSize != null && _lastSeenFontSize != fontSize) {
+  void invalidateGeometryForLayout(String layoutKey) {
+    if (_lastSeenLayoutKey != null && _lastSeenLayoutKey != layoutKey) {
       _knownBlockHeights.clear();
       _blockStartOffsets.clear();
       _geometry.invalidateAll();
     }
-    _lastSeenFontSize = fontSize;
+    _lastSeenLayoutKey = layoutKey;
   }
+
+  /// 测试观测口：确认排版键变化后块高缓存已清空。
+  @visibleForTesting
+  int get cachedBlockHeightCount => _knownBlockHeights.length;
+
+  /// 测试观测口：确认排版键变化后章节起点偏移缓存已清空。
+  @visibleForTesting
+  int get cachedBlockStartOffsetCount => _blockStartOffsets.length;
+
+  /// 测试观测口：确认排版键变化后段落实测几何已失效。
+  @visibleForTesting
+  bool get hasFullyMeasuredChapter => _geometry.shapes.any(
+        (shape) => _geometry.isChapterFullyMeasured(shape.chapterUrl),
+      );
 
   /// 把全局内容状态同步进章节块：
   /// - 导航重置后的首章装载（块缺失 → 建块）
@@ -715,9 +730,7 @@ class ReaderConcatController {
   /// 立即落库指定锚点（滚动节流写入与退出兜底共用）
   Future<void> writeReadingAnchor(ReadingAnchor anchor) async {
     try {
-      await _ref
-          .read(novelRepositoryProvider)
-          .updateLastReadAnchor(_novelUrl(), anchor);
+      await _writeAnchor(anchor);
     } catch (e, stackTrace) {
       LoggerService.instance.w(
         '章内阅读位置锚点写入失败: $e',
@@ -732,7 +745,7 @@ class ReaderConcatController {
   ReadingAnchor? _captureReadingAnchor() {
     if (_blocks.isEmpty) return null;
     if (!_scrollController.hasClients) return null;
-    if (_ref.read(readerEditModeProvider)) return null;
+    if (_isEditMode()) return null;
     final items = _sampleListItems();
     if (items.isEmpty) return null;
     final topItem =

@@ -33,6 +33,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:novel_app/core/database/database_connection.dart';
 import 'package:novel_app/core/interfaces/repositories/i_novel_repository.dart';
 import 'package:novel_app/core/providers/bookshelf_providers.dart';
@@ -44,6 +45,7 @@ import 'package:novel_app/models/chapter.dart';
 import 'package:novel_app/models/novel.dart';
 import 'package:novel_app/repositories/novel_repository.dart';
 import 'package:novel_app/screens/bookshelf_screen.dart';
+import 'package:novel_app/services/logger_service.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../helpers/in_memory_db.dart';
@@ -56,12 +58,6 @@ class _RouteSpy extends NavigatorObserver {
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     pushed.add(route);
   }
-}
-
-/// 测试用当前书架 Notifier：不走 SharedPreferences 持久化，仅持有内存状态
-class _FakeCurrentBookshelf extends CurrentBookshelf {
-  @override
-  Bookshelf build() => Bookshelf.systemShelves.first;
 }
 
 /// 屏幕交互测试用的仓储桩：只回答 getLastReadChapter（同步完成的 Future，
@@ -105,10 +101,13 @@ void main() {
   late Database db;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    LoggerService.resetForTesting();
     db = await setupInMemoryDb();
   });
 
   tearDown(() async {
+    LoggerService.resetForTesting();
     await db.close();
     await DatabaseConnection.resetInstance();
   });
@@ -200,14 +199,15 @@ void main() {
       // WidgetTester 生命周期自动重置，不污染其它测试。
       tester.view.physicalSize = const Size(400, 1200);
       tester.view.devicePixelRatio = 1.0;
-      final shelves = <Bookshelf>[Bookshelf.systemShelves[0]];
+      const shelves = <Bookshelf>[
+        Bookshelf(kind: BookshelfKind.all, name: '全部'),
+      ];
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             // 屏幕决策测试用桩仓储：FakeAsync 区驱动不了 sqflite_ffi 真实 I/O
             novelRepositoryProvider
                 .overrideWithValue(_StubNovelRepository(repositoryReturns)),
-            currentBookshelfProvider.overrideWith(_FakeCurrentBookshelf.new),
             // 续读卡数据直接钉桩（provider 链依赖 getLastReadTimes 等桩外
             // 方法，本组关注 hero 可见性与点击决策，不关注装配过程）
             continueReadingInfoProvider.overrideWith((ref) async => heroInfo),
@@ -270,6 +270,8 @@ void main() {
       // _continueReading 是 async：等仓储 Future 微任务与 toast 回调完成
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      // ChapterLoader 的日志使用 1 秒防抖持久化，排空 FakeAsync 定时器。
+      await tester.pump(const Duration(seconds: 1));
 
       // 桩仓储无章节列表能力 → catch 拦下（toast 为「打开章节失败」），
       // 但导航必须被拦住：不得静默进入阅读器

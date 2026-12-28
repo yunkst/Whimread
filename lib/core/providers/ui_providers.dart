@@ -15,6 +15,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../services/backup_service.dart';
 import '../../services/logger_service.dart';
 import '../navigation/home_tab.dart';
+import 'database_providers.dart';
 
 part 'ui_providers.g.dart';
 
@@ -45,7 +46,11 @@ final applicationRestartProvider =
     Provider<ApplicationRestartCallback>((ref) => restartApplicationUi);
 
 /// 备份服务 Provider，供设置页注入 fake/ mock。
-final backupServiceProvider = Provider<BackupService>((ref) => BackupService());
+final backupServiceProvider = Provider<BackupService>((ref) {
+  return BackupService(
+    providerKeyStore: ref.read(llmProviderKeyStoreProvider),
+  );
+});
 
 // ==================== Home Tab Switcher ====================
 

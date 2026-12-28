@@ -12,12 +12,11 @@ import '../services/media/media_proxy.dart';
 import '../services/media/media_types.dart';
 import '../utils/error_helper.dart';
 import '../utils/shelf_filter.dart';
+import '../controllers/bookshelf_view_cache.dart';
+import '../widgets/bookshelf/bookshelf_content.dart';
 import '../widgets/bookshelf/bookshelf_long_press_menu.dart';
 import '../widgets/bookshelf/bookshelf_status_view.dart';
 import '../widgets/bookshelf/bookshelf_toolbar.dart';
-import '../widgets/bookshelf/continue_reading_card.dart';
-import '../widgets/bookshelf/shelf_grid_card.dart';
-import '../widgets/bookshelf/shelf_list_row.dart';
 import '../widgets/common/common_widgets.dart';
 import '../screens/book_page_screen.dart';
 import '../screens/reader_screen.dart';
@@ -54,17 +53,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
   ShelfFilter _filter = ShelfFilter.defaultFilter;
   ShelfSort _sort = ShelfSort.recent;
   bool _gridView = true;
-
-  // 派生缓存：仅数据源、筛选条件或已提交的搜索词变化时重算。
-  List<Novel> _derivedNovels = const [];
-  List<Bookshelf> _derivedShelves = const [];
-  Map<String, int> _derivedTotals = const {};
-  Map<String, int> _derivedLastReadTimes = const {};
-  String _derivedQuery = '';
-  ShelfFilter _derivedFilter = ShelfFilter.defaultFilter;
-  ShelfSort _derivedSort = ShelfSort.recent;
-  bool _hasDerivedView = false;
-  late ShelfViewData _viewData;
+  final BookshelfViewCache _viewCache = BookshelfViewCache();
 
   @override
   void dispose() {
@@ -95,39 +84,14 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
     required Map<String, int> totals,
     required Map<String, int> lastReadTimes,
   }) {
-    final filter = _searchActive ? const ShelfFilter.all() : _filter;
-    if (_hasDerivedView &&
-        identical(novels, _derivedNovels) &&
-        identical(shelves, _derivedShelves) &&
-        mapEquals(totals, _derivedTotals) &&
-        mapEquals(lastReadTimes, _derivedLastReadTimes) &&
-        _derivedQuery == _searchText &&
-        _derivedFilter == filter &&
-        _derivedSort == _sort) {
-      return _viewData;
-    }
-    _derivedNovels = novels;
-    _derivedShelves = shelves;
-    _derivedTotals = totals;
-    _derivedLastReadTimes = lastReadTimes;
-    _derivedQuery = _searchText;
-    _derivedFilter = filter;
-    _derivedSort = _sort;
-    _hasDerivedView = true;
-    final siteShelves = shelves.where((s) => s.isSiteShelf);
-    return _viewData = deriveShelfView(
+    return _viewCache.sync(
       novels: novels,
-      filter: filter,
+      shelves: shelves,
+      totals: totals,
+      lastReadTimes: lastReadTimes,
+      filter: _searchActive ? const ShelfFilter.all() : _filter,
       sort: _sort,
       query: _searchText,
-      lastReadTimes: lastReadTimes,
-      totals: totals,
-      countedFilters: [
-        const ShelfFilter.original(),
-        const ShelfFilter.reading(),
-        const ShelfFilter.finished(),
-        for (final shelf in siteShelves) ShelfFilter.site(shelf.domain),
-      ],
     );
   }
 
@@ -175,7 +139,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
       confirmText: '移出书架',
     );
 
-    if (confirmed == true) {
+    if (confirmed == true && mounted) {
       try {
         // 统一走完整级联路径（取消进行中游戏会话 → 删绑定游戏 → 删番外树
         // → 移除小说行），书架页与作品页共用，避免两条路径行为不一致。
@@ -206,7 +170,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
       originalTitle: novel.title,
       onConfirm: (newTitle) async {
         try {
-          // 写路径经 BookshelfMutationNotifier，自动 invalidate bookshelfNovelsProvider
+          // 写路径经 BookshelfMutationNotifier，自动刷新书架查询 family
           await ref
               .read(bookshelfMutationProvider.notifier)
               .updateTitle(novel.url, newTitle);
@@ -256,11 +220,13 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
       return;
     }
     if (bytes == null) return; // 用户取消
+    if (!mounted) return;
 
     try {
       final mediaId =
           await ref.read(mediaProxyProvider).upload(bytes, MediaKind.image);
-      // 写路径经 BookshelfMutationNotifier，自动 invalidate bookshelfNovelsProvider
+      if (!mounted) return;
+      // 写路径经 BookshelfMutationNotifier，自动刷新书架查询 family
       await ref
           .read(bookshelfMutationProvider.notifier)
           .updateCoverMediaId(novel.url, mediaId);
@@ -293,7 +259,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
   /// 用 url 定位（书架页 Novel 不含 id，避免 novelId==null 静默失败）。
   Future<void> _removeNovelCover(Novel novel) async {
     try {
-      // 写路径经 BookshelfMutationNotifier，自动 invalidate bookshelfNovelsProvider
+      // 写路径经 BookshelfMutationNotifier，自动刷新书架查询 family
       await ref
           .read(bookshelfMutationProvider.notifier)
           .removeCoverMediaId(novel.url);
@@ -324,6 +290,7 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
       final novelRepository = ref.read(novelRepositoryProvider);
       final lastChapterIndex =
           await novelRepository.getLastReadChapter(novel.url);
+      if (!mounted) return;
 
       // 使用 ChapterLoader 加载章节列表
       final chapterLoader = ref.read(chapterLoaderProvider);
@@ -439,9 +406,36 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
                   totals: _totalsMap(),
                   lastReadTimes: lastReadTimes,
                 );
-                return _searchActive
-                    ? _buildSearchBody(viewData)
-                    : _buildBody(viewData, shelves);
+                if (_searchActive) {
+                  return BookshelfSearchResults(
+                    viewData: viewData,
+                    searchText: _searchText,
+                    searchBar: _buildSearchBar(),
+                    sourceLabel: bookshelfSourceLabel,
+                    onTapNovel: (novel) => _continueReading(novel),
+                    onMenu: _showBookshelfMenu,
+                    onOpenBookPage: (novel) => _openBookPage(novel),
+                  );
+                }
+                return BookshelfShelfBody(
+                  viewData: viewData,
+                  shelves: shelves,
+                  gridView: _gridView,
+                  filter: _filter,
+                  sort: _sort,
+                  searchText: _searchText,
+                  searchBar: _buildSearchBar(),
+                  onRefresh: _refreshShelf,
+                  onOpenCompanion: () => showCompanionPanel(context),
+                  onGridViewChanged: (grid) => setState(() => _gridView = grid),
+                  onActivateSearch: _activateSearch,
+                  onRefreshShelf: () => _showRefreshSheet(context),
+                  onFilterChanged: (filter) => setState(() => _filter = filter),
+                  onSortChanged: (sort) => setState(() => _sort = sort),
+                  onContinue: (novel) => _continueReading(novel),
+                  onMenu: _showBookshelfMenu,
+                  onOpenBookPage: (novel) => _openBookPage(novel),
+                );
               },
             ),
       ),
@@ -478,201 +472,11 @@ class _BookshelfScreenState extends ConsumerState<BookshelfScreen> {
     });
   }
 
-  /// 搜索态：搜索条 + 过滤结果列表
-  Widget _buildSearchBody(ShelfViewData viewData) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildSearchBar(),
-        Expanded(
-          child: viewData.visible.isEmpty
-              ? BookshelfEmptyView(
-                  title: '没有找到「$_searchText」',
-                  subtitle: '换个关键词，或去找书看看。',
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
-                  itemCount: viewData.visible.length,
-                  itemBuilder: (context, index) {
-                    final novel = viewData.visible[index];
-                    final total = viewData.totals[novel.url] ?? 0;
-                    return RepaintBoundary(
-                      child: ShelfListRow(
-                        novel: novel,
-                        totalChapters: total,
-                        sourceLabel: _sourceLabel(novel),
-                        onTap: () => _continueReading(novel),
-                        onMenu: () => _showBookshelfMenu(novel, total),
-                        onOpenBookPage: () => _openBookPage(novel),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  /// 常规态：页头 + 续读卡 + 筛选 chips + 双视图
-  Widget _buildBody(
-    ShelfViewData viewData,
-    List<Bookshelf> shelves,
-  ) {
-    final visible = viewData.visible;
-    final totals = viewData.totals;
-    final bool showHero =
-        _filter.kind == ShelfFilterKind.all && _searchText.isEmpty;
-    final siteShelves = shelves.where((s) => s.isSiteShelf).toList();
-
-    return RefreshIndicator(
-      onRefresh: () async {
-        ref.invalidate(shelfNovelsProvider);
-        ref.invalidate(shelfCacheStatsProvider);
-        ref.invalidate(onlineNovelsProvider);
-        ref.invalidate(shelfLastReadTimesProvider);
-        ref.invalidate(continueReadingInfoProvider);
-      },
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: BookshelfHeader(
-              viewData: viewData,
-              gridView: _gridView,
-              onOpenCompanion: () => showCompanionPanel(context),
-              onGridViewChanged: (grid) => setState(() => _gridView = grid),
-              onActivateSearch: _activateSearch,
-              onRefreshShelf: () => _showRefreshSheet(context),
-            ),
-          ),
-          // 搜索条（常驻入口：点搜索钮激活）
-          SliverToBoxAdapter(child: _buildSearchBar()),
-          // 续读卡（仅全部筛选 + 无搜索词）
-          if (showHero)
-            SliverToBoxAdapter(
-              child: ref.watch(continueReadingInfoProvider).when(
-                    loading: () => const SizedBox(height: 120),
-                    error: (_, __) => const SizedBox.shrink(),
-                    data: (info) => info == null
-                        ? const SizedBox(height: 8)
-                        : ContinueReadingCard(
-                            data: ContinueReadingCardData(
-                              novel: info.novel,
-                              chapterIndex: info.chapterIndex,
-                              chapterName:
-                                  _stripChapterPrefix(info.chapter.title),
-                              lastLine: info.lastLine,
-                              percent: info.percent,
-                              totalChapters: info.totalChapters,
-                            ),
-                            onRead: () => _continueReading(info.novel),
-                            onOpenBookPage: () => _openBookPage(info.novel),
-                          ),
-                  ),
-            ),
-          // 筛选 chips + 排序
-          SliverToBoxAdapter(
-            child: BookshelfFilterChips(
-              viewData: viewData,
-              filter: _filter,
-              sort: _sort,
-              siteShelves: siteShelves,
-              onFilterChanged: (filter) => setState(() => _filter = filter),
-              onSortChanged: (sort) => setState(() => _sort = sort),
-            ),
-          ),
-          // 书列
-          if (visible.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: BookshelfEmptyView(
-                title: _searchText.isEmpty ? '该筛选下暂无书目' : '没有找到「$_searchText」',
-                subtitle: '换个筛选，或去站点找找。',
-              ),
-            )
-          else if (_gridView)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 20,
-                  crossAxisSpacing: 14,
-                  // 固定宽高比会把文字区压扁（360dp 两行书名/大字体必溢出）；
-                  // 按列宽 + 系统字体缩放动态算卡片总高。
-                  mainAxisExtent: _shelfGridCardExtent(context),
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final novel = visible[index];
-                    return ShelfGridCard(
-                      key: ValueKey(novel.url),
-                      novel: novel,
-                      totalChapters: totals[novel.url] ?? 0,
-                      onTap: () => _continueReading(novel),
-                      onMenu: () =>
-                          _showBookshelfMenu(novel, totals[novel.url] ?? 0),
-                    );
-                  },
-                  childCount: visible.length,
-                ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 60),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final novel = visible[index];
-                    return RepaintBoundary(
-                      child: ShelfListRow(
-                        key: ValueKey(novel.url),
-                        novel: novel,
-                        totalChapters: totals[novel.url] ?? 0,
-                        sourceLabel: _sourceLabel(novel),
-                        onTap: () => _continueReading(novel),
-                        onMenu: () =>
-                            _showBookshelfMenu(novel, totals[novel.url] ?? 0),
-                        onOpenBookPage: () => _openBookPage(novel),
-                      ),
-                    );
-                  },
-                  childCount: visible.length,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 三列网格卡总高：封面 3:4 + 两行书名 + 作者 + 间距 + 进度条，
-  /// 随列宽与 textScaler 自适应（防窄屏/大字体溢出）。
-  double _shelfGridCardExtent(BuildContext context) {
-    final double screenW = MediaQuery.sizeOf(context).width;
-    const double horizontalPadding = 40.0;
-    const double crossSpacing = 14.0;
-    final double cardW = ((screenW - horizontalPadding - crossSpacing * 2) / 3)
-        .clamp(60.0, 200.0);
-    final double scale = MediaQuery.textScalerOf(context).scale(1.0);
-    final double titleH = 13.5 * 1.3 * 2 * scale;
-    final double authorH = 11.5 * 1.25 * scale;
-    return (cardW * 4 / 3 + 6 + titleH + 2 + authorH + 6 + 2 + 6)
-        .ceilToDouble();
-  }
-
-  String _sourceLabel(Novel novel) =>
-      novel.url.startsWith('custom://') ? '原创' : _hostOf(novel.url);
-
-  String _hostOf(String url) {
-    final uri = Uri.tryParse(url);
-    return (uri == null || uri.host.isEmpty) ? '站点' : uri.host;
-  }
-
-  /// 去掉章节标题的「第 N 章　」前缀（续读卡眉行；兼容中文数字章节）
-  static String _stripChapterPrefix(String title) {
-    return title
-        .replaceFirst(RegExp(r'^第\s*[0-9一二三四五六七八九十百千零两]+\s*[章回节]\s*'), '')
-        .trim();
+  Future<void> _refreshShelf() async {
+    ref.invalidate(shelfNovelsProvider);
+    ref.invalidate(shelfCacheStatsProvider);
+    ref.invalidate(onlineNovelsProvider);
+    ref.invalidate(shelfLastReadTimesProvider);
+    ref.invalidate(continueReadingInfoProvider);
   }
 }

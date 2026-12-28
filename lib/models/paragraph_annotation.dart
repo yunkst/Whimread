@@ -15,9 +15,6 @@ class ParagraphAnnotation {
   final int createdAt; // millisecondsSinceEpoch
   final int updatedAt; // millisecondsSinceEpoch
 
-  /// 段落预览的最大长度
-  static const int previewMaxLength = 80;
-
   ParagraphAnnotation({
     this.id,
     required this.novelUrl,
@@ -28,13 +25,6 @@ class ParagraphAnnotation {
     required this.createdAt,
     required this.updatedAt,
   });
-
-  /// 从段落原文截取预览文本
-  static String buildPreview(String paragraph) {
-    final trimmed = paragraph.trim();
-    if (trimmed.length <= previewMaxLength) return trimmed;
-    return '${trimmed.substring(0, previewMaxLength)}…';
-  }
 
   /// 格式化更新时间（如 9/12 14:30）
   String get formattedTime {

@@ -1,11 +1,11 @@
 /// 续读卡 provider 回归测试
 ///
 /// 回归背景（2026-12-23 3.4.0-preview.1）：`continueReadingInfo` 曾在
-/// `await getLastReadTimes()` 之后才 `ref.watch(bookshelfNovelsProvider)`。
-/// Riverpod 重算会清空旧依赖订阅；等待期间 autoDispose 的
-/// `bookshelfNovelsProvider` 失去监听被销毁，随后重建成 loading → 返回 null，
-/// 其完成又触发本 provider 重算，形成无限重启循环，书架续读卡在 120dp
-/// 占位与 8dp 空态之间交替，整页上下抖动。本测试断言 provider 只装配一次。
+/// `await getLastReadTimes()` 之后才 `ref.watch` 一个 autoDispose provider。
+/// Riverpod 重算会清空旧依赖订阅；等待期间该 provider 失去监听被销毁，
+/// 随后重建成 loading → 返回 null，其完成又触发本 provider 重算，形成无限
+/// 重启循环，书架续读卡在 120dp 占位与 8dp 空态之间交替，整页上下抖动。
+/// 本测试断言 provider 只装配一次。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

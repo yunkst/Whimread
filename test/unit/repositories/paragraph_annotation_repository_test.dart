@@ -42,7 +42,7 @@ void main() {
       novelUrl: novel,
       chapterUrl: chapter,
       paragraphIndex: paragraphIndex,
-      paragraphPreview: ParagraphAnnotation.buildPreview('这是第$paragraphIndex段原文'),
+      paragraphPreview: '这是第$paragraphIndex段原文',
       content: content,
       createdAt: now,
       updatedAt: now,
@@ -70,7 +70,8 @@ void main() {
 
   test('deleteByChapter 只清理指定章节', () async {
     await repo.upsert(annotation(0));
-    await repo.upsert(annotation(1, chapter: 'https://example.com/book/1/chapter/2'));
+    await repo
+        .upsert(annotation(1, chapter: 'https://example.com/book/1/chapter/2'));
 
     await repo.deleteByChapter(chapterUrl);
 
@@ -83,7 +84,8 @@ void main() {
 
   test('deleteByNovel 清理该小说所有章节的标注', () async {
     await repo.upsert(annotation(0));
-    await repo.upsert(annotation(1, chapter: 'https://example.com/book/1/chapter/2'));
+    await repo
+        .upsert(annotation(1, chapter: 'https://example.com/book/1/chapter/2'));
     await repo.upsert(annotation(
       0,
       chapter: 'https://example.com/book/2/chapter/1',
@@ -99,20 +101,16 @@ void main() {
     expect(await repo.getForChapter(chapterUrl), isEmpty);
   });
 
-  test('buildPreview 截断超长段落并加省略号', () async {
-    final long = '字' * (ParagraphAnnotation.previewMaxLength + 10);
-    final preview = ParagraphAnnotation.buildPreview(long);
-    expect(preview.length, ParagraphAnnotation.previewMaxLength + 1);
-    expect(preview.endsWith('…'), isTrue);
-  });
-
   test('ChapterRepository.deleteCachedChapters 只清正文缓存，保留个人标注', () async {
     await chapterRepo.cacheChapter(
         novelUrl, Chapter(title: '章节', url: chapterUrl), '正文');
-    await chapterRepo.cacheChapter(novelUrl,
-        Chapter(title: '章节2', url: 'https://example.com/book/1/chapter/2'), '正文');
+    await chapterRepo.cacheChapter(
+        novelUrl,
+        Chapter(title: '章节2', url: 'https://example.com/book/1/chapter/2'),
+        '正文');
     await repo.upsert(annotation(0));
-    await repo.upsert(annotation(0, chapter: 'https://example.com/book/1/chapter/2'));
+    await repo
+        .upsert(annotation(0, chapter: 'https://example.com/book/1/chapter/2'));
 
     await chapterRepo.deleteCachedChapters(novelUrl);
 
@@ -140,16 +138,16 @@ class _NoopVersionRepo implements IChapterVersionRepository {
 
   @override
   Future<int> deleteByChapter(String chapterUrl,
-        {DatabaseExecutor? executor}) async =>
+          {DatabaseExecutor? executor}) async =>
       0;
 
   @override
   Future<int> deleteVersionsByNovel(String novelUrl,
-        {DatabaseExecutor? executor}) async =>
+          {DatabaseExecutor? executor}) async =>
       0;
 
   @override
   Future<int> evictOldestVersions(String chapterUrl,
-      {int maxCount = 5, DatabaseExecutor? executor}) async =>
+          {int maxCount = 5, DatabaseExecutor? executor}) async =>
       0;
 }

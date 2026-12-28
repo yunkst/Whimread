@@ -62,10 +62,12 @@ class PreloadService {
 
   // 执行状态
   bool _isRunning = false;
+
   /// 唤醒请求：循环运行中收到再投递/恢复请求，循环退出后自动重投（消丢失唤醒）
   bool _wakePending = false; // 🔒 串行锁：确保同一时间只有一个处理循环
   bool _shouldStop = false; // 停止标志（用于测试清理）
   bool _isPaused = false; // 暂停标志（阅读器请求优先时设置）
+  int _pauseRequests = 0; // 多个阅读器/拼接请求的暂停引用计数
   int _totalProcessed = 0;
   int _totalFailed = 0;
 
@@ -506,6 +508,7 @@ class PreloadService {
     // 重置停止和暂停标志
     _shouldStop = false;
     _isPaused = false;
+    _pauseRequests = 0;
 
     LoggerService.instance.i(
       '预加载队列已清空',
@@ -514,36 +517,34 @@ class PreloadService {
     );
   }
 
-  /// 暂停预加载处理
+  /// 暂停预加载处理（引用计数）。
   ///
-  /// 当阅读器需要使用 WebView 时调用。即使当前没有任务正在处理，
-  /// 也会设置暂停标志，避免 [enqueueTasks] 内部启动新的处理循环。
-  /// 队列处理在 [resume] 被调用之前不会启动。
+  /// 每个阅读器/拼接请求都必须配对调用 [resume]；只有最后一个请求释放后
+  /// 才恢复队列，避免并发加载章节时先完成的请求误恢复 WebView 抢占。
   void pause() {
+    _pauseRequests++;
     if (!_isPaused) {
       _isPaused = true;
       LoggerService.instance.i(
-        'PreloadService: 预加载已暂停（阅读器请求优先）',
+        'PreloadService: 预加载已暂停（阅读器请求优先，引用计数=$_pauseRequests）',
         category: LogCategory.cache,
         tags: ['preload', 'pause'],
       );
     }
   }
 
-  /// 恢复预加载处理
-  ///
-  /// 阅读器加载章节完成后调用，重新启动队列处理。
+  /// 释放一个暂停请求；未暂停时调用为 no-op。
   void resume() {
-    if (_isPaused) {
-      _isPaused = false;
-      LoggerService.instance.i(
-        'PreloadService: 预加载已恢复',
-        category: LogCategory.cache,
-        tags: ['preload', 'resume'],
-      );
-      // 重新启动队列处理
-      _processQueue();
-    }
+    if (!_isPaused || _pauseRequests <= 0) return;
+    _pauseRequests--;
+    if (_pauseRequests > 0) return;
+    _isPaused = false;
+    LoggerService.instance.i(
+      'PreloadService: 预加载已恢复',
+      category: LogCategory.cache,
+      tags: ['preload', 'resume'],
+    );
+    _processQueue();
   }
 
   /// 是否已暂停

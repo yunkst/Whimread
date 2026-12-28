@@ -6,8 +6,8 @@ part of 'chapter_mutation_signal_provider.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$chapterMutationSignalHash() =>
-    r'5f8a169aac7f3f1f84ae0bb52e4cb60d30eb7a7c';
+String _$chapterContentRevisionHash() =>
+    r'f0f33fd36295ec90c50a16a3a25168c3c14c5e17';
 
 /// Copied from Dart SDK
 class _SystemHash {
@@ -29,6 +29,169 @@ class _SystemHash {
     return 0x1fffffff & (hash + ((0x00003fff & hash) << 15));
   }
 }
+
+abstract class _$ChapterContentRevision
+    extends BuildlessAutoDisposeNotifier<ChapterContentRevisionState?> {
+  late final String chapterUrl;
+
+  ChapterContentRevisionState? build(
+    String chapterUrl,
+  );
+}
+
+/// 按 chapterUrl 分桶的正文 revision 信号。
+///
+/// Copied from [ChapterContentRevision].
+@ProviderFor(ChapterContentRevision)
+const chapterContentRevisionProvider = ChapterContentRevisionFamily();
+
+/// 按 chapterUrl 分桶的正文 revision 信号。
+///
+/// Copied from [ChapterContentRevision].
+class ChapterContentRevisionFamily
+    extends Family<ChapterContentRevisionState?> {
+  /// 按 chapterUrl 分桶的正文 revision 信号。
+  ///
+  /// Copied from [ChapterContentRevision].
+  const ChapterContentRevisionFamily();
+
+  /// 按 chapterUrl 分桶的正文 revision 信号。
+  ///
+  /// Copied from [ChapterContentRevision].
+  ChapterContentRevisionProvider call(
+    String chapterUrl,
+  ) {
+    return ChapterContentRevisionProvider(
+      chapterUrl,
+    );
+  }
+
+  @override
+  ChapterContentRevisionProvider getProviderOverride(
+    covariant ChapterContentRevisionProvider provider,
+  ) {
+    return call(
+      provider.chapterUrl,
+    );
+  }
+
+  static const Iterable<ProviderOrFamily>? _dependencies = null;
+
+  @override
+  Iterable<ProviderOrFamily>? get dependencies => _dependencies;
+
+  static const Iterable<ProviderOrFamily>? _allTransitiveDependencies = null;
+
+  @override
+  Iterable<ProviderOrFamily>? get allTransitiveDependencies =>
+      _allTransitiveDependencies;
+
+  @override
+  String? get name => r'chapterContentRevisionProvider';
+}
+
+/// 按 chapterUrl 分桶的正文 revision 信号。
+///
+/// Copied from [ChapterContentRevision].
+class ChapterContentRevisionProvider extends AutoDisposeNotifierProviderImpl<
+    ChapterContentRevision, ChapterContentRevisionState?> {
+  /// 按 chapterUrl 分桶的正文 revision 信号。
+  ///
+  /// Copied from [ChapterContentRevision].
+  ChapterContentRevisionProvider(
+    String chapterUrl,
+  ) : this._internal(
+          () => ChapterContentRevision()..chapterUrl = chapterUrl,
+          from: chapterContentRevisionProvider,
+          name: r'chapterContentRevisionProvider',
+          debugGetCreateSourceHash:
+              const bool.fromEnvironment('dart.vm.product')
+                  ? null
+                  : _$chapterContentRevisionHash,
+          dependencies: ChapterContentRevisionFamily._dependencies,
+          allTransitiveDependencies:
+              ChapterContentRevisionFamily._allTransitiveDependencies,
+          chapterUrl: chapterUrl,
+        );
+
+  ChapterContentRevisionProvider._internal(
+    super._createNotifier, {
+    required super.name,
+    required super.dependencies,
+    required super.allTransitiveDependencies,
+    required super.debugGetCreateSourceHash,
+    required super.from,
+    required this.chapterUrl,
+  }) : super.internal();
+
+  final String chapterUrl;
+
+  @override
+  ChapterContentRevisionState? runNotifierBuild(
+    covariant ChapterContentRevision notifier,
+  ) {
+    return notifier.build(
+      chapterUrl,
+    );
+  }
+
+  @override
+  Override overrideWith(ChapterContentRevision Function() create) {
+    return ProviderOverride(
+      origin: this,
+      override: ChapterContentRevisionProvider._internal(
+        () => create()..chapterUrl = chapterUrl,
+        from: from,
+        name: null,
+        dependencies: null,
+        allTransitiveDependencies: null,
+        debugGetCreateSourceHash: null,
+        chapterUrl: chapterUrl,
+      ),
+    );
+  }
+
+  @override
+  AutoDisposeNotifierProviderElement<ChapterContentRevision,
+      ChapterContentRevisionState?> createElement() {
+    return _ChapterContentRevisionProviderElement(this);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ChapterContentRevisionProvider &&
+        other.chapterUrl == chapterUrl;
+  }
+
+  @override
+  int get hashCode {
+    var hash = _SystemHash.combine(0, runtimeType.hashCode);
+    hash = _SystemHash.combine(hash, chapterUrl.hashCode);
+
+    return _SystemHash.finish(hash);
+  }
+}
+
+@Deprecated('Will be removed in 3.0. Use Ref instead')
+// ignore: unused_element
+mixin ChapterContentRevisionRef
+    on AutoDisposeNotifierProviderRef<ChapterContentRevisionState?> {
+  /// The parameter `chapterUrl` of this provider.
+  String get chapterUrl;
+}
+
+class _ChapterContentRevisionProviderElement
+    extends AutoDisposeNotifierProviderElement<ChapterContentRevision,
+        ChapterContentRevisionState?> with ChapterContentRevisionRef {
+  _ChapterContentRevisionProviderElement(super.provider);
+
+  @override
+  String get chapterUrl =>
+      (origin as ChapterContentRevisionProvider).chapterUrl;
+}
+
+String _$chapterMutationSignalHash() =>
+    r'5f8a169aac7f3f1f84ae0bb52e4cb60d30eb7a7c';
 
 abstract class _$ChapterMutationSignal
     extends BuildlessAutoDisposeNotifier<int> {

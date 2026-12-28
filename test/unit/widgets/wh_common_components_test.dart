@@ -3,9 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:novel_app/core/theme/app_colors.dart';
 import 'package:novel_app/core/theme/reader_palette.dart';
 import 'package:novel_app/widgets/common/wh_button.dart';
-import 'package:novel_app/widgets/common/wh_chip.dart';
-import 'package:novel_app/widgets/common/wh_row.dart';
-import 'package:novel_app/widgets/common/wh_sheet.dart';
 
 /// UI 2.0 基础组件 smoke：渲染不抛异常、交互回调可达、变体映射正确。
 Widget _host(Widget child) => MaterialApp(
@@ -45,76 +42,6 @@ void main() {
       ));
       final Size size = tester.getSize(find.byType(WhButtonSm));
       expect(size.height, greaterThanOrEqualTo(48));
-    });
-  });
-
-  group('WhChip', () {
-    testWidgets('选中态切换回调', (tester) async {
-      await tester.pumpWidget(_host(
-        WhChip(label: '全部', count: '12', selected: true, onTap: () {}),
-      ));
-      expect(find.text('12'), findsOneWidget);
-      await tester.tap(find.text('全部'));
-      await tester.pumpAndSettle();
-    });
-  });
-
-  group('WhRow', () {
-    testWidgets('标题/副标题/trailing 渲染 + 点击', (tester) async {
-      int taps = 0;
-      await tester.pumpWidget(_host(
-        WhRow(
-          title: 'AI 供应商',
-          sub: 'API Key 仅保存在本机安全存储',
-          amber: true,
-          onTap: () => taps++,
-        ),
-      ));
-      expect(find.text('AI 供应商'), findsOneWidget);
-      expect(find.text('API Key 仅保存在本机安全存储'), findsOneWidget);
-      await tester.tap(find.text('AI 供应商'));
-      await tester.pumpAndSettle();
-      expect(taps, 1);
-    });
-
-    testWidgets('trailing 控件优先于自动箭头', (tester) async {
-      await tester.pumpWidget(_host(
-        WhRow(
-          title: '主题模式',
-          onTap: () {},
-          trailing: const Text('跟随系统'),
-        ),
-      ));
-      expect(find.text('跟随系统'), findsOneWidget);
-      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
-    });
-  });
-
-  group('WhSheet', () {
-    testWidgets('面板壳：grip/标题/关闭，点关闭回收', (tester) async {
-      await tester.pumpWidget(_host(
-        Builder(
-          builder: (context) => Center(
-            child: WhButton(
-              label: '打开',
-              onPressed: () => showWhSheet(
-                context: context,
-                title: '阅读设置',
-                sub: '仅这本书 · 即改即生效',
-                builder: (_) => const SizedBox(height: 100, child: Text('内容区')),
-              ),
-            ),
-          ),
-        ),
-      ));
-      await tester.tap(find.text('打开'));
-      await tester.pumpAndSettle();
-      expect(find.text('阅读设置'), findsOneWidget);
-      expect(find.text('仅这本书 · 即改即生效'), findsOneWidget);
-      expect(find.text('内容区'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.close_rounded));
-      await tester.pumpAndSettle();
-      expect(find.text('阅读设置'), findsNothing);
     });
   });
 

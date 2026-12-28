@@ -53,6 +53,15 @@ void main() {
       expect(ReadingAnchor.decode(anchor2.encode())?.paragraphRatio, 0.0);
     });
 
+    test('新数据 JSON 写入段内垂直比例语义版本', () {
+      const anchor = ReadingAnchor(
+        chapterUrl: 'u',
+        paragraphIndex: 1,
+        paragraphRatio: 0.25,
+      );
+      expect(anchor.encode(), contains('"v":2'));
+    });
+
     test('ratio 舍入到 3 位小数（降低高频写入抖动）', () {
       const anchor = ReadingAnchor(
         chapterUrl: 'u',
@@ -70,6 +79,17 @@ void main() {
       expect(ReadingAnchor.decode(''), isNull);
       expect(ReadingAnchor.decode('not-json{{{'), isNull);
       expect(ReadingAnchor.decode('[]'), isNull);
+    });
+
+    test('旧 JSON 无版本字段时保留 null 语义版本', () {
+      final anchor = ReadingAnchor.decode('{"u":"u","p":1,"r":0.5}');
+      expect(anchor, isNotNull);
+      expect(anchor!.semanticVersion, isNull);
+    });
+
+    test('新 JSON 解码恢复当前语义版本', () {
+      final anchor = ReadingAnchor.decode('{"u":"u","p":1,"r":0.5,"v":2}');
+      expect(anchor!.semanticVersion, 2);
     });
 
     test('字段缺失或非法返回 null', () {

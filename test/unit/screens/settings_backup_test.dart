@@ -131,6 +131,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('阅读分组提供全局统一设置入口', (tester) async {
+    await pumpSettings(tester);
+    await tester.scrollUntilVisible(find.text('阅读设置'), 300);
+    await tester.tap(find.text('阅读设置'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('全局设置 · 所有书籍统一'), findsOneWidget);
+    expect(find.text('设为默认'), findsNothing);
+    await tester.tap(find.byTooltip('关闭阅读设置'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('数据分组展示备份与恢复入口及两个操作', (tester) async {
     await pumpSettings(tester);
     await openBackupActions(tester);

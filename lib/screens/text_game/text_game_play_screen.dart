@@ -24,8 +24,10 @@ import '../../models/text_game.dart';
 import '../../widgets/agent_chat/model_picker_sheet.dart';
 import '../../widgets/text_game/game_intro_view.dart';
 import '../../widgets/text_game/game_delete_confirm.dart';
-import '../../widgets/text_game/game_segment_views.dart';
+import '../../widgets/text_game/game_play_dialogs.dart';
+import '../../widgets/text_game/game_play_widgets.dart';
 import '../../widgets/text_game/game_settings_sheet.dart';
+import '../../widgets/text_game/game_transcript_list.dart';
 import 'game_transcript_projector.dart';
 import 'text_game_play_controller.dart';
 
@@ -186,27 +188,12 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
             icon: const Icon(Icons.menu_book_outlined),
             onPressed: () => _showSettingsSheet(context, game),
           ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            onSelected: (value) {
-              if (value == 'model_picker') {
-                // LLM 由服务端托管、Key 不落客户端，「配置」无从谈起；
-                // 这个入口就是选模型（全局单值，对所有 Agent 场景生效）
-                showAgentModelPickerSheet(context);
-              } else if (value == 'restart') {
-                _confirmRestart(context, game);
-              } else if (value == 'delete') {
-                confirmDeleteGame(context, ref, game, popAfter: true);
-              }
-            },
-            // 从未开始的新游戏没有可重开的剧情，不显示该项
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                  value: 'model_picker', child: Text('AI 模型选择')),
-              if (!state.isEmptyGame)
-                const PopupMenuItem(value: 'restart', child: Text('重新开始')),
-              const PopupMenuItem(value: 'delete', child: Text('删除游戏')),
-            ],
+          GamePlayOverflowMenu(
+            isEmptyGame: state.isEmptyGame,
+            onShowModelPicker: () => showAgentModelPickerSheet(context),
+            onRestart: () => _confirmRestart(context, game),
+            onDelete: () =>
+                confirmDeleteGame(context, ref, game, popAfter: true),
           ),
         ],
       ),
@@ -216,87 +203,45 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
             Expanded(
               child: state.isEmptyGame
                   ? _buildEmptyGame(context, state, controller)
-                  : ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      itemCount: entryCount,
-                      itemBuilder: (_, i) {
-                        final n = state.transcript.length;
-                        if (i < n) {
-                          return _buildSegment(context, state.transcript[i], i);
-                        }
-                        if (_showGmView(state, showGmThinking) && i == n) {
-                          return _GmBehindTheScenesView(
-                            thinking: state.gmThinking,
-                            action: state.gmAction,
-                          );
-                        }
-                        return const SizedBox(height: 8);
+                  : GameTranscriptList(
+                      transcript: state.transcript,
+                      gmThinking: state.gmThinking,
+                      gmAction: state.gmAction,
+                      showGmView: _showGmView(state, showGmThinking),
+                      entryCount: entryCount,
+                      scrollController: _scrollController,
+                      settledRollIds: _settledRollIds,
+                      settledChoiceIds: _settledChoiceIds,
+                      seededTranscriptLen: _seededTranscriptLen,
+                      onChoiceSelected: (c) {
+                        _focusNode.unfocus();
+                        ref
+                            .read(textGamePlayControllerProvider(widget.gameId)
+                                .notifier)
+                            .sendChoice(c);
                       },
+                      onRollback: (seg) => _confirmRollback(context, seg),
+                      onRollAnimated: (id) => _settledRollIds.add(id),
+                      onChoiceAnimated: (id) => _settledChoiceIds.add(id),
                     ),
             ),
             // 回合级错误横幅：此前只在 game == null 时展示错误，回合失败
             // （首回合失败时 transcript 仍为空）用户完全看不到失败原因
-            if (state.error != null) _buildErrorBanner(context, state),
-            if (state.agentRunning) _buildRunningStrip(context, controller),
-            _buildComposer(context, state, controller),
+            if (state.error != null) GamePlayErrorBanner(error: state.error!),
+            if (state.agentRunning)
+              GamePlayRunningStrip(onCancel: controller.cancelTurn),
+            GamePlayComposer(
+              inputController: _inputController,
+              focusNode: _focusNode,
+              manualImage:
+                  game.settings.rules.imagePolicy == GameImagePolicy.manual,
+              agentRunning: state.agentRunning,
+              onSend: controller.sendInput,
+            ),
           ],
         ),
       ),
     );
-  }
-
-  Widget _buildSegment(BuildContext context, GameSegment seg, int index) {
-    switch (seg) {
-      case GameNarration():
-        return GameNarrationView(text: seg.text);
-      case GameDialogue():
-        return GameDialogueView(character: seg.character, text: seg.text);
-      case GameSceneImage():
-        return GameSceneImageView(segment: seg);
-      case GameDiceRoll():
-        final canAnimate = seg.toolCompleted &&
-            seg.error == null &&
-            seg.selectedLabel != null &&
-            !_settledRollIds.contains(seg.toolCallId);
-        return GameDiceRollView(
-          segment: seg,
-          animate: canAnimate,
-          onAnimated: () => _settledRollIds.add(seg.toolCallId),
-        );
-      case GamePlayerInput():
-        // 播种长度之后新增的输入才播入场动画（历史/回放直接静态）
-        return GamePlayerInputView(
-          text: seg.text,
-          animate: _seededTranscriptLen >= 0 && index >= _seededTranscriptLen,
-        );
-      case GameChoices():
-        // 选项组随剧情流内联渲染：回合结束的定稿组紧跟在剧情之后，看完顺手
-        // 点选，不占阅读空间。运行中的预览组（pendingSegments，index=-1，
-        // active=false）不渲染——它只是投影副产物，灰按钮闪现后紧接着还要
-        // 重播入场，不如等定稿一次性入场。历史组只读展示（置灰），带锚点的
-        // 提供「回溯到这一步」。入场动画按 toolCallId 记账只播一次
-        if (index < 0 && !seg.active) return const SizedBox.shrink();
-        final id = seg.toolCallId;
-        return GameChoicesView(
-          choices: seg,
-          onSelected: seg.active
-              ? (c) {
-                  _focusNode.unfocus();
-                  ref
-                      .read(textGamePlayControllerProvider(widget.gameId)
-                          .notifier)
-                      .sendChoice(c);
-                }
-              : null,
-          onRollback: seg.rollbackUiIndex == null
-              ? null
-              : () => _confirmRollback(context, seg),
-          animate: seg.active && id != null && !_settledChoiceIds.contains(id),
-          onAnimated: id == null ? null : () => _settledChoiceIds.add(id),
-        );
-    }
   }
 
   /// 新游戏扉页（GameIntroView）：开场情境/世界观可滚动，开始按钮固定底部
@@ -314,124 +259,6 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
     );
   }
 
-  /// 回合级错误横幅（error 由控制器从 chatState 同步，新回合开始自动清除）
-  Widget _buildErrorBanner(BuildContext context, TextGamePlayState state) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: theme.colorScheme.errorContainer,
-      child: Row(
-        children: [
-          Icon(Icons.error_outline,
-              size: 16, color: theme.colorScheme.onErrorContainer),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              state.error ?? '',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onErrorContainer,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRunningStrip(
-      BuildContext context, TextGamePlayController controller) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-      child: Row(
-        children: [
-          const SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text('剧情推进中',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
-          ),
-          const _EllipsisDots(),
-          TextButton(
-            onPressed: controller.cancelTurn,
-            child: const Text('停止'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildComposer(
-    BuildContext context,
-    TextGamePlayState state,
-    TextGamePlayController controller,
-  ) {
-    final theme = Theme.of(context);
-    final manualImage =
-        state.game?.settings.rules.imagePolicy == GameImagePolicy.manual;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.4)),
-        ),
-      ),
-      child: Row(
-        children: [
-          if (manualImage)
-            IconButton(
-              tooltip: '生成当前场景插图',
-              onPressed: state.agentRunning
-                  ? null
-                  : () => controller.sendInput('生成当前场景的插图（只生成插图，不要推进剧情）'),
-              icon: const Icon(Icons.palette_outlined),
-            ),
-          Expanded(
-            child: TextField(
-              controller: _inputController,
-              focusNode: _focusNode,
-              minLines: 1,
-              maxLines: 4,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (text) {
-                if (text.trim().isEmpty) return;
-                _inputController.clear();
-                controller.sendInput(text);
-              },
-              decoration: const InputDecoration(
-                hintText: '描述你的行动或台词…',
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: '发送',
-            onPressed: () {
-              final text = _inputController.text;
-              if (text.trim().isEmpty) return;
-              _inputController.clear();
-              controller.sendInput(text);
-            },
-            icon: Icon(
-              Icons.send_rounded,
-              color: theme.colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showSettingsSheet(BuildContext context, TextGame game) {
     showGameSettingsSheet(context, ref, game);
   }
@@ -439,26 +266,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
   /// 回溯确认：删除该选择点之后的剧情，回到此处重新决定。
   /// 设定演化（角色近况/玩家状态）不随剧情回退。
   Future<void> _confirmRollback(BuildContext context, GameChoices seg) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('回溯到这一步'),
-        content: const Text(
-          '将删除这一步之后的所有剧情，回到该选择点重新决定（选项或自由输入均可）。\n\n'
-          '此操作不可恢复；角色近况等设定演化不会回退。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('回溯'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await showGameRollbackConfirmDialog(context);
     if (confirmed != true || !context.mounted) return;
 
     final ok = await ref
@@ -474,28 +282,7 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
   /// 重新开始：确认后清空本局剧情回到扉页，设定保留。
   /// 动画记账一并复位——新一局的内容按"新到访"重新播入场/揭晓动画。
   Future<void> _confirmRestart(BuildContext context, TextGame game) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('重新开始'),
-        content: Text('清空「${game.title}」的全部剧情，回到「开始游戏」前？\n\n'
-            '设定会保留：世界观、开场、参战角色、玩法规则与世界与剧情线条目'
-            '不受影响。剧情记录删除后不可恢复；运行中的回合会先中断。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: const Text('重新开始'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await showGameRestartConfirmDialog(context, game);
     if (confirmed != true || !context.mounted) return;
 
     // 记账复位在前：清空后链长为 0 会先走"缩短重算"分支，把播种长度钉在
@@ -509,124 +296,5 @@ class _TextGamePlayScreenState extends ConsumerState<TextGamePlayScreen> {
     await ref
         .read(textGamePlayControllerProvider(widget.gameId).notifier)
         .restartGame();
-  }
-}
-
-/// 动态省略号（三点依次明灭，配合"剧情推进中"的推进感）
-class _EllipsisDots extends StatefulWidget {
-  const _EllipsisDots();
-
-  @override
-  State<_EllipsisDots> createState() => _EllipsisDotsState();
-}
-
-class _EllipsisDotsState extends State<_EllipsisDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: AppMotion.layer * 3 + AppMotion.fast,
-  )..repeat();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.outline;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < 3; i++)
-          FadeTransition(
-            opacity: Tween<double>(begin: 0.25, end: 1).animate(
-              CurvedAnimation(
-                parent: _ctrl,
-                curve: Interval(i * 0.28, (i * 0.28 + 0.45).clamp(0.0, 1.0)),
-              ),
-            ),
-            child: Container(
-              width: 4,
-              height: 4,
-              margin: const EdgeInsets.only(left: 3),
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// GM 幕后块（"GM 思考"开关开启时渲染）：思维链实时文本 + 当前幕后动作。
-/// 仅实时过程展示——思维链不落库，回合结束/动作开始即清空，历史不可回看。
-class _GmBehindTheScenesView extends StatelessWidget {
-  final String thinking;
-  final String? action;
-
-  const _GmBehindTheScenesView({
-    required this.thinking,
-    required this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.psychology,
-                  size: 14, color: theme.colorScheme.outline),
-              const SizedBox(width: 6),
-              Text('GM 幕后',
-                  style: theme.textTheme.labelSmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
-            ],
-          ),
-          if (thinking.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 140),
-                // reverse 滚动让最新思考保持可见
-                child: SingleChildScrollView(
-                  reverse: true,
-                  child: Text(
-                    thinking,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      height: 1.5,
-                      fontStyle: FontStyle.italic,
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (action != null && action!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                action!,
-                style: theme.textTheme.labelMedium
-                    ?.copyWith(color: theme.colorScheme.outline),
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }

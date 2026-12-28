@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'paragraph_metrics.dart';
+import '../../models/reader_display_settings.dart';
+import '../../models/paragraph_metrics.dart';
 
 /// 章节块高度测量：TextPainter 纯计算，不进 widget 树。
 ///
@@ -23,7 +24,7 @@ class ChapterBlockMeasurer {
     required BuildContext context,
     required String dividerTitle,
     required List<String> paragraphs,
-    required double fontSize,
+    required ReaderDisplaySettings settings,
     required double contentWidth,
   }) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -34,10 +35,14 @@ class ChapterBlockMeasurer {
       scaler: scaler,
     );
     final maxWidth = ParagraphMetrics.textWidth(contentWidth);
-    final style = ParagraphMetrics.bodyStyle(fontSize);
+    final style = ParagraphMetrics.bodyStyle(settings: settings);
     for (final paragraph in paragraphs) {
+      final displayText = ParagraphMetrics.pageParagraphText(
+        paragraph.trim(),
+        indent: settings.indent,
+      );
       height += _textHeight(
-            paragraph.trim(),
+            displayText,
             style: style,
             maxWidth: maxWidth,
             scaler: scaler,

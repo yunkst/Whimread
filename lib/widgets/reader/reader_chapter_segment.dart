@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../models/chapter_paragraphs.dart';
+
 /// 阅读器正文分段——无限滚动拼接的最小渲染单元。
 ///
 /// 一段 = 一个已拼接进阅读视图的章节：
@@ -27,7 +29,7 @@ class ReaderChapterSegment {
 
   /// 按显示层一致规则拆分正文（按 '\n' 拆 + 过滤空行）
   static List<String> splitParagraphs(String content) =>
-      content.split('\n').where((p) => p.trim().isNotEmpty).toList();
+      ChapterParagraphs.split(content);
 }
 
 /// 章节分隔线：分割线 + 居中章节名，渲染在每章起点（含首章）。

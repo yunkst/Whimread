@@ -9,10 +9,22 @@
 /// 生产入口必定注册 handler（未注册或取不到 Navigator 时 fail-closed）。
 library;
 
+import 'dart:async';
+
+import '../../utils/cancellation_token.dart';
+
 /// 工具确认回调：返回 true 才允许执行；异常/取消按拒绝处理。
 typedef ToolConfirmationHandler = Future<bool> Function(
   String toolName,
   Map<String, dynamic> arguments,
+);
+
+/// 可接收取消令牌的确认回调；生产入口注册此回调，旧测试/嵌入式调用继续用
+/// [ToolConfirmationHandler]。
+typedef CancellableToolConfirmationHandler = Future<bool> Function(
+  String toolName,
+  Map<String, dynamic> arguments,
+  CancellationToken? cancellationToken,
 );
 
 class ToolConfirmation {
@@ -20,6 +32,7 @@ class ToolConfirmation {
 
   /// 生产环境由 main.dart 注册；测试默认 null（放行）。
   static ToolConfirmationHandler? handler;
+  static CancellableToolConfirmationHandler? cancellableHandler;
 
   /// 需要人工确认的破坏性工具名集合。
   static const Set<String> destructiveTools = {
@@ -51,17 +64,39 @@ class ToolConfirmation {
   static bool isDestructive(String toolName) =>
       destructiveTools.contains(toolName);
 
+  static Future<bool> _cancellationFuture(CancellationToken token) async {
+    if (token.isCancelled) return false;
+    final completer = Completer<bool>();
+    final unregister = token.register(() {
+      if (!completer.isCompleted) completer.complete(false);
+    });
+    completer.future.whenComplete(unregister);
+    return completer.future;
+  }
+
   /// 请求用户确认；未注册 handler 返回 true（测试/headless 兼容）。
   /// 注册后异常或超时按拒绝（fail-closed）。
   static Future<bool> request(
     String toolName,
-    Map<String, dynamic> arguments,
-  ) async {
+    Map<String, dynamic> arguments, {
+    CancellationToken? cancellationToken,
+  }) async {
+    if (cancellationToken?.isCancelled == true) return false;
     if (!isDestructive(toolName)) return true;
+    final cancellable = cancellableHandler;
     final h = handler;
-    if (h == null) return true;
+    if (cancellable == null && h == null) return true;
     try {
-      return await h(toolName, arguments);
+      final pending = cancellable != null
+          ? cancellable(toolName, arguments, cancellationToken)
+          : h!(toolName, arguments);
+      if (cancellationToken == null) return await pending;
+      // 不让已关闭/迟到的确认结果恢复执行；也不等待永远不返回的 UI。
+      final outcome = await Future.any<bool>([
+        pending,
+        _cancellationFuture(cancellationToken),
+      ]);
+      return !cancellationToken.isCancelled && outcome;
     } catch (_) {
       return false;
     }

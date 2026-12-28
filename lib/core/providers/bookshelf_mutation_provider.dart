@@ -1,7 +1,7 @@
 /// BookshelfMutationNotifier —— 书架写路径的统一收口。
 ///
 /// 所有改 `bookshelf` 表的写操作必须经此 Notifier。
-/// Notifier 内部统一执行"写库 → invalidate(bookshelfNovelsProvider)"，
+/// Notifier 内部统一执行"写库 → invalidate 书架查询 family"，
 /// 调用方再也无需手记"写完 invalidate"，从根本上消除浏览器添加小说后书架不刷新
 /// 这一类架构缺陷。
 ///
@@ -18,7 +18,6 @@
 library;
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:sqflite/sqflite.dart';
 
 import '../../models/novel.dart';
 import '../../models/text_game.dart';
@@ -98,150 +97,16 @@ class BookshelfMutation extends _$BookshelfMutation {
       }
     }
 
-    final db = await ref.read(databaseConnectionProvider).database;
-    await db.transaction((txn) async {
-      final novelRows = await txn.query(
-        'bookshelf',
-        columns: ['id'],
-        where: 'url = ? AND isSideStory = 0',
-        whereArgs: [storedUrl],
-        limit: 1,
-      );
-      if (novelRows.isEmpty) {
-        throw StateError('小说已不在书架中，请刷新后重试');
-      }
-      final novelId = novelRows.single['id'] as int;
-
-      // 事务内重新读取绑定关系，避免确认后到写库前发生并发变更。
-      final boundRows = await txn.query(
-        'text_games',
-        columns: ['id', 'chatSessionId'],
-        where: 'sourceNovelId = ?',
-        whereArgs: [novelId],
-      );
-      final expectedGames = {
-        for (final game in games)
-          if (game.id != null) (id: game.id!, sessionId: game.chatSessionId),
-      };
-      for (final row in boundRows) {
-        final identity = (
-          id: row['id'] as int,
-          sessionId: row['chatSessionId'] as int,
-        );
-        if (!expectedGames.contains(identity)) {
-          throw StateError('文字游戏绑定关系已变化，请重试');
-        }
-      }
-
-      for (final row in boundRows) {
-        final sessionId = row['chatSessionId'] as int;
-        await txn.delete(
-          'chat_sessions',
-          where: 'id = ?',
-          whereArgs: [sessionId],
-        );
-        await txn.delete(
-          'text_games',
-          where: 'id = ?',
-          whereArgs: [row['id']],
-        );
-      }
-
-      await _deleteSideStoryForest(txn, storedUrl);
-
-      final removed = await txn.delete(
-        'bookshelf',
-        where: 'url = ? AND isSideStory = 0',
-        whereArgs: [storedUrl],
-      );
-      if (removed == 0) {
-        throw StateError('小说移除失败，请重试');
-      }
-    });
+    final expectedGames = <({int id, int sessionId})>[
+      for (final game in games)
+        if (game.id != null) (id: game.id!, sessionId: game.chatSessionId),
+    ];
+    await _writer.removeNovelCascade(storedUrl, expectedGames);
 
     // 只有事务提交成功后才通知 UI，避免失败路径刷新出半真半假的数据。
     if (games.isNotEmpty) ref.invalidate(textGamesProvider);
     ref.read(sideStorySignalProvider(storedUrl).notifier).bump();
     _invalidateBookshelf();
-  }
-
-  /// 在同一个事务内删除宿主下的整片番外森林（含任意层级子番外）。
-  ///
-  /// 与 SideStoryRepository.deleteSideStoryTree 的清理范围保持一致，但使用
-  /// 调用方的事务，避免“游戏已删、番外删一半、小说移除失败”的不可补偿状态。
-  Future<void> _deleteSideStoryForest(
-    DatabaseExecutor txn,
-    String anchorNovelUrl,
-  ) async {
-    final initialChildren = await txn.query(
-      'bookshelf',
-      columns: ['url'],
-      where: 'isSideStory = 1 AND anchorNovelUrl = ?',
-      whereArgs: [anchorNovelUrl],
-    );
-    final pending = <String>[
-      for (final child in initialChildren) child['url'] as String,
-    ];
-    final visited = <String>{anchorNovelUrl};
-    while (pending.isNotEmpty) {
-      final sideStoryUrl = pending.removeLast();
-      if (!visited.add(sideStoryUrl)) continue;
-      final children = await txn.query(
-        'bookshelf',
-        columns: ['url'],
-        where: 'isSideStory = 1 AND anchorNovelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-      for (final child in children) {
-        final url = child['url'] as String;
-        if (!visited.contains(url)) pending.add(url);
-      }
-
-      final chapterRows = await txn.query(
-        'novel_chapters',
-        columns: ['chapterUrl'],
-        where: 'novelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-      for (final chapter in chapterRows) {
-        final chapterUrl = chapter['chapterUrl'] as String;
-        await txn.delete(
-          'paragraph_annotations',
-          where: 'chapterUrl = ?',
-          whereArgs: [chapterUrl],
-        );
-        await txn.delete(
-          'chapter_versions',
-          where: 'chapterUrl = ?',
-          whereArgs: [chapterUrl],
-        );
-      }
-      await txn.delete(
-        'chapter_cache',
-        where: 'novelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-      await txn.delete(
-        'reader_marks',
-        where: 'novelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-      await txn.delete(
-        'reader_bookmarks',
-        where: 'novelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-      await txn.delete(
-        'bookshelf',
-        where: 'url = ? AND isSideStory = 1',
-        whereArgs: [sideStoryUrl],
-      );
-      await txn.delete(
-        'novel_chapters',
-        where: 'novelUrl = ?',
-        whereArgs: [sideStoryUrl],
-      );
-    }
   }
 
   /// 切换小说的书架归属（在则移除 / 不在则加入）。
@@ -287,7 +152,7 @@ class BookshelfMutation extends _$BookshelfMutation {
   /// 更新阅读进度（最近阅读章节索引）。
   ///
   /// 内部走 `_writer.updateLastReadChapter`，与其他写方法一样经 [_wrap]：
-  /// 成功 → invalidate `bookshelfNovelsProvider`，书架页"最近阅读"立即刷新；
+  /// 成功 → invalidate 书架查询 family，书架页"最近阅读"立即刷新；
   /// 失败 → 异常上抛，**不** invalidate（避免半真半假 UI）。
   ///
   /// 这是修复"阅读完返回书架看不到进度更新"bug 的核心收口点：之前
@@ -318,15 +183,14 @@ class BookshelfMutation extends _$BookshelfMutation {
 
   IBookshelfWriter get _writer => ref.read(bookshelfWriterProvider);
 
-  /// 统一收口：写库 + invalidate(bookshelfNovelsProvider)。
+  /// 统一收口：写库 + invalidate 书架查询 family。
   ///
   /// 同时 invalidate `onlineNovelsProvider`——站点 Tab 列表
   /// （`bookshelfShelvesProvider`）依赖它级联刷新。
   ///
   /// 书架数据真身是按书架分桶的 `shelfNovelsProvider` / `shelfCacheStatsProvider`
   /// （family · keepAlive，卡片式滑动切换依赖相邻书架暖数据），故一并 invalidate
-  /// 整个 family；`bookshelfNovelsProvider` 仅是委托层，保留 invalidate 以维持
-  /// 既有"写完书架必刷"的注释契约。
+  /// 整个 family。
   ///
   /// **失败不 invalidate**：若 [op] 抛异常，异常向上抛，`ref.invalidate`
   /// 不执行——避免 UI 显示"写了但没刷干净"的半真半假状态。
@@ -337,7 +201,6 @@ class BookshelfMutation extends _$BookshelfMutation {
   }
 
   void _invalidateBookshelf() {
-    ref.invalidate(bookshelfNovelsProvider);
     ref.invalidate(shelfNovelsProvider);
     ref.invalidate(shelfCacheStatsProvider);
     ref.invalidate(onlineNovelsProvider);

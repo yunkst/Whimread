@@ -182,7 +182,11 @@ class NovelAgentService {
     _runningByScenario[scenarioId] = true;
     final effectiveRunId = runId ?? '${scenarioId}_run_${++_runSequence}';
     _runIdsByScenario[scenarioId] = effectiveRunId;
-    final token = CancellationToken();
+    final token = scenarioContext.cancellationToken ?? CancellationToken();
+    if (token.isCancelled) {
+      _controller.add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
+      return;
+    }
     _tokensByScenario[scenarioId] = token;
     // 记录本次运行的注入队列身份：cancelFor 后新 run 可能换上自己的队列，
     // 旧 run 的 finally 不能把新 run 的队列/token 一并清掉（2026-09 审查 P2 竞态）
@@ -193,6 +197,13 @@ class NovelAgentService {
       final env = await _buildAgentEnv(scenarioId, scenarioContext,
           runId: effectiveRunId);
       if (env == null) return; // _buildAgentEnv 已 emit unavailableMessage
+      if (token.isCancelled) {
+        await env.scenario.cleanup();
+        env.llm.dispose();
+        _controller
+            .add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
+        return;
+      }
 
       try {
         // 构造循环
@@ -200,6 +211,11 @@ class NovelAgentService {
 
         // 加载场景经验记忆（在 buildSystemPrompt 前调用，让场景有缓存）
         await env.scenario.getMemories();
+        if (token.isCancelled) {
+          _controller
+              .add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
+          return;
+        }
 
         // 构造 system prompt（由场景生成；用户上下文/当前工作小说由
         // user message 注入——见各入口的 buildInitialMessages）
@@ -239,6 +255,11 @@ class NovelAgentService {
         env.llm.dispose();
       }
     } catch (e, stack) {
+      if (token.isCancelled || e is AgentRunCancelledException) {
+        _controller
+            .add(EventTagger.tag(const AgentDoneEvent(), effectiveRunId));
+        return;
+      }
       LoggerService.instance.e('Agent 请求处理失败: $e',
           stackTrace: stack.toString(),
           category: LogCategory.ai,
@@ -386,6 +407,10 @@ class NovelAgentService {
   }) async {
     final configService = ref.read(llmConfigServiceProvider);
     final built = await configService.buildActiveProviderResult(scenarioId);
+    if (scenarioContext.cancellationToken?.isCancelled == true) {
+      built.provider?.dispose();
+      return null;
+    }
     final llm = built.provider;
     if (llm == null) {
       _controller.add(EventTagger.tag(

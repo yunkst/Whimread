@@ -1,10 +1,9 @@
 /// WebViewExtractScenario Headless 模式单元测试
 ///
 /// 覆盖：
-/// - 构造函数模式：普通 vs Headless
-/// - _isHeadless 字段对行为的影响
-/// - _getPageInfo 在 Headless 模式下使用 _currentUrl（通过 executeTool 间接验证）
-/// - _navigateTo 在 Headless 模式下的 URL 比较逻辑
+/// - 普通与 Headless 构造函数入口
+/// - AgentScenarioContext 的 Headless 字段
+/// - Headless 场景实际注册的工具列表
 /// - 提取任务状态 Provider 集成
 ///
 /// 不覆盖（需集成测试）：
@@ -12,7 +11,9 @@
 /// - HeadlessWebViewPool 真实初始化
 library;
 
+import 'dart:io' show Platform;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:novel_app/services/novel_agent/agent_scenario.dart';
@@ -20,9 +21,7 @@ import 'package:novel_app/services/novel_agent/scenarios/webview_extract_scenari
 import 'package:novel_app/core/providers/extraction_task_providers.dart';
 import 'package:novel_app/services/logger_service.dart';
 
-// ===== Mock InAppWebViewController =====
-// 注意：InAppWebViewController 是平台类，无法直接 mock。
-// 这里通过工具返回的 JSON 间接验证逻辑路径。
+import 'webview_extract_prompt_test.mocks.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,11 +87,23 @@ void main() {
   // 工具定义
   // ================================================================
   group('工具定义', () {
-    test('webview_extract 场景有 8 个工具', () {
-      // 验证工具列表完整
-      // 工具名称固定：get_page_info, execute_js, navigate_to, get_current_url,
-      //              get_cached_script, save_script, list_cached_scripts, inspect_script
-      const expectedTools = {
+    test('headless webview_extract 暴露真实且完整的工具列表', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final controller = MockInAppWebViewController();
+      final scenarioProvider = Provider<WebViewExtractScenario>((ref) {
+        return WebViewExtractScenario.headless(
+          ref,
+          controller,
+          'https://example.com',
+        );
+      });
+      final scenario = container.read(scenarioProvider);
+
+      final toolNames = scenario.tools
+          .map((tool) => (tool['function'] as Map)['name'] as String)
+          .toList();
+      final expectedNames = <String>{
         'get_page_info',
         'execute_js',
         'navigate_to',
@@ -101,9 +112,14 @@ void main() {
         'save_script',
         'list_cached_scripts',
         'inspect_script',
+        'get_script_logs',
+        'patch_memory',
+        if (Platform.isAndroid) 'list_network_requests',
       };
-      // 通过编译期保证：ScenarioIds 常量存在即可
-      expect(expectedTools.length, 8); // 工具数量
+
+      expect(toolNames, hasLength(expectedNames.length));
+      expect(toolNames.toSet(), expectedNames);
+      expect(toolNames.toSet().length, toolNames.length, reason: '工具名不能重复注册');
     });
   });
 
